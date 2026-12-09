@@ -146,7 +146,15 @@ export function ParticleCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { theme } = useTheme();
   const themeRef = useRef(theme);
-  themeRef.current = theme;
+  const drawFrameRef = useRef<(() => void) | null>(null);
+  const reducedMotionRef = useRef(false);
+
+  useEffect(() => {
+    themeRef.current = theme;
+    if (reducedMotionRef.current) {
+      drawFrameRef.current?.();
+    }
+  }, [theme]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -156,6 +164,7 @@ export function ParticleCanvas({
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = motionQuery.matches;
+    reducedMotionRef.current = reducedMotion;
 
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -214,6 +223,8 @@ export function ParticleCanvas({
       }
     };
 
+    drawFrameRef.current = drawFrame;
+
     let rafId = 0;
     const tick = () => {
       if (!reducedMotion) {
@@ -258,6 +269,7 @@ export function ParticleCanvas({
 
     const onMotionChange = (e: MediaQueryListEvent) => {
       reducedMotion = e.matches;
+      reducedMotionRef.current = reducedMotion;
       window.cancelAnimationFrame(rafId);
       if (reducedMotion) {
         drawFrame();
@@ -267,7 +279,7 @@ export function ParticleCanvas({
     };
 
     window.addEventListener("pointermove", onPointerMove, { passive: true });
-    window.addEventListener("pointerleave", onPointerLeave);
+    document.addEventListener("pointerleave", onPointerLeave);
     window.addEventListener("blur", onPointerLeave);
     window.addEventListener("resize", onResize);
     motionQuery.addEventListener("change", onMotionChange);
@@ -279,14 +291,15 @@ export function ParticleCanvas({
     }
 
     return () => {
+      drawFrameRef.current = null;
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onPointerMove);
-      window.removeEventListener("pointerleave", onPointerLeave);
+      document.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("blur", onPointerLeave);
       window.removeEventListener("resize", onResize);
       motionQuery.removeEventListener("change", onMotionChange);
     };
-  }, [intensity, theme]);
+  }, [intensity]);
 
   return (
     <canvas

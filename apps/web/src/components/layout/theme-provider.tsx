@@ -1,6 +1,13 @@
 "use client";
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 export type ThemeMode = "light" | "dark";
 
@@ -18,6 +25,8 @@ const ThemeContext = createContext<ThemeContextValue>({
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<ThemeMode>("light");
+  const [hydrated, setHydrated] = useState(false);
+  const shouldPersistRef = useRef(false);
 
   useEffect(() => {
     let initial: ThemeMode = "light";
@@ -32,20 +41,25 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       initial = "light";
     }
     setTheme(initial);
-    document.documentElement.setAttribute("data-theme", initial);
+    setHydrated(true);
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next: ThemeMode = prev === "light" ? "dark" : "light";
-      document.documentElement.setAttribute("data-theme", next);
+  useEffect(() => {
+    if (!hydrated) return;
+    document.documentElement.setAttribute("data-theme", theme);
+    if (shouldPersistRef.current) {
+      shouldPersistRef.current = false;
       try {
-        window.localStorage.setItem(STORAGE_KEY, next);
+        window.localStorage.setItem(STORAGE_KEY, theme);
       } catch {
         // Ignore storage write errors in restricted browsing contexts.
       }
-      return next;
-    });
+    }
+  }, [theme, hydrated]);
+
+  const toggleTheme = useCallback(() => {
+    shouldPersistRef.current = true;
+    setTheme((prev) => (prev === "light" ? "dark" : "light"));
   }, []);
 
   return (

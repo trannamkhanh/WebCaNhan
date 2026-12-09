@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import React from "react";
+import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider, useTheme } from "../layout/theme-provider";
 import {
+  ParticleCanvas,
   stepParticle,
   type CursorState,
   type ParticleState,
@@ -96,5 +100,99 @@ describe("stepParticle", () => {
     expect(wrappedTop.y).toBeLessThan(bounds.height);
     expect(wrappedTop.by).toBeGreaterThanOrEqual(0);
     expect(wrappedTop.by).toBeLessThan(bounds.height);
+  });
+});
+
+describe("ThemeProvider and ParticleCanvas integration", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("toggles theme via effect without resetting ParticleCanvas listeners and registers pointerleave on document", () => {
+    const strokeStyles: string[] = [];
+    const mockCtx = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(() => {
+        strokeStyles.push(mockCtx.strokeStyle);
+      }),
+      lineCap: "butt",
+      lineWidth: 1,
+      strokeStyle: "",
+    };
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D
+    );
+
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    const winAddSpy = vi.spyOn(window, "addEventListener");
+    const docAddSpy = vi.spyOn(document, "addEventListener");
+
+    function Harness() {
+      const { theme, toggleTheme } = useTheme();
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(ParticleCanvas, { intensity: "subtle" }),
+        React.createElement(
+          "button",
+          { type: "button", onClick: toggleTheme, "data-testid": "toggle" },
+          theme
+        )
+      );
+    }
+
+    const { getByTestId } = render(
+      React.createElement(ThemeProvider, null, React.createElement(Harness))
+    );
+
+    const resizeAddsBefore = winAddSpy.mock.calls.filter(
+      ([evt]) => evt === "resize"
+    ).length;
+    const winPointerLeaveAdds = winAddSpy.mock.calls.filter(
+      ([evt]) => evt === "pointerleave"
+    ).length;
+    const docPointerLeaveAdds = docAddSpy.mock.calls.filter(
+      ([evt]) => evt === "pointerleave"
+    ).length;
+
+    expect(resizeAddsBefore).toBe(1);
+    expect(winPointerLeaveAdds).toBe(0);
+    expect(docPointerLeaveAdds).toBe(1);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    expect(strokeStyles.some((s) => s.includes("24, 24, 27"))).toBe(true);
+
+    act(() => {
+      fireEvent.click(getByTestId("toggle"));
+    });
+
+    const resizeAddsAfter = winAddSpy.mock.calls.filter(
+      ([evt]) => evt === "resize"
+    ).length;
+    expect(resizeAddsAfter).toBe(1);
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(window.localStorage.getItem("nook-theme")).toBe("dark");
+    expect(strokeStyles.some((s) => s.includes("244, 244, 245"))).toBe(true);
   });
 });
