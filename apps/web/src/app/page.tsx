@@ -15,6 +15,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { LoginScreen } from "@/components/auth/login-screen";
 import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
+import { NotesCalendarView } from "@/components/work/notes-calendar-view";
 import type { NavViewId } from "@/types/domain";
 
 interface PlaceholderViewMeta {
@@ -68,7 +69,18 @@ const VIEW_META: Record<NavViewId, PlaceholderViewMeta> = {
   },
 };
 
-function renderView(activeView: NavViewId): React.ReactNode {
+function renderView(
+  activeView: NavViewId,
+  onTodayEventCountChange: (count: number) => void
+): React.ReactNode {
+  if (activeView === "work-notes") {
+    return (
+      <NotesCalendarView
+        onTodayEventCountChange={onTodayEventCountChange}
+      />
+    );
+  }
+
   const meta = VIEW_META[activeView];
   const Icon = meta.icon;
 
@@ -97,6 +109,7 @@ export default function HomePage() {
   const { status, user, isOwner, isDemoMode, signOutUser } = useAuth();
   const [activeView, setActiveView] = useState<NavViewId>("work-notes");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+  const [todayEventCount, setTodayEventCount] = useState(0);
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);
@@ -115,7 +128,7 @@ export default function HomePage() {
       <AppShell
         activeView={activeView}
         onNavigate={setActiveView}
-        sidebarEventCount={0}
+        sidebarEventCount={todayEventCount}
         weatherTempLabel={null}
         vocabDueCount={0}
         latestToeicScore={null}
@@ -146,7 +159,7 @@ export default function HomePage() {
             </div>
           )}
 
-          {renderView(activeView)}
+          {renderView(activeView, setTodayEventCount)}
         </div>
       </AppShell>
 
