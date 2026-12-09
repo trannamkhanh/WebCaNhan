@@ -88,7 +88,7 @@ export async function addAllowedEmail(
  * Removes an email entry from `/allowlist/{emailLower}`.
  */
 export async function removeAllowedEmail(email: string): Promise<void> {
-  const emailLower = email.trim().toLowerCase();
+  const emailLower = validateEmailInput(email);
   if (!emailLower) {
     throw new Error("Địa chỉ email không hợp lệ.");
   }

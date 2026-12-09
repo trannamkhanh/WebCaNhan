@@ -74,6 +74,107 @@ const REMINDER_OPTIONS: Array<{ value: ReminderMinutes; label: string }> = [
   { value: null, label: "Tắt" },
 ];
 
+function parseClockTimeInput(
+  raw: string
+): { hours: number; minutes: number } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+  return { hours, minutes };
+}
+
+/**
+ * Validates event modal date string (YYYY-MM-DD with calendar roundtrip) and optional start/end times.
+ */
+export function validateEventScheduleInput(params: {
+  dateStr: string;
+  allDay: boolean;
+  startTimeStr: string;
+  endTimeStr: string;
+}):
+  | { ok: true; startAtMs: number; endAtMs: number | null }
+  | { ok: false; error: string } {
+  const dateMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(params.dateStr.trim());
+  if (!dateMatch) {
+    return { ok: false, error: "Ngày không hợp lệ." };
+  }
+  const year = Number.parseInt(dateMatch[1], 10);
+  const month = Number.parseInt(dateMatch[2], 10);
+  const day = Number.parseInt(dateMatch[3], 10);
+  const dateProbe = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    year < 1970 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    dateProbe.getFullYear() !== year ||
+    dateProbe.getMonth() !== month - 1 ||
+    dateProbe.getDate() !== day
+  ) {
+    return { ok: false, error: "Ngày không hợp lệ." };
+  }
+
+  if (params.allDay) {
+    return {
+      ok: true,
+      startAtMs: new Date(year, month - 1, day, 0, 0, 0, 0).getTime(),
+      endAtMs: null,
+    };
+  }
+
+  const startParsed = parseClockTimeInput(params.startTimeStr);
+  if (!startParsed) {
+    return { ok: false, error: "Giờ bắt đầu không hợp lệ." };
+  }
+  const startAtMs = new Date(
+    year,
+    month - 1,
+    day,
+    startParsed.hours,
+    startParsed.minutes,
+    0,
+    0
+  ).getTime();
+
+  let endAtMs: number | null = null;
+  if (params.endTimeStr.trim()) {
+    const endParsed = parseClockTimeInput(params.endTimeStr);
+    if (!endParsed) {
+      return { ok: false, error: "Giờ kết thúc không hợp lệ." };
+    }
+    endAtMs = new Date(
+      year,
+      month - 1,
+      day,
+      endParsed.hours,
+      endParsed.minutes,
+      0,
+      0
+    ).getTime();
+    if (endAtMs < startAtMs) {
+      return {
+        ok: false,
+        error: "Giờ kết thúc phải sau hoặc bằng giờ bắt đầu.",
+      };
+    }
+  }
+
+  return { ok: true, startAtMs, endAtMs };
+}
+
 function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
 }
@@ -1044,47 +1145,25 @@ export function NotesCalendarView({
       return;
     }
 
-    const [yStr, mStr, dStr] = eventModal.dateStr.split("-");
-    const year = Number.parseInt(yStr ?? "", 10);
-    const month = Number.parseInt(mStr ?? "", 10);
-    const day = Number.parseInt(dStr ?? "", 10);
-    if (!year || !month || !day) {
-      setEventModalError("Ngày không hợp lệ.");
-      return;
-    }
-
     let startAtMs: number;
     let endAtMs: number | null = null;
 
     if (isLinked && editing) {
       startAtMs = editing.startAt;
       endAtMs = editing.endAt;
-    } else if (eventModal.allDay) {
-      startAtMs = new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
     } else {
-      const [shStr, smStr] = eventModal.startTimeStr.split(":");
-      const sh = Number.parseInt(shStr ?? "", 10);
-      const sm = Number.parseInt(smStr ?? "", 10);
-      if (Number.isNaN(sh) || Number.isNaN(sm)) {
-        setEventModalError("Giờ bắt đầu không hợp lệ.");
+      const validated = validateEventScheduleInput({
+        dateStr: eventModal.dateStr,
+        allDay: eventModal.allDay,
+        startTimeStr: eventModal.startTimeStr,
+        endTimeStr: eventModal.endTimeStr,
+      });
+      if (!validated.ok) {
+        setEventModalError(validated.error);
         return;
       }
-      startAtMs = new Date(year, month - 1, day, sh, sm, 0, 0).getTime();
-
-      if (eventModal.endTimeStr.trim()) {
-        const [ehStr, emStr] = eventModal.endTimeStr.split(":");
-        const eh = Number.parseInt(ehStr ?? "", 10);
-        const em = Number.parseInt(emStr ?? "", 10);
-        if (Number.isNaN(eh) || Number.isNaN(em)) {
-          setEventModalError("Giờ kết thúc không hợp lệ.");
-          return;
-        }
-        endAtMs = new Date(year, month - 1, day, eh, em, 0, 0).getTime();
-        if (endAtMs < startAtMs) {
-          setEventModalError("Giờ kết thúc phải sau hoặc bằng giờ bắt đầu.");
-          return;
-        }
-      }
+      startAtMs = validated.startAtMs;
+      endAtMs = validated.endAtMs;
     }
 
     const nowMs = Date.now();
@@ -2209,6 +2288,7 @@ export function NotesCalendarView({
             </div>
 
             <form
+              noValidate
               onSubmit={(e) => {
                 void handleSaveEventModal(e);
               }}

@@ -261,6 +261,9 @@ export function VocabView({
   const [quizAnswers, setQuizAnswers] = useState<Record<number, number>>({});
   const [quizFinished, setQuizFinished] = useState(false);
   const [savingQuiz, setSavingQuiz] = useState(false);
+  const [pendingQuizUpdates, setPendingQuizUpdates] = useState<
+    VocabProgress[] | null
+  >(null);
 
   // Add Custom Word modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
@@ -353,6 +356,7 @@ export function VocabView({
     setLoading(true);
     setProgressLoadError(null);
     setCustomLoadError(null);
+    setPendingQuizUpdates(null);
     initialProgressSyncedRef.current = false;
 
     const db = getFirestoreDb();
@@ -480,6 +484,7 @@ export function VocabView({
       setQuizIndex(0);
       setQuizAnswers({});
       setQuizFinished(false);
+      setPendingQuizUpdates(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, activePoolKey, rebuildSessionQueue]);
@@ -563,7 +568,12 @@ export function VocabView({
           utterance.voice = matchedVoice;
         }
 
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
+          const errorCode = (event as SpeechSynthesisErrorEvent | undefined)
+            ?.error;
+          if (errorCode === "canceled" || errorCode === "interrupted") {
+            return;
+          }
           if (mountedRef.current) {
             setSpeechError("Không thể phát âm từ này trên thiết bị hiện tại.");
           }
@@ -582,12 +592,14 @@ export function VocabView({
     setActiveTab(tab);
     setMutationError(null);
     setSpeechError(null);
+    setPendingQuizUpdates(null);
   };
 
   const handleSwitchMode = (nextMode: StudyMode) => {
     setStudyMode(nextMode);
     setMutationError(null);
     setSpeechError(null);
+    setPendingQuizUpdates(null);
     if (nextMode === "quiz") {
       setQuizQuestions(buildQuickQuiz(activePool, 10));
       setQuizIndex(0);
@@ -748,6 +760,78 @@ export function VocabView({
     setTilt({ rx: 0, ry: 0 });
   };
 
+  const commitQuizUpdates = useCallback(
+    async (updates: VocabProgress[]) => {
+      setMutationError(null);
+      const prevSnapshot: Record<string, VocabProgress | undefined> = {};
+      for (const item of updates) {
+        prevSnapshot[item.wordId] = progressMapRef.current[item.wordId];
+      }
+
+      setProgressMap((prev) => {
+        const next = { ...prev };
+        for (const item of updates) {
+          next[item.wordId] = item;
+        }
+        return next;
+      });
+
+      if (
+        isDemoMode ||
+        !user?.uid ||
+        !isFirebaseConfigured() ||
+        updates.length === 0
+      ) {
+        setPendingQuizUpdates(null);
+        return;
+      }
+
+      setSavingQuiz(true);
+      try {
+        const db = getFirestoreDb();
+        const batch = writeBatch(db);
+        for (const item of updates) {
+          const ref = doc(db, "users", user.uid, "vocabProgress", item.wordId);
+          batch.set(ref, {
+            wordId: item.wordId,
+            tier: item.tier,
+            status: item.status,
+            correctCount: item.correctCount,
+            wrongCount: item.wrongCount,
+            nextReviewAt: item.nextReviewAt,
+            lastReviewedAt: item.lastReviewedAt,
+          });
+        }
+        await batch.commit();
+        if (!mountedRef.current) return;
+        setPendingQuizUpdates(null);
+      } catch {
+        if (!mountedRef.current) return;
+        setProgressMap((prev) => {
+          const rollback = { ...prev };
+          for (const item of updates) {
+            const prevProg = prevSnapshot[item.wordId];
+            if (prevProg) {
+              rollback[item.wordId] = prevProg;
+            } else {
+              delete rollback[item.wordId];
+            }
+          }
+          return rollback;
+        });
+        setPendingQuizUpdates(updates);
+        setMutationError(
+          "Đã chấm điểm xong nhưng chưa thể đồng bộ tiến độ ôn tập. Vui lòng thử lại."
+        );
+      } finally {
+        if (mountedRef.current) {
+          setSavingQuiz(false);
+        }
+      }
+    },
+    [isDemoMode, user?.uid]
+  );
+
   const handleQuizAdvance = async () => {
     if (savingQuiz || quizFinished) return;
     if (quizIndex + 1 < quizQuestions.length) {
@@ -756,16 +840,13 @@ export function VocabView({
     }
 
     // Finish quiz and persist SRS updates
-    setMutationError(null);
     const now = new Date();
-    const prevSnapshot: Record<string, VocabProgress | undefined> = {};
     const updates: VocabProgress[] = [];
 
     quizQuestions.forEach((question, idx) => {
       const chosen = quizAnswers[idx];
       const rating: SrsRating = chosen === question.correctIndex ? "good" : "again";
-      const prevProg = progressMap[question.word.id];
-      prevSnapshot[question.word.id] = prevProg;
+      const prevProg = progressMapRef.current[question.word.id];
       updates.push(
         scheduleNextReview(
           prevProg,
@@ -777,58 +858,8 @@ export function VocabView({
       );
     });
 
-    setProgressMap((prev) => {
-      const next = { ...prev };
-      for (const item of updates) {
-        next[item.wordId] = item;
-      }
-      return next;
-    });
     setQuizFinished(true);
-
-    if (isDemoMode || !user?.uid || !isFirebaseConfigured() || updates.length === 0) {
-      return;
-    }
-
-    setSavingQuiz(true);
-    try {
-      const db = getFirestoreDb();
-      const batch = writeBatch(db);
-      for (const item of updates) {
-        const ref = doc(db, "users", user.uid, "vocabProgress", item.wordId);
-        batch.set(ref, {
-          wordId: item.wordId,
-          tier: item.tier,
-          status: item.status,
-          correctCount: item.correctCount,
-          wrongCount: item.wrongCount,
-          nextReviewAt: item.nextReviewAt,
-          lastReviewedAt: item.lastReviewedAt,
-        });
-      }
-      await batch.commit();
-    } catch {
-      if (!mountedRef.current) return;
-      setProgressMap((prev) => {
-        const rollback = { ...prev };
-        for (const item of updates) {
-          const prevProg = prevSnapshot[item.wordId];
-          if (prevProg) {
-            rollback[item.wordId] = prevProg;
-          } else {
-            delete rollback[item.wordId];
-          }
-        }
-        return rollback;
-      });
-      setMutationError(
-        "Đã chấm điểm xong nhưng chưa thể đồng bộ tiến độ ôn tập. Vui lòng thử lại."
-      );
-    } finally {
-      if (mountedRef.current) {
-        setSavingQuiz(false);
-      }
-    }
+    await commitQuizUpdates(updates);
   };
 
   const handleOpenAddModal = () => {
@@ -887,12 +918,6 @@ export function VocabView({
 
     const newId = makeCustomWordId();
     const nowMs = Date.now();
-  const activeErrors = [
-    progressLoadError,
-    customLoadError,
-    mutationError,
-    speechError,
-  ].filter((msg): msg is string => Boolean(msg));
     const newWord: VocabWord = {
       id: newId,
       word,
@@ -1580,18 +1605,40 @@ export function VocabView({
               <p className="mt-1 text-xs text-[var(--text-subtle)]">
                 {savingQuiz
                   ? "Đang lưu tiến độ ôn tập..."
-                  : "Tiến độ ôn tập ngắt quãng của các từ vừa làm đã được cập nhật."}
+                  : pendingQuizUpdates
+                    ? "Chưa thể đồng bộ tiến độ ôn tập. Bấm thử lưu lại để lưu kết quả."
+                    : "Tiến độ ôn tập ngắt quãng của các từ vừa làm đã được cập nhật."}
               </p>
               <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {pendingQuizUpdates && (
+                  <button
+                    type="button"
+                    disabled={savingQuiz}
+                    onClick={() => {
+                      void commitQuizUpdates(pendingQuizUpdates);
+                    }}
+                    className="ui-btn-primary h-8 px-3.5 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Thử lưu lại</span>
+                  </button>
+                )}
                 <button
                   type="button"
+                  disabled={savingQuiz}
                   onClick={() => {
+                    setPendingQuizUpdates(null);
+                    setMutationError(null);
                     setQuizQuestions(buildQuickQuiz(activePool, 10));
                     setQuizIndex(0);
                     setQuizAnswers({});
                     setQuizFinished(false);
                   }}
-                  className="ui-btn-primary h-8 px-3.5 text-xs"
+                  className={
+                    pendingQuizUpdates
+                      ? "ui-btn-outline h-8 px-3.5 text-xs"
+                      : "ui-btn-primary h-8 px-3.5 text-xs"
+                  }
                 >
                   <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>Làm bài mới</span>

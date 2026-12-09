@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { checkSelfAllowed, validateEmailInput } from "./allowlist-client";
+import {
+  checkSelfAllowed,
+  removeAllowedEmail,
+  validateEmailInput,
+} from "./allowlist-client";
 
 describe("validateEmailInput", () => {
   it("trims and lowercases valid email addresses", () => {
@@ -19,6 +23,17 @@ describe("validateEmailInput", () => {
     expect(validateEmailInput("user@localhost")).toBeNull();
     expect(validateEmailInput("a b@gmail.com")).toBeNull();
     expect(validateEmailInput("user@.com")).toBeNull();
+  });
+});
+
+describe("removeAllowedEmail", () => {
+  it("rejects malformed email inputs before touching Firestore", async () => {
+    await expect(removeAllowedEmail("not-an-email")).rejects.toThrow(
+      "Địa chỉ email không hợp lệ."
+    );
+    await expect(removeAllowedEmail("foo/bar@evil.com")).rejects.toThrow(
+      "Địa chỉ email không hợp lệ."
+    );
   });
 });
 

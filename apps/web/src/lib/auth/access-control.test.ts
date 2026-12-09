@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   AuthError,
   extractBearerToken,
+  getAdminApp,
   isEmailAllowed,
   normalizeEmail,
   parseServiceAccountJson,
@@ -231,6 +232,32 @@ describe("parseServiceAccountJson", () => {
       expect((err as AuthError).status).toBe(500);
     }
   });
+
+  it("wraps cert()/initializeApp failures in getAdminApp() as AuthError(500, SERVER_CONFIG_ERROR)", () => {
+    const prevSa = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON = JSON.stringify({
+      project_id: "nook-demo",
+      client_email: "firebase-adminsdk@nook-demo.iam.gserviceaccount.com",
+      private_key: "invalid-non-pem-private-key",
+    });
+
+    try {
+      expect(() => getAdminApp()).toThrowError(AuthError);
+      try {
+        getAdminApp();
+      } catch (err) {
+        expect(err).toBeInstanceOf(AuthError);
+        expect((err as AuthError).status).toBe(500);
+        expect((err as AuthError).code).toBe("SERVER_CONFIG_ERROR");
+      }
+    } finally {
+      if (prevSa === undefined) {
+        delete process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+      } else {
+        process.env.FIREBASE_SERVICE_ACCOUNT_JSON = prevSa;
+      }
+    }
+  });
 });
 
 describe("isFirebaseConfigured", () => {
@@ -273,6 +300,7 @@ describe("handleConverterTokenRequest", () => {
     });
 
     expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     const body = (await res.json()) as {
       token: string;
       expiresIn: number;
@@ -344,5 +372,57 @@ describe("handleConverterTokenRequest", () => {
     expect(await missingUrlRes.json()).toMatchObject({
       code: "CONVERTER_NOT_CONFIGURED",
     });
+  });
+
+  it("falls back to NEXT_PUBLIC_CONVERTER_BASE_URL when CONVERTER_BASE_URL is whitespace and catches mintConverterToken errors", async () => {
+    const prevBase = process.env.CONVERTER_BASE_URL;
+    const prevPublicBase = process.env.NEXT_PUBLIC_CONVERTER_BASE_URL;
+    const prevSecret = process.env.CONVERTER_SHARED_SECRET;
+
+    process.env.CONVERTER_BASE_URL = "   ";
+    process.env.NEXT_PUBLIC_CONVERTER_BASE_URL = "https://public-conv.example.com/";
+    process.env.CONVERTER_SHARED_SECRET = VALID_SECRET;
+
+    try {
+      const okReq = new Request("http://localhost/api/converter/token", {
+        method: "POST",
+      });
+      const okRes = await handleConverterTokenRequest(okReq, {
+        verifyRequest: async () => ({
+          uid: "u1",
+          email: "minh@gmail.com",
+          isOwner: true,
+        }),
+      });
+      expect(okRes.status).toBe(200);
+      expect(okRes.headers.get("cache-control")).toBe("no-store");
+      expect(await okRes.json()).toMatchObject({
+        converterBaseUrl: "https://public-conv.example.com",
+      });
+
+      const mintFailRes = await handleConverterTokenRequest(okReq, {
+        verifyRequest: async () => ({
+          uid: "",
+          email: "minh@gmail.com",
+          isOwner: true,
+        }),
+        converterSecret: VALID_SECRET,
+        converterBaseUrl: "https://conv.example.com",
+      });
+      expect(mintFailRes.status).toBe(500);
+      expect(mintFailRes.headers.get("cache-control")).toBe("no-store");
+      expect(await mintFailRes.json()).toMatchObject({
+        code: "INTERNAL_ERROR",
+      });
+    } finally {
+      if (prevBase === undefined) delete process.env.CONVERTER_BASE_URL;
+      else process.env.CONVERTER_BASE_URL = prevBase;
+
+      if (prevPublicBase === undefined) delete process.env.NEXT_PUBLIC_CONVERTER_BASE_URL;
+      else process.env.NEXT_PUBLIC_CONVERTER_BASE_URL = prevPublicBase;
+
+      if (prevSecret === undefined) delete process.env.CONVERTER_SHARED_SECRET;
+      else process.env.CONVERTER_SHARED_SECRET = prevSecret;
+    }
   });
 });

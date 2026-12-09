@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 import unicodedata
@@ -20,6 +21,7 @@ from pdf2docx import Converter
 import pymupdf
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
+MAX_DOCX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_MULTIPART_BODY_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
 UPLOAD_CHUNK_SIZE = 64 * 1024
 MIN_DIGITAL_PDF_CHARS = 10
@@ -271,9 +273,15 @@ def _validate_docx_sync(input_path: Path) -> None:
         if not zipfile.is_zipfile(input_path):
             raise InvalidFileError("File Word (.docx) không đúng định dạng.")
         with zipfile.ZipFile(input_path, "r") as zf:
-            if "word/document.xml" not in set(zf.namelist()):
+            infos = zf.infolist()
+            if "word/document.xml" not in {info.filename for info in infos}:
                 raise InvalidFileError(
                     "File Word (.docx) thiếu cấu trúc tài liệu hợp lệ."
+                )
+            total_uncompressed = sum(max(0, info.file_size) for info in infos)
+            if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise InvalidFileError(
+                    "Dung lượng giải nén của file Word (.docx) vượt quá giới hạn an toàn."
                 )
         docx.Document(str(input_path))
     except ConverterError:
@@ -310,16 +318,43 @@ def _run_docx_to_pdf_sync(
         str(input_path),
     ]
 
+    proc: subprocess.Popen[str] | None = None
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=LIBREOFFICE_TIMEOUT_SECONDS,
-            check=False,
-            env=env,
-        )
-    except (FileNotFoundError, subprocess.TimeoutExpired, OSError) as exc:
+        if os.name == "posix":
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+                start_new_session=True,
+            )
+        else:
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+        proc.communicate(timeout=LIBREOFFICE_TIMEOUT_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        if proc is not None:
+            try:
+                if os.name == "posix":
+                    os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                else:
+                    proc.kill()
+            except OSError:
+                pass
+            try:
+                proc.communicate(timeout=5)
+            except Exception:
+                pass
+        raise ConversionFailedError(
+            "Trình chuyển đổi tài liệu không khả dụng hoặc quá thời gian xử lý."
+        ) from exc
+    except (FileNotFoundError, OSError) as exc:
         raise ConversionFailedError(
             "Trình chuyển đổi tài liệu không khả dụng hoặc quá thời gian xử lý."
         ) from exc

@@ -41,7 +41,10 @@ async function getSecretKey(
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -126,14 +129,13 @@ export async function handleConverterTokenRequest(
 
   const secret =
     overrides?.converterSecret ?? process.env.CONVERTER_SHARED_SECRET ?? "";
-  const converterBaseUrl = (
-    overrides?.converterBaseUrl ??
-    process.env.CONVERTER_BASE_URL ??
-    process.env.NEXT_PUBLIC_CONVERTER_BASE_URL ??
-    ""
-  )
-    .trim()
-    .replace(/\/+$/, "");
+  const rawConverterBaseUrl =
+    overrides?.converterBaseUrl !== undefined
+      ? overrides.converterBaseUrl
+      : process.env.CONVERTER_BASE_URL?.trim() ||
+        process.env.NEXT_PUBLIC_CONVERTER_BASE_URL?.trim() ||
+        "";
+  const converterBaseUrl = rawConverterBaseUrl.trim().replace(/\/+$/, "");
 
   if (secret.trim().length < MIN_SECRET_LENGTH || !converterBaseUrl) {
     return jsonResponse(
@@ -145,11 +147,20 @@ export async function handleConverterTokenRequest(
     );
   }
 
-  const token = await mintConverterToken(
-    { uid: identity.uid, email: identity.email },
-    secret,
-    CONVERTER_TOKEN_TTL_SECONDS
-  );
+  let token: string;
+  try {
+    token = await mintConverterToken(
+      { uid: identity.uid, email: identity.email },
+      secret,
+      CONVERTER_TOKEN_TTL_SECONDS
+    );
+  } catch (err) {
+    const message =
+      err instanceof Error && err.message
+        ? err.message
+        : "Failed to mint converter token.";
+    return jsonResponse({ error: message, code: "INTERNAL_ERROR" }, 500);
+  }
 
   return jsonResponse(
     {

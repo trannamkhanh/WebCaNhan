@@ -154,9 +154,17 @@ export function getAdminApp(): App {
   const serviceAccount = parseServiceAccountJson(
     process.env.FIREBASE_SERVICE_ACCOUNT_JSON ?? ""
   );
-  return initializeApp({
-    credential: cert(serviceAccount),
-  });
+  try {
+    return initializeApp({
+      credential: cert(serviceAccount),
+    });
+  } catch {
+    throw new AuthError(
+      "Cấu hình chứng chỉ máy chủ không hợp lệ.",
+      500,
+      "SERVER_CONFIG_ERROR"
+    );
+  }
 }
 
 /**

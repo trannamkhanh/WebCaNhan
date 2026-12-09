@@ -166,7 +166,12 @@ function sanitizeStringArray(
 function sanitizeReportForFirestore(
   report: DiagnosticReport
 ): DiagnosticReport {
-  const safeScore = Math.max(0, Math.min(990, Math.round(report.estimatedScore)));
+  const rawScore =
+    typeof report.estimatedScore === "number" &&
+    Number.isFinite(report.estimatedScore)
+      ? report.estimatedScore
+      : 0;
+  const safeScore = Math.max(0, Math.min(990, Math.round(rawScore)));
   const overallSummary =
     typeof report.overallSummary === "string" && report.overallSummary.trim()
       ? report.overallSummary.trim().slice(0, 5000)
@@ -473,6 +478,7 @@ export function EvalView({
 
   // Audio & Web Speech playback inside runner
   const runnerAudioRef = useRef<HTMLAudioElement | null>(null);
+  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
   const [runnerAudioError, setRunnerAudioError] = useState(false);
   const [showRunnerScript, setShowRunnerScript] = useState(false);
   const [speechPlaying, setSpeechPlaying] = useState(false);
@@ -575,6 +581,7 @@ export function EvalView({
   }, [runnerOpen]);
 
   const stopAllPlayback = useCallback(() => {
+    activeUtteranceRef.current = null;
     if (runnerAudioRef.current) {
       try {
         runnerAudioRef.current.pause();
@@ -1017,6 +1024,7 @@ export function EvalView({
       try {
         const synth = window.speechSynthesis;
         if (speechPlaying) {
+          activeUtteranceRef.current = null;
           synth.cancel();
           setSpeechPlaying(false);
           return;
@@ -1024,9 +1032,11 @@ export function EvalView({
 
         const voices =
           typeof synth.getVoices === "function" ? synth.getVoices() : [];
+        activeUtteranceRef.current = null;
         synth.cancel();
 
         const utterance = new SpeechSynthesisUtterance(script);
+        activeUtteranceRef.current = utterance;
         utterance.lang = "en-US";
         utterance.rate = 0.95;
         const enVoice = voices.find((v) =>
@@ -1037,9 +1047,24 @@ export function EvalView({
         }
 
         utterance.onend = () => {
-          if (mountedRef.current) setSpeechPlaying(false);
+          if (activeUtteranceRef.current === utterance) {
+            activeUtteranceRef.current = null;
+            if (mountedRef.current) setSpeechPlaying(false);
+          }
         };
-        utterance.onerror = () => {
+        utterance.onerror = (event) => {
+          const errorCode = (event as SpeechSynthesisErrorEvent | undefined)
+            ?.error;
+          if (errorCode === "canceled" || errorCode === "interrupted") {
+            if (activeUtteranceRef.current === utterance) {
+              activeUtteranceRef.current = null;
+              if (mountedRef.current) setSpeechPlaying(false);
+            }
+            return;
+          }
+          if (activeUtteranceRef.current === utterance) {
+            activeUtteranceRef.current = null;
+          }
           if (mountedRef.current) {
             setSpeechPlaying(false);
             setSpeechWarning(
@@ -1052,6 +1077,7 @@ export function EvalView({
         setSpeechPlaying(true);
         synth.speak(utterance);
       } catch {
+        activeUtteranceRef.current = null;
         setSpeechPlaying(false);
         setSpeechWarning(
           "Không thể phát giọng nói trên trình duyệt này. Bạn có thể xem lời thoại bên dưới."
@@ -1967,6 +1993,9 @@ export function EvalView({
                     key={rec.id}
                     type="button"
                     onClick={() => {
+                      if (rec.id !== activeRecord.id) {
+                        setAnalysisWarning(null);
+                      }
                       setSelectedRecordId(rec.id);
                       setReviewOpen(false);
                     }}

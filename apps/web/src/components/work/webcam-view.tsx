@@ -173,6 +173,11 @@ export function WebcamView() {
         if (!mountedRef.current || requestId !== requestIdRef.current) {
           return;
         }
+        const errName =
+          err instanceof DOMException || err instanceof Error ? err.name : "";
+        if (errName === "OverconstrainedError") {
+          setSelectedDeviceId("");
+        }
         setStatus("error");
         setErrorMessage(getCameraErrorMessage(err));
       }

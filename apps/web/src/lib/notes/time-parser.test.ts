@@ -123,15 +123,36 @@ describe("parseNoteScheduleLines", () => {
       "09:00k Giảm giá",
       "20 cái bánh 50%",
       "1.5h Chạy bộ",
+      "1,5h đọc sách",
+      "2,5 giờ chạy bộ",
       "13pm Sai định dạng AM/PM",
       "09:00 Họp với Mai",
+      "20:00 Đọc 1/2 quyển sách",
+      "19:30 Đọc 3/4 cuốn tiểu thuyết",
+      "08:00 Họp 1/2 giờ",
     ].join("\n");
 
     const parsed = parseNoteScheduleLines(content, ref, []);
-    expect(parsed).toHaveLength(1);
+    expect(parsed).toHaveLength(4);
     expect(parsed[0].title).toBe("Họp với Mai");
     expect(parsed[0].startAt.getDate()).toBe(10);
     expect(parsed[0].startAt.getHours()).toBe(9);
+
+    expect(parsed[1].timeLabel).toBe("20:00");
+    expect(parsed[1].title).toBe("Đọc 1/2 quyển sách");
+    expect(parsed[1].startAt.getFullYear()).toBe(2026);
+    expect(parsed[1].startAt.getMonth()).toBe(11);
+    expect(parsed[1].startAt.getDate()).toBe(10);
+
+    expect(parsed[2].timeLabel).toBe("19:30");
+    expect(parsed[2].title).toBe("Đọc 3/4 cuốn tiểu thuyết");
+    expect(parsed[2].startAt.getMonth()).toBe(11);
+    expect(parsed[2].startAt.getDate()).toBe(10);
+
+    expect(parsed[3].timeLabel).toBe("08:00");
+    expect(parsed[3].title).toBe("Họp 1/2 giờ");
+    expect(parsed[3].startAt.getMonth()).toBe(11);
+    expect(parsed[3].startAt.getDate()).toBe(10);
   });
 
   it("marks lines present in ignoredLineKeys as muted across edits and reordering without resurrecting them", () => {

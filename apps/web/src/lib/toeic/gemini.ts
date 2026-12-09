@@ -101,8 +101,18 @@ const generatedQuestionSchema = z.object({
   skill: skillSchema,
   subtopic: z.string().trim().min(1).max(160),
   prompt: z.string().trim().min(1).max(1000),
-  passage: z.string().trim().max(4000).optional(),
-  audioScript: z.string().trim().max(3000).optional(),
+  passage: z
+    .string()
+    .trim()
+    .max(4000)
+    .nullish()
+    .transform((val) => val ?? undefined),
+  audioScript: z
+    .string()
+    .trim()
+    .max(3000)
+    .nullish()
+    .transform((val) => val ?? undefined),
   options: z
     .tuple([
       z.string().trim().min(1).max(400),
@@ -268,7 +278,7 @@ export function resolveGeminiModel(): string {
  */
 export function stripMarkdownFences(rawText: string): string {
   const trimmed = rawText.trim();
-  const match = trimmed.match(/^```(?:json)?\s*\r?\n([\s\S]*?)\r?\n?```$/i);
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
   if (match) {
     return match[1].trim();
   }

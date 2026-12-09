@@ -311,4 +311,83 @@ describe("ListeningView", () => {
     expect(firestoreMocks.setDoc).not.toHaveBeenCalled();
     expect(screen.getByText("Bản nháp demo")).toBeTruthy();
   });
+
+  it("ignores stale setDoc completions/failures when user clicks 'Làm lại' or switches drills mid-save", async () => {
+    let resolveFirstSave!: () => void;
+    let rejectSecondSave!: (err: Error) => void;
+    firestoreMocks.setDoc
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveFirstSave = resolve;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectSecondSave = reject;
+          })
+      );
+
+    render(<ListeningView />);
+    await act(async () => {
+      firestoreMocks.sessionsNext?.({ docs: [] });
+    });
+
+    // Complete drill-1 attempt 1 -> setDoc is in flight
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Please place them in the blue tray at reception\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+
+    // Rapidly click "Làm lại" before first setDoc resolves
+    fireEvent.click(screen.getByRole("button", { name: /Làm lại/i }));
+    await act(async () => {
+      resolveFirstSave();
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/Đã lưu điểm/i)).toBeNull();
+
+    // Complete attempt 2 -> second setDoc is in flight, then switch to drill-2 before it rejects
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Please place them in the blue tray at reception\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: /Hỏi đáp gián tiếp/i }));
+    await act(async () => {
+      rejectSecondSave(new Error("stale network failure"));
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByText(/Lưu kết quả thất bại/i)).toBeNull();
+  });
 });

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { LoginScreen } from "@/components/auth/login-screen";
 import { MemberDialog } from "@/components/auth/member-dialog";
@@ -78,6 +78,16 @@ export default function HomePage() {
   const [latestToeicScore, setLatestToeicScore] = useState<number | null>(null);
   const [preferredVocabTier, setPreferredVocabTier] =
     useState<VocabTier | null>(null);
+
+  const currentUid = user?.uid ?? null;
+  useEffect(() => {
+    setMemberDialogOpen(false);
+    setTodayEventCount(0);
+    setWeatherTempLabel(null);
+    setVocabDueCount(0);
+    setLatestToeicScore(null);
+    setPreferredVocabTier(null);
+  }, [currentUid]);
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);

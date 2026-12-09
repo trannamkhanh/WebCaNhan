@@ -197,4 +197,45 @@ describe("WebcamView", () => {
 
     expect(screen.getByRole("alert").textContent).toMatch(/không hỗ trợ/i);
   });
+
+  it("clears selectedDeviceId on OverconstrainedError so next 'Bật camera' falls back cleanly", async () => {
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
+      { kind: "videoinput", deviceId: "cam-2", label: "Camera USB" },
+    ]);
+    const initial = createMockStream(1, "cam-1");
+    const overconstrained = new DOMException("Overconstrained", "OverconstrainedError");
+    const recovered = createMockStream(1, "cam-1");
+
+    getUserMediaMock
+      .mockResolvedValueOnce(initial.stream)
+      .mockRejectedValueOnce(overconstrained)
+      .mockResolvedValueOnce(recovered.stream);
+
+    render(<WebcamView />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+
+    const select = screen.getByLabelText(/Thiết bị/i) as HTMLSelectElement;
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "cam-2" } });
+    });
+
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Camera đã chọn hiện không khả dụng/i
+    );
+
+    // Next click on "Bật camera" must NOT keep failing with exact: cam-2
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: true,
+      audio: false,
+    });
+    expect(screen.getByRole("button", { name: /Tắt camera/i })).toBeTruthy();
+  });
 });

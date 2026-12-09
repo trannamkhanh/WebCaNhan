@@ -197,4 +197,56 @@ describe("WeatherView search cancellation", () => {
     expect(screen.getByRole("heading", { name: "Đà Nẵng" })).toBeTruthy();
     expect(onTempLabelChange).toHaveBeenLastCalledWith("26°");
   });
+
+  it("resets searching state when editing during in-flight search, maps TypeError to Vietnamese fallback, and formats S/W coordinates", async () => {
+    weatherApiMocks.searchCities.mockImplementationOnce(
+      () => new Promise<CityOption[]>(() => {})
+    );
+
+    render(<WeatherView />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const input = screen.getByLabelText("Tìm thành phố");
+    const submitBtn = screen.getByRole("button", { name: "Tìm" }) as HTMLButtonElement;
+
+    // Submit search -> searching=true (submit button disabled while in-flight)
+    fireEvent.change(input, { target: { value: "Sydney" } });
+    fireEvent.submit(input.closest("form")!);
+    expect(submitBtn.disabled).toBe(true);
+
+    // Typing again cancels in-flight search and resets searching=false during debounce
+    fireEvent.change(input, { target: { value: "Sydney, AU" } });
+    expect(submitBtn.disabled).toBe(false);
+
+    // Selecting a Southern/Western hemisphere city formats °S and °W with Math.abs
+    weatherApiMocks.searchCities.mockResolvedValueOnce([
+      {
+        name: "Rio de Janeiro",
+        country: "Brazil",
+        lat: -22.9068,
+        lon: -43.1729,
+      },
+    ]);
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+      await Promise.resolve();
+    });
+
+    weatherApiMocks.fetchWeatherForecast.mockRejectedValueOnce(
+      new TypeError("Failed to fetch")
+    );
+    fireEvent.click(screen.getByRole("option"));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText(/22\.91°S, 43\.17°W/)).toBeTruthy();
+    expect(screen.queryByText(/Failed to fetch/i)).toBeNull();
+    expect(
+      screen.getByText(/Không thể tải dữ liệu thời tiết\. Vui lòng thử lại\./i)
+    ).toBeTruthy();
+  });
 });

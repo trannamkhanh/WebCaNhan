@@ -18,7 +18,7 @@ interface ExtractedTimeResult {
 }
 
 const INVALID_DATE_AFTER_UNITS_RE =
-  /^\s*(?:câu|điểm|bài|phần|trang|cái|chiếc|người|k|đ|vnđ|vnd|%)(?![\p{L}\p{N}])/iu;
+  /^\s*(?:câu|điểm|bài|phần|trang|cái|chiếc|người|quyển|cuốn|tờ|giờ|tiếng|phút|giây|k|đ|vnđ|vnd|%)(?![\p{L}\p{N}])/iu;
 
 const CURRENCY_OR_UNIT_SUFFIX_RE =
   /^(?:k|đ|d|vnđ|vnd|%)(?![\p{L}\p{N}])|^\s+(?:cái|chiếc|người|kg|g|mg|ml|lít|trang|câu|điểm|bài|phần|tuổi|tờ|cuốn|quyển)(?![\p{L}\p{N}])/iu;
@@ -270,7 +270,7 @@ function extractTimeToken(
 
   // Pattern A: [period] HH:MM [am|pm|period]
   const colonRe =
-    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(\d{1,2}):(\d{2})(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
+    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(?<!\d[.,])(\d{1,2}):(\d{2})(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
   for (const m of masked.matchAll(colonRe)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
@@ -291,7 +291,7 @@ function extractTimeToken(
 
   // Pattern B: [period] Hh[MM] / H giờ [MM] [am|pm|period]
   const hourMarkerRe =
-    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(\d{1,2})\s*(?:h|giờ)(?:\s*(\d{2})(?:\s*(?:phút|p))?)?(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
+    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(?<!\d[.,])(\d{1,2})\s*(?:h|giờ)(?:\s*(\d{2})(?:\s*(?:phút|p))?)?(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
   for (const m of masked.matchAll(hourMarkerRe)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
@@ -310,7 +310,7 @@ function extractTimeToken(
 
   // Pattern C: H am / H pm
   const amPmRe =
-    /(?<![\p{L}\p{N}.:/-])(\d{1,2})\s*(am|pm)(?![\p{L}\p{N}:])/giu;
+    /(?<![\p{L}\p{N}.:/-])(?<!\d[.,])(\d{1,2})\s*(am|pm)(?![\p{L}\p{N}:])/giu;
   for (const m of masked.matchAll(amPmRe)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;

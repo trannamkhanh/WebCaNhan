@@ -1,6 +1,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PDFDocument } from "pdf-lib";
 import { ConverterView } from "./converter-view";
 import { MAX_REMOTE_BYTES } from "@/lib/converter/remote-client";
 
@@ -278,5 +279,75 @@ describe("ConverterView", () => {
     fireEvent.click(screen.getByRole("tab", { name: /Gộp \/ Tách PDF/i }));
     expect(screen.getByRole("button", { name: /Gộp PDF/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Tách PDF/i })).toBeTruthy();
+  });
+
+  it("ignores stale slower file.arrayBuffer() resolutions in handleSelectSplitPdf and preserves drag state over child dragLeave", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const doc1 = await PDFDocument.create();
+    doc1.addPage();
+    const bytes1 = await doc1.save();
+
+    const doc2 = await PDFDocument.create();
+    doc2.addPage();
+    doc2.addPage();
+    const bytes2 = await doc2.save();
+
+    let resolveSlowBuffer!: (buf: ArrayBuffer) => void;
+    const slowFile = new File(["slow"], "slow-first.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(slowFile, "arrayBuffer", {
+      value: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveSlowBuffer = resolve;
+        }),
+    });
+
+    const fastFile = new File(["fast"], "fast-second.pdf", {
+      type: "application/pdf",
+    });
+    Object.defineProperty(fastFile, "arrayBuffer", {
+      value: async () => bytes2.slice().buffer,
+    });
+
+    const { container } = render(<ConverterView />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Gộp \/ Tách PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tách PDF/i }));
+
+    // Verify DropzoneField.onDragLeave ignores leaving to a child element
+    const dropzoneText = screen.getByText(/Kéo thả file PDF muốn tách trang/i);
+    const dropzone = dropzoneText.parentElement as HTMLElement;
+    fireEvent.dragOver(dropzone);
+    expect(dropzone.className).toContain("bg-[var(--surface-muted)]");
+    fireEvent.dragLeave(dropzone, { relatedTarget: dropzoneText });
+    expect(dropzone.className).toContain("bg-[var(--surface-muted)]");
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+
+    // Select slow first PDF, then fast second PDF before slow arrayBuffer resolves
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [slowFile] } });
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [fastFile] } });
+    });
+
+    expect(screen.getByText("fast-second.pdf")).toBeTruthy();
+
+    // Now resolve the stale first file.arrayBuffer() -> must NOT overwrite fast-second.pdf
+    await act(async () => {
+      resolveSlowBuffer(bytes1.slice().buffer);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("fast-second.pdf")).toBeTruthy();
+    expect(screen.queryByText("slow-first.pdf")).toBeNull();
   });
 });

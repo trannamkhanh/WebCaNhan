@@ -240,6 +240,23 @@ describe("gradeDiagnosticTest & buildFallbackReport", () => {
     expect(["listening", "grammar", "vocabulary", "reading"]).toContain(
       fallback.recommendedFocus
     );
+
+    // Distinct Week 1, 2, 3 skills even when second weakest is vocabulary
+    const customAnswers: Record<string, number> = {};
+    const targetCorrect = { listening: 0, vocabulary: 1, grammar: 2, reading: 4 };
+    const countSeen = { listening: 0, grammar: 0, vocabulary: 0, reading: 0 };
+    for (const q of TOEIC_BASELINE_TEST) {
+      countSeen[q.skill] += 1;
+      customAnswers[q.id] =
+        countSeen[q.skill] <= targetCorrect[q.skill]
+          ? q.correctIndex
+          : (q.correctIndex + 1) % 4;
+    }
+    const customGraded = gradeDiagnosticTest(TOEIC_BASELINE_TEST, customAnswers);
+    const customFallback = buildFallbackReport(customGraded, 750);
+    const week1to3Focuses = customFallback.studyPlan.slice(0, 3).map((w) => w.focus);
+    expect(new Set(week1to3Focuses).size).toBe(3);
+    expect(week1to3Focuses).toEqual(["Nghe hiểu", "Từ vựng", "Ngữ pháp"]);
   });
 });
 
@@ -250,6 +267,9 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
 
     const fenced = "```json\n" + JSON.stringify(sample) + "\n```";
     expect(parseGeminiReportJson(fenced)).toEqual(sample);
+
+    const singleLineFenced = "```json " + JSON.stringify(sample) + "```";
+    expect(parseGeminiReportJson(singleLineFenced)).toEqual(sample);
 
     expect(() => parseGeminiReportJson("not valid json")).toThrow();
     expect(() =>
@@ -273,6 +293,19 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
       "```json\n" + JSON.stringify(questions) + "\n```"
     );
     expect(parsedFromFencedArray).toHaveLength(16);
+
+    // Null optional fields (passage/audioScript on non-applicable skills) + single-line fence
+    const nullableQuestions = questions.map((q) => ({
+      ...q,
+      passage: q.skill === "reading" ? q.passage : null,
+      audioScript: q.skill === "listening" ? q.audioScript : null,
+    }));
+    const parsedNullables = parseGeneratedTestJson(
+      "```json " + JSON.stringify({ questions: nullableQuestions }) + "```"
+    );
+    expect(parsedNullables).toHaveLength(16);
+    expect(parsedNullables.find((q) => q.skill === "grammar")?.passage).toBeUndefined();
+    expect(parsedNullables.find((q) => q.skill === "grammar")?.audioScript).toBeUndefined();
 
     // Wrong skill balance (15 items) -> rejects
     expect(() =>

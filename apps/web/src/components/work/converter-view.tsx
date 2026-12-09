@@ -176,7 +176,9 @@ function DropzoneField({
       }}
       onDragLeave={(e) => {
         e.preventDefault();
-        setIsDragging(false);
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setIsDragging(false);
+        }
       }}
       onDrop={(e) => {
         e.preventDefault();
@@ -261,6 +263,7 @@ export function ConverterView() {
   const coldStartTimerRef = useRef<number | null>(null);
   const activeBlobUrlsRef = useRef<Set<string>>(new Set());
   const revokeTimersRef = useRef<number[]>([]);
+  const splitRequestIdRef = useRef(0);
 
   const clearColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current !== null) {
@@ -301,17 +304,19 @@ export function ConverterView() {
   // Cleanup timers and any pending Blob URLs on unmount
   useEffect(() => {
     mountedRef.current = true;
+    const activeBlobUrls = activeBlobUrlsRef.current;
     return () => {
       mountedRef.current = false;
+      splitRequestIdRef.current += 1;
       clearColdStartTimer();
       for (const timerId of revokeTimersRef.current) {
         window.clearTimeout(timerId);
       }
       revokeTimersRef.current = [];
-      for (const url of activeBlobUrlsRef.current) {
+      for (const url of activeBlobUrls) {
         URL.revokeObjectURL(url);
       }
-      activeBlobUrlsRef.current.clear();
+      activeBlobUrls.clear();
     };
   }, [clearColdStartTimer]);
 
@@ -323,6 +328,7 @@ export function ConverterView() {
   const handleTabChange = useCallback(
     (nextTab: ConverterTabId) => {
       if (isProcessing) return;
+      splitRequestIdRef.current += 1;
       setActiveTab(nextTab);
       setRemoteFile(null);
       setShowColdStartNotice(false);
@@ -640,6 +646,7 @@ export function ConverterView() {
     async (files: File[]) => {
       const file = files[0];
       if (!file) return;
+      const requestId = ++splitRequestIdRef.current;
       resetMessages();
 
       if (!isPdfFile(file)) {
@@ -650,12 +657,19 @@ export function ConverterView() {
 
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
+        if (!mountedRef.current || requestId !== splitRequestIdRef.current) {
+          return;
+        }
         const pageCount = await getPdfPageCount(bytes);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || requestId !== splitRequestIdRef.current) {
+          return;
+        }
         setSplitPdf({ file, bytes, pageCount });
         setSplitRangeExpr("");
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || requestId !== splitRequestIdRef.current) {
+          return;
+        }
         setSplitPdf(null);
         setErrorMessage(
           err instanceof Error && err.message
@@ -1129,6 +1143,7 @@ export function ConverterView() {
                   type="button"
                   disabled={isProcessing}
                   onClick={() => {
+                    splitRequestIdRef.current += 1;
                     setMergeSplitSubMode("merge-pdf");
                     resetMessages();
                   }}
@@ -1321,6 +1336,7 @@ export function ConverterView() {
                         type="button"
                         disabled={isProcessing}
                         onClick={() => {
+                          splitRequestIdRef.current += 1;
                           setSplitPdf(null);
                           setSplitRangeExpr("");
                           resetMessages();

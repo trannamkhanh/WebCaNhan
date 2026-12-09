@@ -95,6 +95,29 @@ function isSameCoords(aLat: number, aLon: number, bLat: number, bLon: number): b
   return Math.abs(aLat - bLat) < 0.01 && Math.abs(aLon - bLon) < 0.01;
 }
 
+function formatCoordsVi(lat: number, lon: number): string {
+  const latHem = lat >= 0 ? "N" : "S";
+  const lonHem = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(2)}°${latHem}, ${Math.abs(lon).toFixed(2)}°${lonHem}`;
+}
+
+function toVietnameseWeatherError(err: unknown, fallback: string): string {
+  if (err instanceof TypeError) {
+    return fallback;
+  }
+  if (err instanceof Error && err.message.trim()) {
+    if (
+      /^(?:failed to fetch|fetch failed|load failed|network ?error)/i.test(
+        err.message.trim()
+      )
+    ) {
+      return fallback;
+    }
+    return err.message;
+  }
+  return fallback;
+}
+
 function resolveInitialCity(
   weatherCity: string | null | undefined,
   weatherLat: number | null | undefined,
@@ -161,6 +184,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
       searchAbortRef.current.abort();
       searchAbortRef.current = null;
     }
+    setSearching(false);
   }, []);
 
   useEffect(() => {
@@ -237,10 +261,10 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : "Không thể tải dữ liệu thời tiết. Vui lòng thử lại.";
+        const msg = toVietnameseWeatherError(
+          err,
+          "Không thể tải dữ liệu thời tiết. Vui lòng thử lại."
+        );
         setErrorMessage(msg);
       } finally {
         if (active) {
@@ -295,9 +319,10 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
           return;
         }
         setSearchError(
-          err instanceof Error && err.message
-            ? err.message
-            : "Không thể tìm kiếm thành phố lúc này."
+          toVietnameseWeatherError(
+            err,
+            "Không thể tìm kiếm thành phố lúc này."
+          )
         );
         setSearchResults([]);
         setSearchOpen(true);
@@ -446,9 +471,10 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
     );
   }, [persistCityToProfile]);
 
+  const currentWeatherCode = forecast?.current.weatherCode ?? 0;
   const CurrentWeatherIcon = useMemo(
-    () => getWeatherIcon(forecast?.current.weatherCode ?? 0),
-    [forecast?.current.weatherCode]
+    () => getWeatherIcon(currentWeatherCode),
+    [currentWeatherCode]
   );
 
   const todayRainChance = forecast?.daily[0]?.rainChance ?? 0;
@@ -476,7 +502,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
             </div>
             <p className="mt-1 text-xs text-[var(--text-subtle)]">
               <span className="tabular-nums">
-                {selectedCity.lat.toFixed(2)}°N, {selectedCity.lon.toFixed(2)}°E
+                {formatCoordsVi(selectedCity.lat, selectedCity.lon)}
               </span>
               {saveNotice ? ` · ${saveNotice}` : ""}
             </p>
@@ -627,7 +653,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
                       </span>
                     </span>
                     <span className="tabular-nums ml-2 shrink-0 text-[11px] text-[var(--text-subtle)]">
-                      {item.lat.toFixed(2)}, {item.lon.toFixed(2)}
+                      {formatCoordsVi(item.lat, item.lon)}
                     </span>
                   </button>
                 ))}

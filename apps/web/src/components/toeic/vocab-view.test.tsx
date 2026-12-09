@@ -187,7 +187,7 @@ describe("VocabView", () => {
       lang = "";
       rate = 1;
       voice: unknown = null;
-      onerror: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
       constructor(text: string) {
         this.text = text;
       }
@@ -238,6 +238,21 @@ describe("VocabView", () => {
     fireEvent.click(screen.getByRole("button", { name: "Phát âm từ schedule" }));
     expect(speakSpy).toHaveBeenCalledTimes(2);
     expect(speakSpy.mock.calls[1][0].lang).toBe("en-GB");
+
+    // Web Speech "canceled" / "interrupted" events must NOT show error banner
+    act(() => {
+      const utt = speakSpy.mock.calls[1][0] as MockUtterance;
+      utt.onerror?.({ error: "canceled" });
+      utt.onerror?.({ error: "interrupted" });
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Non-canceled Web Speech errors still show fallback banner
+    act(() => {
+      const utt = speakSpy.mock.calls[1][0] as MockUtterance;
+      utt.onerror?.({ error: "audio-hardware" });
+    });
+    expect(screen.getByRole("alert").textContent).toMatch(/phát âm/i);
 
     // Flip card to back face
     fireEvent.click(frontFlipBtn);
@@ -423,6 +438,54 @@ describe("VocabView", () => {
     expect(screen.getByText(/Hoàn thành bài kiểm tra/i)).toBeTruthy();
     expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(10);
     expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("retains finished quiz updates and shows 'Thử lưu lại' when batch.commit() fails", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-quiz-retry";
+    const onDueCountChange = vi.fn();
+
+    render(
+      <VocabView initialTier={600} onDueCountChange={onDueCountChange} />
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Trắc nghiệm nhanh/i }));
+    firestoreMocks.batchCommit.mockRejectedValueOnce(new Error("offline"));
+
+    for (let i = 0; i < 10; i += 1) {
+      const optionButtons = screen
+        .getAllByRole("button")
+        .filter((btn) => btn.getAttribute("data-quiz-option") === "true");
+      fireEvent.click(optionButtons[0]);
+
+      const nextBtn = screen.getByRole("button", {
+        name: i === 9 ? /Xem kết quả/i : /Câu tiếp theo/i,
+      });
+      await act(async () => {
+        fireEvent.click(nextBtn);
+      });
+    }
+
+    expect(screen.getByRole("alert").textContent).toMatch(/chưa thể đồng bộ/i);
+    const retryBtn = screen.getByRole("button", { name: /Thử lưu lại/i });
+    expect(retryBtn).toBeTruthy();
+    expect(onDueCountChange).toHaveBeenLastCalledWith(120);
+
+    firestoreMocks.batchCommit.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      fireEvent.click(retryBtn);
+    });
+
+    expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(2);
+    expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(20);
+    expect(screen.queryByRole("button", { name: /Thử lưu lại/i })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(onDueCountChange).toHaveBeenLastCalledWith(110);
   });
 
   it("keeps progress and custom listener errors independent across snapshots", async () => {

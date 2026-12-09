@@ -222,6 +222,7 @@ export function buildFallbackReport(
   const orderedWeakToStrong = rankSkillsByAccuracy(graded.skillScores);
   const weakestSkill = orderedWeakToStrong[0];
   const secondWeakestSkill = orderedWeakToStrong[1];
+  const thirdWeakestSkill = orderedWeakToStrong[2];
   const strongestSkill = orderedWeakToStrong[orderedWeakToStrong.length - 1];
 
   const strengths: string[] = [];
@@ -282,11 +283,7 @@ export function buildFallbackReport(
   const studyPlan: DiagnosticReport["studyPlan"] = [
     buildWeeklyAction(weakestSkill, tierLabel, 1),
     buildWeeklyAction(secondWeakestSkill, tierLabel, 2),
-    buildWeeklyAction(
-      weakestSkill === "vocabulary" ? "listening" : "vocabulary",
-      tierLabel,
-      3
-    ),
+    buildWeeklyAction(thirdWeakestSkill, tierLabel, 3),
     {
       week: 4,
       title: "Tuần 4: Tổng ôn 4 kỹ năng & kiểm tra lại tiến độ",

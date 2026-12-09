@@ -9,7 +9,10 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CalendarEventDoc, NoteDoc } from "@/types/domain";
-import { NotesCalendarView } from "./notes-calendar-view";
+import {
+  NotesCalendarView,
+  validateEventScheduleInput,
+} from "./notes-calendar-view";
 
 const authState = vi.hoisted(() => ({
   isDemoMode: true,
@@ -233,6 +236,85 @@ describe("NotesCalendarView (demo mode)", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByText("Họp khách hàng mới")).toBeTruthy();
     expect(onCountChange).toHaveBeenLastCalledWith(6);
+  });
+
+  it("rejects impossible calendar dates (2026-02-31) and out-of-range times in event modal", () => {
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2026-02-31",
+        allDay: false,
+        startTimeStr: "09:00",
+        endTimeStr: "",
+      })
+    ).toEqual({ ok: false, error: "Ngày không hợp lệ." });
+
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2026-02-29",
+        allDay: true,
+        startTimeStr: "09:00",
+        endTimeStr: "",
+      })
+    ).toEqual({ ok: false, error: "Ngày không hợp lệ." });
+
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2024-02-29",
+        allDay: true,
+        startTimeStr: "09:00",
+        endTimeStr: "",
+      }).ok
+    ).toBe(true);
+
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2026-12-10",
+        allDay: false,
+        startTimeStr: "25:00",
+        endTimeStr: "",
+      })
+    ).toEqual({ ok: false, error: "Giờ bắt đầu không hợp lệ." });
+
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2026-12-10",
+        allDay: false,
+        startTimeStr: "09:00",
+        endTimeStr: "12:60",
+      })
+    ).toEqual({ ok: false, error: "Giờ kết thúc không hợp lệ." });
+
+    expect(
+      validateEventScheduleInput({
+        dateStr: "2026-12-10",
+        allDay: false,
+        startTimeStr: "23:59",
+        endTimeStr: "23:59",
+      }).ok
+    ).toBe(true);
+
+    render(<NotesCalendarView />);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Sự kiện$/i }));
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.change(within(dialog).getByLabelText("Tiêu đề"), {
+      target: { value: "Sự kiện kiểm thử" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Ngày"), {
+      target: { value: "" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tạo sự kiện" }));
+    expect(within(dialog).getByText("Ngày không hợp lệ.")).toBeTruthy();
+
+    fireEvent.change(within(dialog).getByLabelText("Ngày"), {
+      target: { value: "2026-12-10" },
+    });
+    fireEvent.change(within(dialog).getByLabelText("Giờ bắt đầu"), {
+      target: { value: "" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tạo sự kiện" }));
+    expect(within(dialog).getByText("Giờ bắt đầu không hợp lệ.")).toBeTruthy();
   });
 });
 

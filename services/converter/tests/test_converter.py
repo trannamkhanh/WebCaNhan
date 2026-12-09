@@ -5,6 +5,7 @@ import stat
 import sys
 import time
 from pathlib import Path
+import zipfile
 
 import docx
 import httpx
@@ -796,3 +797,99 @@ def test_malformed_multipart_and_fallback_errors_preserve_json_and_cors(monkeypa
         boom_resp.headers.get("access-control-allow-origin")
         == "https://nook.example.com"
     )
+
+
+def test_docx_to_pdf_rejects_oversized_uncompressed_zip_before_parsing(
+    monkeypatch, tmp_path
+):
+    tmp_root = tmp_path / "work"
+    tmp_root.mkdir()
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_root))
+
+    import app.convert as convert_mod
+
+    docx_called = False
+
+    def spy_docx_document(*_args, **_kwargs):
+        nonlocal docx_called
+        docx_called = True
+        raise AssertionError("docx.Document must not be called for oversized zip")
+
+    monkeypatch.setattr(convert_mod.docx, "Document", spy_docx_document)
+
+    # Create a tiny compressed .docx archive whose uncompressed entry exceeds 64 MB
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("word/document.xml", "<w:document/>")
+        zf.writestr("word/media/huge.bin", b"\x00" * (65 * 1024 * 1024))
+    bomb_bytes = buf.getvalue()
+    assert len(bomb_bytes) < 512 * 1024
+
+    fake_soffice = create_fake_soffice(tmp_path, exit_code=0)
+    client = TestClient(
+        create_app(shared_secret=SECRET, allowed_origin="*", soffice_cmd=fake_soffice)
+    )
+    headers = {"Authorization": f"Bearer {make_token()}"}
+
+    resp = client.post(
+        "/convert/docx-to-pdf",
+        headers=headers,
+        files={
+            "file": (
+                "bomb.docx",
+                bomb_bytes,
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["code"] == "INVALID_FILE"
+    assert docx_called is False
+    assert list(tmp_root.iterdir()) == []
+
+
+def test_docx_to_pdf_timeout_kills_process_and_cleans_temp_dir(monkeypatch, tmp_path):
+    tmp_root = tmp_path / "work"
+    tmp_root.mkdir()
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_root))
+
+    import app.convert as convert_mod
+
+    monkeypatch.setattr(convert_mod, "LIBREOFFICE_TIMEOUT_SECONDS", 0.2)
+
+    sleep_script = tmp_path / "slow_soffice.py"
+    sleep_script.write_text("import time\ntime.sleep(10)\n", encoding="utf-8")
+
+    if os.name == "nt":
+        wrapper = tmp_path / "slow_soffice.cmd"
+        wrapper.write_text(
+            f'@echo off\r\n"{sys.executable}" "{sleep_script}" %*\r\n',
+            encoding="utf-8",
+        )
+    else:
+        wrapper = tmp_path / "slow_soffice.sh"
+        wrapper.write_text(
+            f'#!/usr/bin/env sh\nexec "{sys.executable}" "{sleep_script}" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
+
+    client = TestClient(
+        create_app(shared_secret=SECRET, allowed_origin="*", soffice_cmd=str(wrapper))
+    )
+    headers = {"Authorization": f"Bearer {make_token()}"}
+
+    resp = client.post(
+        "/convert/docx-to-pdf",
+        headers=headers,
+        files={
+            "file": (
+                "slow.docx",
+                make_docx_bytes(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert resp.status_code == 500
+    assert resp.json()["detail"]["code"] == "CONVERSION_FAILED"
+    assert list(tmp_root.iterdir()) == []

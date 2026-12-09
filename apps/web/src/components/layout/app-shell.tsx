@@ -112,7 +112,7 @@ export function AppShell({
         <button
           type="button"
           onClick={() => handleSelectNav("work-notes")}
-          className="text-left text-[19px] font-bold tracking-[-0.04em] text-[var(--text)] focus:outline-none"
+          className="rounded-md text-left text-[19px] font-bold tracking-[-0.04em] text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
           nook<span className="text-[var(--text-subtle)]">.</span>
         </button>
@@ -230,7 +230,12 @@ export function AppShell({
               onClick={() => setMobileOpen(false)}
               aria-hidden="true"
             />
-            <aside className="relative z-10 h-full w-64 border-r border-[var(--border)] bg-[var(--surface-muted)]">
+            <aside
+              role="dialog"
+              aria-modal="true"
+              aria-label="Thanh điều hướng"
+              className="relative z-10 h-full w-64 border-r border-[var(--border)] bg-[var(--surface-muted)]"
+            >
               {renderSidebarContent()}
             </aside>
           </div>

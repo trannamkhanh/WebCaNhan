@@ -582,4 +582,161 @@ describe("EvalView", () => {
       window.removeEventListener("unhandledrejection", onUnhandled);
     }
   });
+
+  it("ignores Web Speech 'canceled'/'interrupted' errors without revealing transcript and clears stale analysisWarning on history switch", async () => {
+    const generatedQuestions = TOEIC_BASELINE_TEST.map((q, idx) => ({
+      ...q,
+      id: `gen-ws-${idx + 1}`,
+      audioUrl: undefined,
+      audioScript:
+        q.skill === "listening"
+          ? `Speaker: Hidden transcript ${idx + 1}.`
+          : undefined,
+    }));
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        return new Response(
+          JSON.stringify({ questions: generatedQuestions }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url === "/api/toeic/analyze") {
+        return new Response(
+          JSON.stringify({ error: "Giới hạn tần suất.", code: "RATE_LIMITED" }),
+          { status: 429, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    const originalSpeech = Object.getOwnPropertyDescriptor(
+      window,
+      "speechSynthesis"
+    );
+    const originalUtterance = (
+      globalThis as { SpeechSynthesisUtterance?: unknown }
+    ).SpeechSynthesisUtterance;
+
+    const speakSpy = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak: speakSpy,
+        cancel: vi.fn(),
+        getVoices: () => [],
+      },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    try {
+      render(<EvalView />);
+
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({
+          docs: [
+            {
+              id: "diag_failed_one",
+              data: () => ({
+                id: "diag_failed_one",
+                targetScore: 750,
+                testSource: "baseline",
+                estimatedScore: 550,
+                skillScores: {
+                  listening: { correct: 2, total: 4 },
+                  grammar: { correct: 2, total: 4 },
+                  vocabulary: { correct: 2, total: 4 },
+                  reading: { correct: 2, total: 4 },
+                },
+                totalCorrect: 8,
+                totalQuestions: 16,
+                missedItems: [],
+                aiReport: null,
+                aiStatus: "failed",
+                createdAt: 1_700_000_200_000,
+              }),
+            },
+            {
+              id: "diag_failed_two",
+              data: () => ({
+                id: "diag_failed_two",
+                targetScore: 750,
+                testSource: "baseline",
+                estimatedScore: 600,
+                skillScores: {
+                  listening: { correct: 2, total: 4 },
+                  grammar: { correct: 3, total: 4 },
+                  vocabulary: { correct: 2, total: 4 },
+                  reading: { correct: 3, total: 4 },
+                },
+                totalCorrect: 10,
+                totalQuestions: 16,
+                missedItems: [],
+                aiReport: null,
+                aiStatus: "failed",
+                createdAt: 1_700_000_100_000,
+              }),
+            },
+          ],
+        });
+      });
+
+      // Trigger retry failure on diag_failed_one to set custom analysisWarning
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phân tích lại/i }));
+      });
+      expect(screen.getByRole("alert").textContent).toMatch(/Giới hạn tần suất/i);
+
+      // Switching to another record in "Lịch sử kiểm tra" clears stale analysisWarning
+      fireEvent.click(screen.getByRole("button", { name: /600.*Đề chuẩn/i }));
+      expect(screen.getByRole("alert").textContent).not.toMatch(
+        /Giới hạn tần suất/i
+      );
+
+      // Generate test and verify Web Speech canceled/interrupted does not reveal transcript or show warning
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Tạo đề mới/i }));
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        const utt = speakSpy.mock.calls[0][0] as MockUtterance;
+        utt.onerror?.({ error: "canceled" });
+        utt.onerror?.({ error: "interrupted" });
+      });
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(screen.queryByText(/Hidden transcript 1/i)).toBeNull();
+    } finally {
+      if (originalSpeech) {
+        Object.defineProperty(window, "speechSynthesis", originalSpeech);
+      } else {
+        delete (window as unknown as Record<string, unknown>).speechSynthesis;
+      }
+      if (originalUtterance !== undefined) {
+        (
+          globalThis as { SpeechSynthesisUtterance?: unknown }
+        ).SpeechSynthesisUtterance = originalUtterance;
+      } else {
+        delete (globalThis as { SpeechSynthesisUtterance?: unknown })
+          .SpeechSynthesisUtterance;
+      }
+    }
+  });
 });

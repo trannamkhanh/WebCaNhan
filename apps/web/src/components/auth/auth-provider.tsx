@@ -276,7 +276,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setStatus("ready");
       } catch {
         if (runId !== authRunIdRef.current) return;
-        setUser(authUser);
+        setUser(null);
         setProfile(null);
         setIsOwner(false);
         setErrorMessage(

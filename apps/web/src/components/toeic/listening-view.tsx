@@ -177,6 +177,11 @@ export function ListeningView() {
   const selectedAnswersRef = useRef<Record<string, number>>({});
   const [savedAttemptKey, setSavedAttemptKey] = useState<string | null>(null);
   const [attemptCounter, setAttemptCounter] = useState(1);
+  const attemptCounterRef = useRef(1);
+  const activeAttemptKeyRef = useRef<string>(
+    `${TOEIC_LISTENING_DRILLS[0]?.id ?? "drill-1"}:1`
+  );
+  const persistOpIdRef = useRef(0);
   const [savingDrillScore, setSavingDrillScore] = useState(false);
   const [drillSaveNotice, setDrillSaveNotice] = useState<string | null>(null);
   const [drillSaveFailed, setDrillSaveFailed] = useState(false);
@@ -324,6 +329,11 @@ export function ListeningView() {
       drillAudioRef.current.pause();
       drillAudioRef.current.currentTime = 0;
     }
+    const nextAttempt = attemptCounterRef.current + 1;
+    attemptCounterRef.current = nextAttempt;
+    activeAttemptKeyRef.current = `${drillId}:${nextAttempt}`;
+    persistOpIdRef.current += 1;
+
     setSelectedDrillId(drillId);
     setDrillPlaying(false);
     setDrillCurrentTime(0);
@@ -333,7 +343,8 @@ export function ListeningView() {
     selectedAnswersRef.current = {};
     setSelectedAnswers({});
     setSavedAttemptKey(null);
-    setAttemptCounter((c) => c + 1);
+    setAttemptCounter(nextAttempt);
+    setSavingDrillScore(false);
     setDrillSaveNotice(null);
     setDrillSaveFailed(false);
   }, [selectedDrill.id]);
@@ -403,6 +414,11 @@ export function ListeningView() {
 
   const persistDrillScore = useCallback(
     async (drill: ListeningDrill, score: number, total: number, attemptKey: string) => {
+      if (activeAttemptKeyRef.current !== attemptKey) {
+        return;
+      }
+      const opId = ++persistOpIdRef.current;
+
       const safeTitle =
         `Part ${drill.part} — ${drill.title}`.slice(0, MAX_TITLE_LENGTH) ||
         "Bài tập nghe TOEIC";
@@ -436,15 +452,31 @@ export function ListeningView() {
           doc(db, "users", user.uid, "listeningSessions", sessionId),
           newSession
         );
-        if (!mountedRef.current) return;
+        if (
+          !mountedRef.current ||
+          activeAttemptKeyRef.current !== attemptKey ||
+          persistOpIdRef.current !== opId
+        ) {
+          return;
+        }
         setDrillSaveNotice(`Đã lưu điểm ${score}/${total} vào lịch sử.`);
       } catch {
-        if (!mountedRef.current) return;
+        if (
+          !mountedRef.current ||
+          activeAttemptKeyRef.current !== attemptKey ||
+          persistOpIdRef.current !== opId
+        ) {
+          return;
+        }
         setDrillSaveFailed(true);
         setDrillSaveNotice(null);
         setMutationError("Chưa thể lưu điểm bài nghe lúc này. Bạn có thể thử lưu lại.");
       } finally {
-        if (mountedRef.current) {
+        if (
+          mountedRef.current &&
+          activeAttemptKeyRef.current === attemptKey &&
+          persistOpIdRef.current === opId
+        ) {
           setSavingDrillScore(false);
         }
       }
@@ -464,7 +496,7 @@ export function ListeningView() {
     const allAnswered = selectedDrill.questions.every(
       (q) => q.id in nextAnswers
     );
-    const attemptKey = `${selectedDrill.id}:${attemptCounter}`;
+    const attemptKey = `${selectedDrill.id}:${attemptCounterRef.current}`;
     if (allAnswered && savedAttemptKey !== attemptKey) {
       const total = selectedDrill.questions.length;
       const score = selectedDrill.questions.reduce(
@@ -476,10 +508,16 @@ export function ListeningView() {
   };
 
   const handleRetryDrill = () => {
+    const nextAttempt = attemptCounterRef.current + 1;
+    attemptCounterRef.current = nextAttempt;
+    activeAttemptKeyRef.current = `${selectedDrill.id}:${nextAttempt}`;
+    persistOpIdRef.current += 1;
+
     selectedAnswersRef.current = {};
     setSelectedAnswers({});
     setSavedAttemptKey(null);
-    setAttemptCounter((c) => c + 1);
+    setAttemptCounter(nextAttempt);
+    setSavingDrillScore(false);
     setDrillSaveNotice(null);
     setDrillSaveFailed(false);
     setMutationError(null);
