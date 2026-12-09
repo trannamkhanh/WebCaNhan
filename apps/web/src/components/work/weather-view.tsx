@@ -1,0 +1,808 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  Crosshair,
+  Droplets,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Search,
+  Sun,
+  Thermometer,
+  Umbrella,
+  Wind,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { doc, updateDoc } from "firebase/firestore";
+import { useAuth } from "@/components/auth/auth-provider";
+import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import {
+  DEFAULT_CITIES,
+  fetchWeatherForecast,
+  searchCities,
+  type CityOption,
+  type WeatherForecast,
+} from "@/lib/weather/open-meteo";
+
+export interface WeatherViewProps {
+  onTempLabelChange?: (label: string | null) => void;
+}
+
+const WEEKDAY_NAMES_VI = [
+  "Chủ nhật",
+  "Thứ 2",
+  "Thứ 3",
+  "Thứ 4",
+  "Thứ 5",
+  "Thứ 6",
+  "Thứ 7",
+];
+
+function getWeatherIcon(code: number): LucideIcon {
+  if (code === 0) return Sun;
+  if (code === 1 || code === 2) return CloudSun;
+  if (code === 3) return Cloud;
+  if (code === 45 || code === 48) return CloudFog;
+  if (code >= 51 && code <= 57) return CloudDrizzle;
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return CloudRain;
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return CloudSnow;
+  if (code >= 95) return CloudLightning;
+  return Cloud;
+}
+
+function getTodayIsoLocal(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatForecastDateVi(dateIso: string): {
+  dayLabel: string;
+  dateLabel: string;
+} {
+  const parts = dateIso.split("-").map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    return { dayLabel: dateIso, dateLabel: "" };
+  }
+  const [year, month, day] = parts;
+  const localDate = new Date(year, month - 1, day);
+  const dd = String(day).padStart(2, "0");
+  const mm = String(month).padStart(2, "0");
+  const dateLabel = `${dd}/${mm}`;
+
+  if (dateIso === getTodayIsoLocal()) {
+    return { dayLabel: "Hôm nay", dateLabel };
+  }
+
+  return {
+    dayLabel: WEEKDAY_NAMES_VI[localDate.getDay()] ?? dateIso,
+    dateLabel,
+  };
+}
+
+function isSameCoords(aLat: number, aLon: number, bLat: number, bLon: number): boolean {
+  return Math.abs(aLat - bLat) < 0.01 && Math.abs(aLon - bLon) < 0.01;
+}
+
+function resolveInitialCity(
+  weatherCity: string | null | undefined,
+  weatherLat: number | null | undefined,
+  weatherLon: number | null | undefined
+): CityOption {
+  if (
+    typeof weatherCity === "string" &&
+    weatherCity.trim() &&
+    typeof weatherLat === "number" &&
+    Number.isFinite(weatherLat) &&
+    typeof weatherLon === "number" &&
+    Number.isFinite(weatherLon)
+  ) {
+    return {
+      name: weatherCity.trim().slice(0, 120),
+      country: "",
+      lat: weatherLat,
+      lon: weatherLon,
+    };
+  }
+  return DEFAULT_CITIES[0];
+}
+
+export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
+  const { user, profile, isDemoMode } = useAuth();
+
+  const [selectedCity, setSelectedCity] = useState<CityOption>(() =>
+    resolveInitialCity(
+      profile?.weatherCity,
+      profile?.weatherLat,
+      profile?.weatherLon
+    )
+  );
+  const hasManualOverrideRef = useRef(false);
+
+  const [forecast, setForecast] = useState<WeatherForecast | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchResults, setSearchResults] = useState<CityOption[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+
+  const [savingCity, setSavingCity] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationError, setLocationError] = useState<string | null>(null);
+
+  const searchBoxRef = useRef<HTMLDivElement | null>(null);
+  const submitSearchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      submitSearchAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Sync saved city from user profile when loaded asynchronously, unless user already picked a city in this mount.
+  useEffect(() => {
+    if (hasManualOverrideRef.current) return;
+    if (
+      profile?.weatherCity &&
+      profile.weatherLat !== null &&
+      profile.weatherLon !== null
+    ) {
+      const next = resolveInitialCity(
+        profile.weatherCity,
+        profile.weatherLat,
+        profile.weatherLon
+      );
+      setSelectedCity((prev) =>
+        prev.name === next.name && isSameCoords(prev.lat, prev.lon, next.lat, next.lon)
+          ? prev
+          : next
+      );
+    }
+  }, [profile?.weatherCity, profile?.weatherLat, profile?.weatherLon]);
+
+  // Close search dropdown on outside click or Escape key.
+  useEffect(() => {
+    if (!searchOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (
+        searchBoxRef.current &&
+        !searchBoxRef.current.contains(e.target as Node)
+      ) {
+        setSearchOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", handlePointerDown);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", handlePointerDown);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [searchOpen]);
+
+  // Fetch 5-day forecast with AbortController on city change or manual retry.
+  useEffect(() => {
+    const controller = new AbortController();
+    let active = true;
+
+    async function loadForecast() {
+      setLoading(true);
+      setErrorMessage(null);
+      try {
+        const data = await fetchWeatherForecast(
+          selectedCity.lat,
+          selectedCity.lon,
+          fetch,
+          controller.signal
+        );
+        if (!active) return;
+        setForecast(data);
+        onTempLabelChange?.(`${data.current.tempC}°`);
+      } catch (err) {
+        if (!active) return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        const msg =
+          err instanceof Error && err.message
+            ? err.message
+            : "Không thể tải dữ liệu thời tiết. Vui lòng thử lại.";
+        setErrorMessage(msg);
+      } finally {
+        if (active) {
+          setLoading(false);
+        }
+      }
+    }
+
+    void loadForecast();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [selectedCity.lat, selectedCity.lon, refreshTick, onTempLabelChange]);
+
+  // Debounced city search with AbortController.
+  useEffect(() => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchError(null);
+      setSearching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const items = await searchCities(trimmed, fetch, controller.signal);
+        if (controller.signal.aborted) return;
+        setSearchResults(items);
+        setSearchOpen(true);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setSearchError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Không thể tìm kiếm thành phố lúc này."
+        );
+        setSearchResults([]);
+        setSearchOpen(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery]);
+
+  const persistCityToProfile = useCallback(
+    async (city: CityOption) => {
+      const sanitizedCity = city.name.trim().slice(0, 120) || "Vị trí đã chọn";
+      const safeLat = Math.max(-90, Math.min(90, Number(city.lat)));
+      const safeLon = Math.max(-180, Math.min(180, Number(city.lon)));
+
+      if (isDemoMode || !user || !isFirebaseConfigured()) {
+        setSaveNotice(`Đang xem thời tiết tại ${sanitizedCity}.`);
+        return;
+      }
+
+      setSavingCity(true);
+      setSaveNotice(null);
+      try {
+        const db = getFirestoreDb();
+        await updateDoc(doc(db, "users", user.uid), {
+          weatherCity: sanitizedCity,
+          weatherLat: safeLat,
+          weatherLon: safeLon,
+          updatedAt: Date.now(),
+        });
+        setSaveNotice(`Đã lưu địa điểm mặc định: ${sanitizedCity}`);
+      } catch {
+        setSaveNotice(
+          `Đã chuyển sang ${sanitizedCity} (chưa thể lưu làm mặc định).`
+        );
+      } finally {
+        setSavingCity(false);
+      }
+    },
+    [isDemoMode, user]
+  );
+
+  const handleSelectCity = useCallback(
+    (city: CityOption) => {
+      hasManualOverrideRef.current = true;
+      setLocationError(null);
+      setSelectedCity(city);
+      setSearchOpen(false);
+      setSearchQuery("");
+      setSearchResults([]);
+      void persistCityToProfile(city);
+    },
+    [persistCityToProfile]
+  );
+
+  const handleSearchSubmit = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmed = searchQuery.trim();
+      if (!trimmed) return;
+      submitSearchAbortRef.current?.abort();
+      const controller = new AbortController();
+      submitSearchAbortRef.current = controller;
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const items = await searchCities(trimmed, fetch, controller.signal);
+        if (controller.signal.aborted) return;
+        setSearchResults(items);
+        setSearchOpen(true);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          return;
+        }
+        setSearchError(
+          err instanceof Error && err.message
+            ? err.message
+            : "Không thể tìm kiếm thành phố lúc này."
+        );
+        setSearchOpen(true);
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+        }
+      }
+    },
+    [searchQuery]
+  );
+
+  const handleUseMyLocation = useCallback(() => {
+    setLocationError(null);
+    if (typeof navigator === "undefined" || !navigator.geolocation) {
+      setLocationError("Trình duyệt này không hỗ trợ định vị vị trí.");
+      return;
+    }
+
+    setLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLocating(false);
+        const lat = Number(position.coords.latitude.toFixed(4));
+        const lon = Number(position.coords.longitude.toFixed(4));
+        const geoCity: CityOption = {
+          name: "Vị trí của tôi",
+          country: "",
+          lat,
+          lon,
+        };
+        hasManualOverrideRef.current = true;
+        setSelectedCity(geoCity);
+        setSearchOpen(false);
+        void persistCityToProfile(geoCity);
+      },
+      (geoErr) => {
+        setLocating(false);
+        if (geoErr.code === geoErr.PERMISSION_DENIED) {
+          setLocationError(
+            "Bạn đã từ chối quyền truy cập vị trí. Hãy chọn thành phố thủ công."
+          );
+          return;
+        }
+        if (geoErr.code === geoErr.TIMEOUT) {
+          setLocationError(
+            "Hết thời gian xác định vị trí. Vui lòng thử lại hoặc tìm thành phố."
+          );
+          return;
+        }
+        setLocationError("Không thể xác định vị trí hiện tại của bạn.");
+      },
+      {
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 300000,
+      }
+    );
+  }, [persistCityToProfile]);
+
+  const CurrentWeatherIcon = useMemo(
+    () => getWeatherIcon(forecast?.current.weatherCode ?? 0),
+    [forecast?.current.weatherCode]
+  );
+
+  const todayRainChance = forecast?.daily[0]?.rainChance ?? 0;
+
+  return (
+    <section className="space-y-4">
+      {/* Header & City Controls */}
+      <div className="ui-card p-4 sm:p-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <MapPin
+                className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                strokeWidth={1.7}
+              />
+              <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text)]">
+                {selectedCity.name}
+              </h1>
+              {savingCity && (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+              )}
+            </div>
+            <p className="mt-1 text-xs text-[var(--text-subtle)]">
+              <span className="tabular-nums">
+                {selectedCity.lat.toFixed(2)}°N, {selectedCity.lon.toFixed(2)}°E
+              </span>
+              {saveNotice ? ` · ${saveNotice}` : ""}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {DEFAULT_CITIES.map((preset) => {
+              const isSelected =
+                isSameCoords(
+                  selectedCity.lat,
+                  selectedCity.lon,
+                  preset.lat,
+                  preset.lon
+                ) || selectedCity.name === preset.name;
+              return (
+                <button
+                  key={preset.name}
+                  type="button"
+                  onClick={() => handleSelectCity(preset)}
+                  className={
+                    isSelected
+                      ? "ui-btn-primary h-8 px-3 text-xs"
+                      : "ui-btn-outline h-8 px-3 text-xs"
+                  }
+                >
+                  {preset.name}
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={handleUseMyLocation}
+              disabled={locating}
+              className="ui-btn-outline h-8 px-3 text-xs"
+            >
+              {locating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+              ) : (
+                <Crosshair className="h-3.5 w-3.5" strokeWidth={1.7} />
+              )}
+              <span>Vị trí của tôi</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              disabled={loading}
+              aria-label="Làm mới dữ liệu thời tiết"
+              title="Làm mới"
+              className="ui-btn-ghost h-8 w-8 p-0"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                strokeWidth={1.7}
+              />
+            </button>
+          </div>
+        </div>
+
+        {/* City Search Bar */}
+        <div ref={searchBoxRef} className="relative mt-4">
+          <form onSubmit={handleSearchSubmit} className="flex gap-2">
+            <div className="relative flex-1">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[var(--text-subtle)]"
+                strokeWidth={1.7}
+              />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onFocus={() => {
+                  if (searchResults.length > 0 || searchError) {
+                    setSearchOpen(true);
+                  }
+                }}
+                placeholder="Tìm thành phố (ví dụ: Đà Nẵng, Cần Thơ, Tokyo)..."
+                aria-label="Tìm thành phố"
+                className="ui-input h-9 pl-9 pr-8 text-sm"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setSearchResults([]);
+                    setSearchError(null);
+                    setSearchOpen(false);
+                  }}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--text-subtle)] hover:text-[var(--text)]"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              disabled={!searchQuery.trim() || searching}
+              className="ui-btn-outline h-9 shrink-0 px-3 text-xs"
+            >
+              {searching ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+              ) : (
+                <span>Tìm</span>
+              )}
+            </button>
+          </form>
+
+          {searchOpen && (
+            <div
+              role="listbox"
+              aria-label="Kết quả tìm kiếm thành phố"
+              className="ui-card absolute left-0 right-0 z-30 mt-1.5 max-h-64 overflow-y-auto p-1.5 shadow-sm"
+            >
+              {searching && (
+                <div className="flex items-center gap-2 px-3 py-2 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+                  <span>Đang tìm thành phố...</span>
+                </div>
+              )}
+
+              {!searching && searchError && (
+                <div className="px-3 py-2 text-xs text-[var(--status-err)]">
+                  {searchError}
+                </div>
+              )}
+
+              {!searching && !searchError && searchResults.length === 0 && (
+                <div className="px-3 py-2 text-xs text-[var(--text-muted)]">
+                  Không tìm thấy thành phố phù hợp.
+                </div>
+              )}
+
+              {!searching &&
+                !searchError &&
+                searchResults.map((item) => (
+                  <button
+                    key={`${item.name}-${item.lat}-${item.lon}`}
+                    type="button"
+                    role="option"
+                    aria-selected={false}
+                    onClick={() => handleSelectCity(item)}
+                    className="ui-row-hover flex w-full items-center justify-between px-3 py-2 text-left text-sm"
+                  >
+                    <span className="min-w-0 truncate">
+                      <span className="font-medium text-[var(--text)]">
+                        {item.name}
+                      </span>
+                      <span className="ml-1.5 text-xs text-[var(--text-muted)]">
+                        {[item.admin1, item.country].filter(Boolean).join(", ")}
+                      </span>
+                    </span>
+                    <span className="tabular-nums ml-2 shrink-0 text-[11px] text-[var(--text-subtle)]">
+                      {item.lat.toFixed(2)}, {item.lon.toFixed(2)}
+                    </span>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+
+        {locationError && (
+          <div className="mt-3 rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3 py-2 text-xs text-[var(--status-warn)]">
+            {locationError}
+          </div>
+        )}
+      </div>
+
+      {/* Forecast Error State */}
+      {errorMessage && (
+        <div className="ui-card flex flex-wrap items-center justify-between gap-3 border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-4 py-3 text-sm text-[var(--status-err)]">
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            className="ui-btn-outline h-8 px-3 text-xs"
+          >
+            <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.7} />
+            <span>Thử lại</span>
+          </button>
+        </div>
+      )}
+
+      {/* Loading Skeleton */}
+      {loading && !forecast && !errorMessage && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <div key={index} className="ui-card p-4">
+                <div className="h-3.5 w-20 animate-pulse rounded bg-[var(--surface-muted)]" />
+                <div className="mt-3 h-8 w-16 animate-pulse rounded bg-[var(--surface-muted)]" />
+                <div className="mt-2 h-3 w-24 animate-pulse rounded bg-[var(--surface-muted)]" />
+              </div>
+            ))}
+          </div>
+          <div className="ui-card p-4">
+            <div className="h-4 w-32 animate-pulse rounded bg-[var(--surface-muted)]" />
+            <div className="mt-4 space-y-2.5">
+              {Array.from({ length: 5 }).map((_, index) => (
+                <div
+                  key={index}
+                  className="h-10 w-full animate-pulse rounded-lg bg-[var(--surface-muted)]"
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* KPI Strip + 5-Day Forecast Table */}
+      {forecast && (
+        <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="ui-card-interactive p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
+                <span>Hiện tại</span>
+                <CurrentWeatherIcon
+                  className="h-4 w-4 text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+              </div>
+              <div className="tabular-nums mt-2 text-3xl font-semibold tracking-tight text-[var(--text)]">
+                {forecast.current.tempC}°C
+              </div>
+              <div className="mt-1 truncate text-xs text-[var(--text-muted)]">
+                {forecast.current.descriptionVi}
+              </div>
+            </div>
+
+            <div className="ui-card-interactive p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
+                <span>Cảm giác thực</span>
+                <Thermometer
+                  className="h-4 w-4 text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+              </div>
+              <div className="tabular-nums mt-2 text-3xl font-semibold tracking-tight text-[var(--text)]">
+                {forecast.current.feelsLikeC}°C
+              </div>
+              <div className="mt-1 text-xs text-[var(--text-muted)]">
+                {forecast.current.feelsLikeC >= forecast.current.tempC + 2
+                  ? "Cảm nhận oi hơn thực tế"
+                  : "Dễ chịu theo nhiệt kế"}
+              </div>
+            </div>
+
+            <div className="ui-card-interactive p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
+                <span>Khả năng mưa / Độ ẩm</span>
+                <Umbrella
+                  className="h-4 w-4 text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+              </div>
+              <div className="tabular-nums mt-2 text-3xl font-semibold tracking-tight text-[var(--text)]">
+                {todayRainChance}%
+              </div>
+              <div className="tabular-nums mt-1 flex items-center gap-1 text-xs text-[var(--text-muted)]">
+                <Droplets className="h-3.5 w-3.5" strokeWidth={1.65} />
+                <span>Độ ẩm {forecast.current.humidity}%</span>
+              </div>
+            </div>
+
+            <div className="ui-card-interactive p-4">
+              <div className="flex items-center justify-between text-xs font-medium text-[var(--text-muted)]">
+                <span>Gió</span>
+                <Wind
+                  className="h-4 w-4 text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+              </div>
+              <div className="tabular-nums mt-2 text-3xl font-semibold tracking-tight text-[var(--text)]">
+                {forecast.current.windKmh}{" "}
+                <span className="text-base font-medium text-[var(--text-muted)]">
+                  km/h
+                </span>
+              </div>
+              <div className="mt-1 text-xs text-[var(--text-muted)]">
+                {forecast.current.windKmh >= 20
+                  ? "Gió khá mạnh"
+                  : "Gió nhẹ ổn định"}
+              </div>
+            </div>
+          </div>
+
+          <div className="ui-card overflow-hidden">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3 sm:px-5">
+              <h2 className="text-sm font-semibold text-[var(--text)]">
+                Dự báo 5 ngày tới
+              </h2>
+              <span className="text-xs text-[var(--text-subtle)]">
+                Thấp nhất / Cao nhất · Khả năng mưa
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-sm">
+                <thead>
+                  <tr className="border-b border-[var(--border)] bg-[var(--surface-muted)]/60 text-xs font-medium text-[var(--text-subtle)]">
+                    <th className="px-4 py-2.5 sm:px-5">Ngày</th>
+                    <th className="px-4 py-2.5">Tình trạng</th>
+                    <th className="px-4 py-2.5 text-right">Mưa</th>
+                    <th className="px-4 py-2.5 text-right sm:px-5">Nhiệt độ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {forecast.daily.map((day) => {
+                    const DayIcon = getWeatherIcon(day.weatherCode);
+                    const { dayLabel, dateLabel } = formatForecastDateVi(
+                      day.dateIso
+                    );
+                    return (
+                      <tr key={day.dateIso} className="ui-row-hover">
+                        <td className="whitespace-nowrap px-4 py-3 sm:px-5">
+                          <span className="font-medium text-[var(--text)]">
+                            {dayLabel}
+                          </span>
+                          {dateLabel && (
+                            <span className="tabular-nums ml-2 text-xs text-[var(--text-subtle)]">
+                              {dateLabel}
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span className="inline-flex items-center gap-2 text-[var(--text-muted)]">
+                            <DayIcon
+                              className="h-4 w-4 shrink-0 text-[var(--text)]"
+                              strokeWidth={1.7}
+                            />
+                            <span>{day.descriptionVi}</span>
+                          </span>
+                        </td>
+                        <td className="tabular-nums whitespace-nowrap px-4 py-3 text-right text-xs text-[var(--text-muted)]">
+                          {day.rainChance}%
+                        </td>
+                        <td className="tabular-nums whitespace-nowrap px-4 py-3 text-right sm:px-5">
+                          <span className="text-[var(--text-subtle)]">
+                            {day.tempMinC}°
+                          </span>
+                          <span className="mx-1.5 text-[var(--text-subtle)]">/</span>
+                          <span className="font-semibold text-[var(--text)]">
+                            {day.tempMaxC}°
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

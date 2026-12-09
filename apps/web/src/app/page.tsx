@@ -16,6 +16,7 @@ import { LoginScreen } from "@/components/auth/login-screen";
 import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
 import { NotesCalendarView } from "@/components/work/notes-calendar-view";
+import { WeatherView } from "@/components/work/weather-view";
 import type { NavViewId } from "@/types/domain";
 
 interface PlaceholderViewMeta {
@@ -71,13 +72,20 @@ const VIEW_META: Record<NavViewId, PlaceholderViewMeta> = {
 
 function renderView(
   activeView: NavViewId,
-  onTodayEventCountChange: (count: number) => void
+  onTodayEventCountChange: (count: number) => void,
+  onWeatherTempLabelChange: (label: string | null) => void
 ): React.ReactNode {
   if (activeView === "work-notes") {
     return (
       <NotesCalendarView
         onTodayEventCountChange={onTodayEventCountChange}
       />
+    );
+  }
+
+  if (activeView === "work-weather") {
+    return (
+      <WeatherView onTempLabelChange={onWeatherTempLabelChange} />
     );
   }
 
@@ -110,6 +118,7 @@ export default function HomePage() {
   const [activeView, setActiveView] = useState<NavViewId>("work-notes");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
   const [todayEventCount, setTodayEventCount] = useState(0);
+  const [weatherTempLabel, setWeatherTempLabel] = useState<string | null>(null);
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);
@@ -129,7 +138,7 @@ export default function HomePage() {
         activeView={activeView}
         onNavigate={setActiveView}
         sidebarEventCount={todayEventCount}
-        weatherTempLabel={null}
+        weatherTempLabel={weatherTempLabel}
         vocabDueCount={0}
         latestToeicScore={null}
         userEmail={user.email}
@@ -159,7 +168,7 @@ export default function HomePage() {
             </div>
           )}
 
-          {renderView(activeView, setTodayEventCount)}
+          {renderView(activeView, setTodayEventCount, setWeatherTempLabel)}
         </div>
       </AppShell>
 
