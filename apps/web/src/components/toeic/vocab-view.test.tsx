@@ -1,0 +1,391 @@
+import React from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { UserProfile } from "@/types/domain";
+import { VocabView } from "./vocab-view";
+
+const authState = vi.hoisted(() => ({
+  isDemoMode: true,
+  uid: "demo-user",
+  profile: {
+    uid: "demo-user",
+    email: "demo@nook.local",
+    displayName: "Demo",
+    photoURL: null,
+    weatherCity: null,
+    weatherLat: null,
+    weatherLon: null,
+    toeicTargetScore: 750,
+    createdAt: 1_700_000_000_000,
+    updatedAt: 1_700_000_000_000,
+  } as UserProfile | null,
+}));
+
+const firestoreMocks = vi.hoisted(() => ({
+  progressNext: null as
+    | ((snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void)
+    | null,
+  customNext: null as
+    | ((snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void)
+    | null,
+  unsubProgress: vi.fn(),
+  unsubCustom: vi.fn(),
+  setDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  deleteDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  batchSet: vi.fn<(...args: unknown[]) => void>(),
+  batchCommit: vi.fn<() => Promise<void>>(async () => {}),
+}));
+
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({
+    status: "ready",
+    user: {
+      uid: authState.uid,
+      email: authState.isDemoMode ? "demo@nook.local" : "user@nook.local",
+      displayName: "Người dùng",
+      photoURL: null,
+    },
+    profile: authState.profile,
+    isOwner: false,
+    errorMessage: null,
+    getIdToken: vi.fn(),
+    signInWithGoogle: vi.fn(),
+    signOutUser: vi.fn(),
+    enterDemoPreview: vi.fn(),
+    isDemoMode: authState.isDemoMode,
+  }),
+}));
+
+vi.mock("@/lib/firebase/client", () => ({
+  isFirebaseConfigured: () => true,
+  getFirestoreDb: () => ({ __mockDb: true }),
+}));
+
+vi.mock("firebase/firestore", () => ({
+  collection: (_db: unknown, ...segments: string[]) => ({
+    path: segments.join("/"),
+  }),
+  doc: (_db: unknown, ...segments: string[]) => ({
+    path: segments.join("/"),
+    id: segments[segments.length - 1],
+  }),
+  query: (colRef: { path: string }) => ({ path: colRef.path }),
+  orderBy: () => ({}),
+  onSnapshot: (
+    target: { path: string },
+    onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void
+  ) => {
+    if (target.path.endsWith("/vocabProgress")) {
+      firestoreMocks.progressNext = onNext;
+      return firestoreMocks.unsubProgress;
+    }
+    if (target.path.endsWith("/customVocab")) {
+      firestoreMocks.customNext = onNext;
+      return firestoreMocks.unsubCustom;
+    }
+    return () => {};
+  },
+  setDoc: (...args: unknown[]) => firestoreMocks.setDoc(...args),
+  deleteDoc: (...args: unknown[]) => firestoreMocks.deleteDoc(...args),
+  writeBatch: () => ({
+    set: (...args: unknown[]) => firestoreMocks.batchSet(...args),
+    commit: () => firestoreMocks.batchCommit(),
+  }),
+}));
+
+describe("VocabView", () => {
+  const originalSpeechSynthesis = Object.getOwnPropertyDescriptor(
+    window,
+    "speechSynthesis"
+  );
+  const originalUtterance = (
+    globalThis as { SpeechSynthesisUtterance?: unknown }
+  ).SpeechSynthesisUtterance;
+
+  beforeEach(() => {
+    authState.isDemoMode = true;
+    authState.uid = "demo-user";
+    authState.profile = {
+      uid: "demo-user",
+      email: "demo@nook.local",
+      displayName: "Demo",
+      photoURL: null,
+      weatherCity: null,
+      weatherLat: null,
+      weatherLon: null,
+      toeicTargetScore: 750,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+    };
+
+    firestoreMocks.progressNext = null;
+    firestoreMocks.customNext = null;
+    firestoreMocks.unsubProgress.mockClear();
+    firestoreMocks.unsubCustom.mockClear();
+    firestoreMocks.setDoc.mockClear();
+    firestoreMocks.deleteDoc.mockClear();
+    firestoreMocks.batchSet.mockClear();
+    firestoreMocks.batchCommit.mockClear();
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    if (originalSpeechSynthesis) {
+      Object.defineProperty(window, "speechSynthesis", originalSpeechSynthesis);
+    } else {
+      delete (window as unknown as Record<string, unknown>).speechSynthesis;
+    }
+    if (originalUtterance !== undefined) {
+      (
+        globalThis as { SpeechSynthesisUtterance?: unknown }
+      ).SpeechSynthesisUtterance = originalUtterance;
+    } else {
+      delete (globalThis as { SpeechSynthesisUtterance?: unknown })
+        .SpeechSynthesisUtterance;
+    }
+  });
+
+  it("defaults to nearest profile tier (750), respects initialTier override, and emits due count", () => {
+    const onDueCountChange = vi.fn();
+    const { rerender } = render(
+      <VocabView onDueCountChange={onDueCountChange} />
+    );
+
+    expect(
+      screen.getByRole("tab", { name: "750" }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(onDueCountChange).toHaveBeenLastCalledWith(120);
+
+    rerender(
+      <VocabView initialTier={900} onDueCountChange={onDueCountChange} />
+    );
+    expect(
+      screen.getByRole("tab", { name: "900+" }).getAttribute("aria-selected")
+    ).toBe("true");
+  });
+
+  it("flips flashcard on click, speaks with US/UK toggle safely, and handles Web Speech errors", () => {
+    const speakSpy = vi.fn();
+    const cancelSpy = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onerror: (() => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak: speakSpy,
+        cancel: cancelSpy,
+        getVoices: () => [],
+      },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    render(<VocabView initialTier={450} />);
+
+    // First word in 450 tier is "schedule"
+    const cardButton = screen.getByRole("button", { name: /Thẻ từ vựng/i });
+    expect(cardButton.getAttribute("aria-pressed")).toBe("false");
+
+    // Speak in US accent without flipping the card
+    fireEvent.click(screen.getByRole("button", { name: "Phát âm từ schedule" }));
+    expect(speakSpy).toHaveBeenCalledTimes(1);
+    expect(speakSpy.mock.calls[0][0].lang).toBe("en-US");
+    expect(cardButton.getAttribute("aria-pressed")).toBe("false");
+
+    // Switch to UK accent and speak again
+    fireEvent.click(screen.getByRole("button", { name: "UK" }));
+    fireEvent.click(screen.getByRole("button", { name: "Phát âm từ schedule" }));
+    expect(speakSpy).toHaveBeenCalledTimes(2);
+    expect(speakSpy.mock.calls[1][0].lang).toBe("en-GB");
+
+    // Flip card
+    fireEvent.click(cardButton);
+    expect(cardButton.getAttribute("aria-pressed")).toBe("true");
+
+    // Simulate Web Speech runtime throw on the flipped face -> shows polite Vietnamese fallback without crashing
+    speakSpy.mockImplementationOnce(() => {
+      throw new Error("Speech blocked");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Nghe lại từ schedule" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/phát âm/i);
+
+    // Simulate missing speechSynthesis API -> shows unsupported message cleanly
+    delete (window as unknown as Record<string, unknown>).speechSynthesis;
+    fireEvent.click(screen.getByRole("button", { name: "Nghe lại từ schedule" }));
+    expect(screen.getByRole("alert").textContent).toMatch(/chưa hỗ trợ phát âm/i);
+  });
+
+  it("persists SRS ratings to Firestore /users/{uid}/vocabProgress/{wordId} with exact schema parity", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-abc";
+
+    const onDueCountChange = vi.fn();
+    render(
+      <VocabView initialTier={450} onDueCountChange={onDueCountChange} />
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    const easyBtn = screen.getByRole("button", { name: /Đã thuộc/i });
+    await act(async () => {
+      fireEvent.click(easyBtn);
+    });
+
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+    const [docRef, payload] = firestoreMocks.setDoc.mock.calls[0] as unknown as [
+      { path: string },
+      Record<string, unknown>,
+    ];
+    expect(docRef.path).toBe("users/user-abc/vocabProgress/v450-01");
+    expect(Object.keys(payload).sort()).toEqual([
+      "correctCount",
+      "lastReviewedAt",
+      "nextReviewAt",
+      "status",
+      "tier",
+      "wordId",
+      "wrongCount",
+    ]);
+    expect(payload.wordId).toBe("v450-01");
+    expect(payload.tier).toBe(450);
+    expect(payload.status).toBe("mastered");
+    expect(payload.correctCount).toBe(1);
+    expect(payload.wrongCount).toBe(0);
+    expect(onDueCountChange).toHaveBeenLastCalledWith(119);
+  });
+
+  it("validates, creates, and deletes custom words via '+ Thêm từ' dialog (Escape to close)", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-abc";
+
+    render(<VocabView initialTier={600} />);
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Thêm từ/i }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.getAttribute("aria-modal")).toBe("true");
+
+    // Escape closes dialog
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Reopen and test empty validation
+    fireEvent.click(screen.getByRole("button", { name: /Thêm từ/i }));
+    const activeDialog = screen.getByRole("dialog");
+    fireEvent.click(within(activeDialog).getByRole("button", { name: /Lưu từ/i }));
+    expect(within(activeDialog).getByRole("alert").textContent).toMatch(
+      /từ vựng/i
+    );
+    expect(firestoreMocks.setDoc).not.toHaveBeenCalled();
+
+    // Fill valid custom word
+    fireEvent.change(within(activeDialog).getByLabelText(/Từ tiếng Anh/i), {
+      target: { value: "onboarding" },
+    });
+    fireEvent.change(within(activeDialog).getByLabelText(/Nghĩa tiếng Việt/i), {
+      target: { value: "quy trình hội nhập nhân viên mới" },
+    });
+    fireEvent.change(within(activeDialog).getByLabelText(/Phiên âm IPA/i), {
+      target: { value: "/ˈɑːn.bɔːr.dɪŋ/" },
+    });
+
+    await act(async () => {
+      fireEvent.click(within(activeDialog).getByRole("button", { name: /Lưu từ/i }));
+    });
+
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+    const [customRef, customPayload] = firestoreMocks.setDoc.mock.calls[0] as unknown as [
+      { path: string; id: string },
+      Record<string, unknown>,
+    ];
+    expect(customRef.path).toMatch(/^users\/user-abc\/customVocab\/cv_/);
+    expect(customPayload.id).toBe(customRef.id);
+    expect(customPayload.word).toBe("onboarding");
+    expect(customPayload.meaningVi).toBe("quy trình hội nhập nhân viên mới");
+    expect(customPayload.isCustom).toBe(true);
+    expect(typeof customPayload.createdAt).toBe("number");
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    // Simulate snapshot arrival & test delete
+    await act(async () => {
+      firestoreMocks.customNext?.({
+        docs: [
+          {
+            id: customRef.id,
+            data: () => customPayload,
+          },
+        ],
+      });
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Từ của tôi/i }));
+    const deleteBtn = screen.getByRole("button", { name: /Xóa từ onboarding/i });
+    await act(async () => {
+      fireEvent.click(deleteBtn);
+    });
+    expect(firestoreMocks.deleteDoc).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: `users/user-abc/customVocab/${customRef.id}`,
+      })
+    );
+  });
+
+  it("runs a 10-question quick quiz and persists SRS updates on completion", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-quiz";
+
+    render(<VocabView initialTier={600} />);
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /Trắc nghiệm nhanh/i }));
+    expect(screen.getByText(/Câu 1 \/ 10/i)).toBeTruthy();
+
+    for (let i = 0; i < 10; i += 1) {
+      const optionButtons = screen
+        .getAllByRole("button")
+        .filter((btn) => btn.getAttribute("data-quiz-option") === "true");
+      expect(optionButtons).toHaveLength(4);
+      fireEvent.click(optionButtons[0]);
+
+      const nextBtn = screen.getByRole("button", {
+        name: i === 9 ? /Xem kết quả/i : /Câu tiếp theo/i,
+      });
+      await act(async () => {
+        fireEvent.click(nextBtn);
+      });
+    }
+
+    expect(screen.getByText(/Hoàn thành bài kiểm tra/i)).toBeTruthy();
+    expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(10);
+    expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(1);
+  });
+});

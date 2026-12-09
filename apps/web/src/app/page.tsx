@@ -19,7 +19,8 @@ import { NotesCalendarView } from "@/components/work/notes-calendar-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
-import type { NavViewId } from "@/types/domain";
+import { VocabView } from "@/components/toeic/vocab-view";
+import type { NavViewId, VocabTier } from "@/types/domain";
 
 interface PlaceholderViewMeta {
   title: string;
@@ -75,7 +76,9 @@ const VIEW_META: Record<NavViewId, PlaceholderViewMeta> = {
 function renderView(
   activeView: NavViewId,
   onTodayEventCountChange: (count: number) => void,
-  onWeatherTempLabelChange: (label: string | null) => void
+  onWeatherTempLabelChange: (label: string | null) => void,
+  preferredVocabTier: VocabTier | null,
+  onVocabDueCountChange: (count: number) => void
 ): React.ReactNode {
   if (activeView === "work-notes") {
     return (
@@ -97,6 +100,15 @@ function renderView(
 
   if (activeView === "work-converter") {
     return <ConverterView />;
+  }
+
+  if (activeView === "toeic-vocab") {
+    return (
+      <VocabView
+        initialTier={preferredVocabTier}
+        onDueCountChange={onVocabDueCountChange}
+      />
+    );
   }
 
   const meta = VIEW_META[activeView];
@@ -129,10 +141,27 @@ export default function HomePage() {
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
   const [todayEventCount, setTodayEventCount] = useState(0);
   const [weatherTempLabel, setWeatherTempLabel] = useState<string | null>(null);
+  const [vocabDueCount, setVocabDueCount] = useState(0);
+  const [preferredVocabTier, setPreferredVocabTier] =
+    useState<VocabTier | null>(null);
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);
   }, []);
+
+  const handleNavigate = useCallback((view: NavViewId) => {
+    setPreferredVocabTier(null);
+    setActiveView(view);
+  }, []);
+
+  const handleSignOut = useCallback(() => {
+    setMemberDialogOpen(false);
+    setTodayEventCount(0);
+    setWeatherTempLabel(null);
+    setVocabDueCount(0);
+    setPreferredVocabTier(null);
+    void signOutUser();
+  }, [signOutUser]);
 
   if (status !== "ready" || !user) {
     return <LoginScreen />;
@@ -146,18 +175,15 @@ export default function HomePage() {
     <>
       <AppShell
         activeView={activeView}
-        onNavigate={setActiveView}
+        onNavigate={handleNavigate}
         sidebarEventCount={todayEventCount}
         weatherTempLabel={weatherTempLabel}
-        vocabDueCount={0}
+        vocabDueCount={vocabDueCount}
         latestToeicScore={null}
         userEmail={user.email}
         isOwner={isOwner}
         onOpenMembers={() => setMemberDialogOpen(true)}
-        onSignOut={() => {
-          setMemberDialogOpen(false);
-          void signOutUser();
-        }}
+        onSignOut={handleSignOut}
       >
         <div className="space-y-4">
           {isDemoMode && (
@@ -168,9 +194,7 @@ export default function HomePage() {
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  void signOutUser();
-                }}
+                onClick={handleSignOut}
                 className="ui-btn-outline h-7 px-2.5 text-xs"
               >
                 Quay lại đăng nhập
@@ -178,7 +202,13 @@ export default function HomePage() {
             </div>
           )}
 
-          {renderView(activeView, setTodayEventCount, setWeatherTempLabel)}
+          {renderView(
+            activeView,
+            setTodayEventCount,
+            setWeatherTempLabel,
+            preferredVocabTier,
+            setVocabDueCount
+          )}
         </div>
       </AppShell>
 
