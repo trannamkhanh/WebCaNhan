@@ -1,0 +1,11 @@
+﻿.superpowers/
+node_modules/
+.next/
+.env
+.env.local
+.env.*.local
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
