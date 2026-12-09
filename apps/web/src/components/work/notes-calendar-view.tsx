@@ -179,6 +179,26 @@ function sortEvents(events: CalendarEventDoc[]): CalendarEventDoc[] {
   });
 }
 
+function updateIgnoredLineKeys(
+  existingKeys: string[],
+  content: string,
+  referenceDate: Date,
+  targetKey: string,
+  mute: boolean
+): string[] {
+  const base = existingKeys.filter((k) => k !== targetKey);
+  const next = mute ? [...base, targetKey] : base;
+  const deduped = Array.from(new Set(next));
+  if (deduped.length <= 50) {
+    return deduped;
+  }
+  const liveKeys = new Set(
+    parseNoteScheduleLines(content, referenceDate, []).map((l) => l.lineKey)
+  );
+  const relevant = deduped.filter((k) => k === targetKey || liveKeys.has(k));
+  return relevant.slice(-50);
+}
+
 function createDemoSeedData(referenceDate: Date): {
   notes: NoteDoc[];
   events: CalendarEventDoc[];
@@ -323,7 +343,9 @@ export function NotesCalendarView({
   const [notes, setNotes] = useState<NoteDoc[]>([]);
   const [events, setEvents] = useState<CalendarEventDoc[]>([]);
   const [loading, setLoading] = useState(true);
-  const [syncError, setSyncError] = useState<string | null>(null);
+  const [notesLoadError, setNotesLoadError] = useState<string | null>(null);
+  const [eventsLoadError, setEventsLoadError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
 
   // Notes pane state
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
@@ -366,8 +388,13 @@ export function NotesCalendarView({
 
   // Cache of latest known events (to preserve immutable createdAt across rapid saves)
   const knownEventsByIdRef = useRef<Map<string, CalendarEventDoc>>(new Map());
+  const eventsRef = useRef<CalendarEventDoc[]>([]);
   const saveChainRef = useRef<Promise<void>>(Promise.resolve());
   const onTodayCountRef = useRef(onTodayEventCountChange);
+
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
 
   useEffect(() => {
     onTodayCountRef.current = onTodayEventCountChange;
@@ -406,7 +433,9 @@ export function NotesCalendarView({
       setSelectedNoteId(initialNote?.id ?? null);
       loadNoteIntoDraft(initialNote);
       setLoading(false);
-      setSyncError(null);
+      setNotesLoadError(null);
+      setEventsLoadError(null);
+      setMutationError(null);
       return;
     }
 
@@ -416,7 +445,9 @@ export function NotesCalendarView({
     }
 
     setLoading(true);
-    setSyncError(null);
+    setNotesLoadError(null);
+    setEventsLoadError(null);
+    setMutationError(null);
 
     const db = getFirestoreDb();
     const notesQuery = query(
@@ -442,11 +473,11 @@ export function NotesCalendarView({
         setNotes(nextNotes);
         notesReady = true;
         if (eventsReady) setLoading(false);
-        setSyncError(null);
+        setNotesLoadError(null);
       },
       () => {
         setLoading(false);
-        setSyncError(
+        setNotesLoadError(
           "Không thể tải danh sách ghi chú lúc này. Vui lòng thử lại."
         );
       }
@@ -466,11 +497,13 @@ export function NotesCalendarView({
         setEvents(nextEvents);
         eventsReady = true;
         if (notesReady) setLoading(false);
-        setSyncError(null);
+        setEventsLoadError(null);
       },
       () => {
         setLoading(false);
-        setSyncError("Không thể đồng bộ dữ liệu lịch lúc này. Vui lòng thử lại.");
+        setEventsLoadError(
+          "Không thể đồng bộ dữ liệu lịch lúc này. Vui lòng thử lại."
+        );
       }
     );
 
@@ -566,8 +599,9 @@ export function NotesCalendarView({
   }, [checkReminders]);
 
   // Modal keyboard & initial focus lifecycle
+  const isEventModalOpen = eventModal !== null;
   useEffect(() => {
-    if (!eventModal) return;
+    if (!isEventModalOpen) return;
     const focusTimer = window.setTimeout(() => {
       modalTitleInputRef.current?.focus();
     }, 10);
@@ -582,7 +616,7 @@ export function NotesCalendarView({
       window.clearTimeout(focusTimer);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [eventModal]);
+  }, [isEventModalOpen]);
 
   const selectedNote = useMemo(
     () => notes.find((n) => n.id === selectedNoteId) ?? null,
@@ -612,9 +646,9 @@ export function NotesCalendarView({
   }, [notes, searchQuery]);
 
   const persistNoteSnapshot = useCallback(
-    async (noteToSave: NoteDoc) => {
+    async (noteToSave: NoteDoc): Promise<boolean> => {
       const referenceDate = new Date();
-      setSyncError(null);
+      setMutationError(null);
 
       if (isDemoMode) {
         const nowMs = Date.now();
@@ -658,10 +692,10 @@ export function NotesCalendarView({
         });
 
         setDirtyNote(false);
-        return;
+        return true;
       }
 
-      if (!user?.uid) return;
+      if (!user?.uid) return false;
       setSavingNote(true);
 
       const run = saveChainRef.current.then(async () => {
@@ -669,29 +703,17 @@ export function NotesCalendarView({
           knownEventsByIdRef.current.values()
         ).filter((ev) => ev.sourceNoteId === noteToSave.id);
 
-        const parsed = parseNoteScheduleLines(
-          noteToSave.content,
-          referenceDate,
-          noteToSave.ignoredLineKeys
-        );
-        const previewOps = computeEventSyncOps(
-          noteToSave.id,
-          parsed,
-          existingLinked,
-          Date.now()
-        );
-
-        await saveNoteWithCalendarBatch(
+        const { toUpsert, toDeleteIds } = await saveNoteWithCalendarBatch(
           user.uid,
           noteToSave,
           existingLinked,
           referenceDate
         );
 
-        for (const id of previewOps.toDeleteIds) {
+        for (const id of toDeleteIds) {
           knownEventsByIdRef.current.delete(id);
         }
-        for (const ev of previewOps.toUpsert) {
+        for (const ev of toUpsert) {
           knownEventsByIdRef.current.set(ev.id, ev);
         }
       });
@@ -701,8 +723,12 @@ export function NotesCalendarView({
       try {
         await run;
         setDirtyNote(false);
+        return true;
       } catch {
-        setSyncError("Không thể lưu ghi chú và đồng bộ lịch. Vui lòng thử lại.");
+        setMutationError(
+          "Không thể lưu ghi chú và đồng bộ lịch. Vui lòng thử lại."
+        );
+        return false;
       } finally {
         setSavingNote(false);
       }
@@ -758,7 +784,10 @@ export function NotesCalendarView({
       if (dirtyNote) {
         const currentDraft = buildNoteFromDraft();
         if (currentDraft) {
-          await persistNoteSnapshot(currentDraft);
+          const flushed = await persistNoteSnapshot(currentDraft);
+          if (!flushed) {
+            return;
+          }
         }
       }
       setSelectedNoteId(target.id);
@@ -777,7 +806,10 @@ export function NotesCalendarView({
     if (dirtyNote) {
       const currentDraft = buildNoteFromDraft();
       if (currentDraft) {
-        await persistNoteSnapshot(currentDraft);
+        const flushed = await persistNoteSnapshot(currentDraft);
+        if (!flushed) {
+          return;
+        }
       }
     }
 
@@ -803,7 +835,10 @@ export function NotesCalendarView({
     setNotes((prev) => sortNotes([freshNote, ...prev]));
     setSelectedNoteId(freshNote.id);
     loadNoteIntoDraft(freshNote);
-    await persistNoteSnapshot(freshNote);
+    const saved = await persistNoteSnapshot(freshNote);
+    if (!saved) {
+      setDirtyNote(true);
+    }
   }, [
     buildNoteFromDraft,
     dirtyNote,
@@ -814,17 +849,12 @@ export function NotesCalendarView({
 
   const handleDeleteNote = useCallback(
     async (noteId: string) => {
-      setSyncError(null);
-      const linkedIdSet = new Set<string>();
-      for (const ev of events) {
-        if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
-      }
-      for (const ev of knownEventsByIdRef.current.values()) {
-        if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
-      }
-      const linkedIds = Array.from(linkedIdSet);
+      setMutationError(null);
 
       if (isDemoMode) {
+        const linkedIds = eventsRef.current
+          .filter((ev) => ev.sourceNoteId === noteId)
+          .map((ev) => ev.id);
         const linkedSet = new Set(linkedIds);
         const remainingNotes = notes.filter((n) => n.id !== noteId);
         setNotes(remainingNotes);
@@ -842,11 +872,25 @@ export function NotesCalendarView({
       }
 
       if (!user?.uid) return;
-      try {
+      const run = saveChainRef.current.then(async () => {
+        const linkedIdSet = new Set<string>();
+        for (const ev of eventsRef.current) {
+          if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
+        }
+        for (const ev of knownEventsByIdRef.current.values()) {
+          if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
+        }
+        const linkedIds = Array.from(linkedIdSet);
         await deleteNoteWithCalendarBatch(user.uid, noteId, linkedIds);
         for (const id of linkedIds) {
           knownEventsByIdRef.current.delete(id);
         }
+      });
+
+      saveChainRef.current = run.catch(() => undefined);
+
+      try {
+        await run;
         if (selectedNoteId === noteId) {
           const remainingNotes = notes.filter((n) => n.id !== noteId);
           const fallback = remainingNotes[0] ?? null;
@@ -854,20 +898,22 @@ export function NotesCalendarView({
           loadNoteIntoDraft(fallback);
         }
       } catch {
-        setSyncError("Không thể xóa ghi chú lúc này. Vui lòng thử lại.");
+        setMutationError("Không thể xóa ghi chú lúc này. Vui lòng thử lại.");
       }
     },
-    [events, isDemoMode, loadNoteIntoDraft, notes, selectedNoteId, user?.uid]
+    [isDemoMode, loadNoteIntoDraft, notes, selectedNoteId, user?.uid]
   );
 
   const handleTogglePin = useCallback(
     async (note: NoteDoc) => {
-      const nextPinned = !note.pinned;
+      const prevPinned = note.pinned;
+      const nextPinned = !prevPinned;
       if (note.id === selectedNoteId) {
         setDraftPinned(nextPinned);
         const noteToSave = buildNoteFromDraft({ pinned: nextPinned });
         if (noteToSave) {
-          await persistNoteSnapshot(noteToSave);
+          const ok = await persistNoteSnapshot(noteToSave);
+          if (!ok) setDraftPinned(prevPinned);
         }
       } else {
         await persistNoteSnapshot({ ...note, pinned: nextPinned });
@@ -878,17 +924,31 @@ export function NotesCalendarView({
 
   const handleToggleMuteLine = useCallback(
     async (lineKey: string, mute: boolean) => {
-      const nextIgnored = mute
-        ? Array.from(new Set([...draftIgnoredKeys, lineKey])).slice(0, 50)
-        : draftIgnoredKeys.filter((k) => k !== lineKey);
+      const prevIgnored = draftIgnoredKeys;
+      const nextIgnored = updateIgnoredLineKeys(
+        prevIgnored,
+        draftContent,
+        todayDate,
+        lineKey,
+        mute
+      );
 
       setDraftIgnoredKeys(nextIgnored);
       const noteToSave = buildNoteFromDraft({ ignoredLineKeys: nextIgnored });
       if (noteToSave) {
-        await persistNoteSnapshot(noteToSave);
+        const ok = await persistNoteSnapshot(noteToSave);
+        if (!ok) {
+          setDraftIgnoredKeys(prevIgnored);
+        }
       }
     },
-    [buildNoteFromDraft, draftIgnoredKeys, persistNoteSnapshot]
+    [
+      buildNoteFromDraft,
+      draftContent,
+      draftIgnoredKeys,
+      persistNoteSnapshot,
+      todayDate,
+    ]
   );
 
   const handleAddTag = () => {
@@ -1076,36 +1136,46 @@ export function NotesCalendarView({
 
   const handleDeleteEvent = useCallback(
     async (event: CalendarEventDoc) => {
-      setSyncError(null);
+      setMutationError(null);
 
       // If event is note-linked, add its sourceLineKey to the source note's ignoredLineKeys
       // so it does not resurrect on the next note save.
       if (event.autoDetected && event.sourceNoteId && event.sourceLineKey) {
         const sourceNote = notes.find((n) => n.id === event.sourceNoteId);
         if (sourceNote) {
-          const nextIgnored = Array.from(
-            new Set([...sourceNote.ignoredLineKeys, event.sourceLineKey])
-          ).slice(0, 50);
+          const isSelectedSource = sourceNote.id === selectedNoteId;
+          const prevIgnored = isSelectedSource
+            ? draftIgnoredKeys
+            : sourceNote.ignoredLineKeys;
+          const baseContent = isSelectedSource
+            ? draftContent
+            : sourceNote.content;
 
-          if (sourceNote.id === selectedNoteId) {
+          const nextIgnored = updateIgnoredLineKeys(
+            prevIgnored,
+            baseContent,
+            todayDate,
+            event.sourceLineKey,
+            true
+          );
+
+          if (isSelectedSource) {
             setDraftIgnoredKeys(nextIgnored);
+            const noteToSave = buildNoteFromDraft({
+              ignoredLineKeys: nextIgnored,
+            });
+            if (noteToSave) {
+              const ok = await persistNoteSnapshot(noteToSave);
+              if (!ok) {
+                setDraftIgnoredKeys(prevIgnored);
+              }
+            }
+          } else {
+            await persistNoteSnapshot({
+              ...sourceNote,
+              ignoredLineKeys: nextIgnored,
+            });
           }
-
-          await persistNoteSnapshot({
-            ...sourceNote,
-            content:
-              sourceNote.id === selectedNoteId
-                ? draftContent
-                : sourceNote.content,
-            title:
-              sourceNote.id === selectedNoteId ? draftTitle : sourceNote.title,
-            tags: sourceNote.id === selectedNoteId ? draftTags : sourceNote.tags,
-            pinned:
-              sourceNote.id === selectedNoteId
-                ? draftPinned
-                : sourceNote.pinned,
-            ignoredLineKeys: nextIgnored,
-          });
           return;
         }
       }
@@ -1124,18 +1194,18 @@ export function NotesCalendarView({
         await deleteCalendarEvent(user.uid, event.id);
         knownEventsByIdRef.current.delete(event.id);
       } catch {
-        setSyncError("Không thể xóa sự kiện lúc này. Vui lòng thử lại.");
+        setMutationError("Không thể xóa sự kiện lúc này. Vui lòng thử lại.");
       }
     },
     [
+      buildNoteFromDraft,
       draftContent,
-      draftPinned,
-      draftTags,
-      draftTitle,
+      draftIgnoredKeys,
       isDemoMode,
       notes,
       persistNoteSnapshot,
       selectedNoteId,
+      todayDate,
       user?.uid,
     ]
   );
@@ -1395,19 +1465,22 @@ export function NotesCalendarView({
         </div>
       )}
 
-      {syncError && (
-        <div
-          role="alert"
-          className="rounded-lg border px-4 py-2.5 text-xs"
-          style={{
-            backgroundColor: "var(--status-err-bg)",
-            borderColor: "var(--status-err-border)",
-            color: "var(--status-err)",
-          }}
-        >
-          {syncError}
-        </div>
-      )}
+      {[notesLoadError, eventsLoadError, mutationError]
+        .filter((msg): msg is string => Boolean(msg))
+        .map((msg) => (
+          <div
+            key={msg}
+            role="alert"
+            className="rounded-lg border px-4 py-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--status-err-bg)",
+              borderColor: "var(--status-err-border)",
+              color: "var(--status-err)",
+            }}
+          >
+            {msg}
+          </div>
+        ))}
 
       {notifyHint && (
         <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2 text-xs text-[var(--text-muted)]">

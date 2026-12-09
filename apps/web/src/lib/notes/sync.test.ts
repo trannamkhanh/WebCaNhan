@@ -188,7 +188,12 @@ describe("note-to-calendar sync diffing", () => {
       updatedAt: 1_400_000_000_000,
     };
 
-    await saveNoteWithCalendarBatch("uid-1", note, [existingEv, staleEv], ref);
+    const result = await saveNoteWithCalendarBatch(
+      "uid-1",
+      note,
+      [existingEv, staleEv],
+      ref
+    );
 
     expect(batchCommitMock).toHaveBeenCalledTimes(1);
     expect(batchDeleteMock).toHaveBeenCalledWith({
@@ -237,5 +242,18 @@ describe("note-to-calendar sync diffing", () => {
       "title",
       "updatedAt",
     ]);
+
+    // Return value must match the exact batch payloads (including single shared nowMs for new events)
+    const newEvId = makeLinkedEventId("note-9", parsed[1].lineKey);
+    const newEvCall = batchSetMock.mock.calls.find(
+      ([refArg]) =>
+        (refArg as { path: string }).path === `users/uid-1/events/${newEvId}`
+    );
+    expect(newEvCall).toBeDefined();
+    const savedNewEvPayload = newEvCall![1] as CalendarEventDoc;
+    expect(result).toEqual({
+      toUpsert: [savedEvPayload, savedNewEvPayload],
+      toDeleteIds: ["note_note-9_ln_stale"],
+    });
   });
 });

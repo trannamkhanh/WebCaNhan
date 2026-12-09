@@ -183,13 +183,14 @@ export function computeEventSyncOps(
 
 /**
  * Atomically saves a note and synchronizes all of its linked calendar events in one Firestore WriteBatch.
+ * Returns the exact synchronized event payloads (`toUpsert`) and deleted IDs (`toDeleteIds`) written in the batch.
  */
 export async function saveNoteWithCalendarBatch(
   uid: string,
   note: NoteDoc,
   existingLinked: CalendarEventDoc[],
   referenceDate: Date
-): Promise<void> {
+): Promise<{ toUpsert: CalendarEventDoc[]; toDeleteIds: string[] }> {
   const db = getFirestoreDb();
   const nowMs = Date.now();
   const safeNote = sanitizeNoteForFirestore(note, nowMs);
@@ -208,8 +209,10 @@ export async function saveNoteWithCalendarBatch(
   const batch = writeBatch(db);
   batch.set(doc(db, "users", uid, "notes", safeNote.id), safeNote);
 
+  const sanitizedUpsert: CalendarEventDoc[] = [];
   for (const event of toUpsert) {
     const safeEvent = sanitizeEventForFirestore(event);
+    sanitizedUpsert.push(safeEvent);
     batch.set(doc(db, "users", uid, "events", safeEvent.id), safeEvent);
   }
 
@@ -218,6 +221,7 @@ export async function saveNoteWithCalendarBatch(
   }
 
   await batch.commit();
+  return { toUpsert: sanitizedUpsert, toDeleteIds };
 }
 
 /**
