@@ -593,3 +593,206 @@ def test_missing_file_and_multipage_scanned_vs_digital_pdf(monkeypatch, tmp_path
     )
     assert r_dig.status_code == 200
     assert list(tmp_path.iterdir()) == []
+
+
+def test_unauthenticated_upload_rejects_401_before_multipart_parsing(monkeypatch):
+    from starlette.requests import Request as StarletteRequest
+
+    form_calls = 0
+    original_form = StarletteRequest.form
+
+    async def spy_form(self, *args, **kwargs):
+        nonlocal form_calls
+        form_calls += 1
+        return await original_form(self, *args, **kwargs)
+
+    monkeypatch.setattr(StarletteRequest, "form", spy_form)
+
+    fastapi_app = create_app(
+        shared_secret=SECRET, allowed_origin="https://nook.example.com"
+    )
+    client = TestClient(fastapi_app)
+
+    # Unauthenticated malformed multipart body
+    malformed_resp = client.post(
+        "/convert/pdf-to-docx",
+        headers={
+            "Origin": "https://nook.example.com",
+            "Content-Type": "multipart/form-data; boundary=broken",
+        },
+        content=b"--broken-no-headers-garbage",
+    )
+    assert malformed_resp.status_code == 401
+    assert malformed_resp.json()["detail"]["code"] == "UNAUTHORIZED"
+    assert (
+        malformed_resp.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+    assert form_calls == 0
+
+    # Unauthenticated oversized upload (> 16 MB Content-Length)
+    oversized_body = b"x" * (MAX_BYTES + 2 * 1024 * 1024)
+    oversized_resp = client.post(
+        "/convert/pdf-to-docx",
+        headers={
+            "Origin": "https://nook.example.com",
+            "Content-Type": "multipart/form-data; boundary=abc",
+        },
+        content=oversized_body,
+    )
+    assert oversized_resp.status_code == 401
+    assert oversized_resp.json()["detail"]["code"] == "UNAUTHORIZED"
+    assert (
+        oversized_resp.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+    assert form_calls == 0
+
+    # Unauthenticated chunked upload (no Content-Length) never reads body or parses form
+    chunks_yielded = 0
+
+    async def unauth_chunk_stream():
+        nonlocal chunks_yielded
+        for _ in range(40):
+            chunks_yielded += 1
+            yield b"a" * (512 * 1024)
+
+    async def run_chunked():
+        transport = httpx.ASGITransport(app=fastapi_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            return await ac.post(
+                "/convert/pdf-to-docx",
+                headers={
+                    "Origin": "https://nook.example.com",
+                    "Content-Type": "multipart/form-data; boundary=abc",
+                },
+                content=unauth_chunk_stream(),
+            )
+
+    chunked_resp = asyncio.run(run_chunked())
+    assert chunked_resp.status_code == 401
+    assert chunked_resp.json()["detail"]["code"] == "UNAUTHORIZED"
+    assert form_calls == 0
+    assert chunks_yielded == 0
+
+
+def test_chunked_upload_without_content_length_returns_413_with_cors(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_path))
+    fastapi_app = create_app(
+        shared_secret=SECRET, allowed_origin="https://nook.example.com"
+    )
+
+    boundary = "nookchunkboundary123"
+    chunks_yielded = 0
+
+    async def oversized_chunked_multipart():
+        nonlocal chunks_yielded
+        yield (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="stream.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+            "%PDF-1.4\n"
+        ).encode("utf-8")
+        chunk = b"0" * (1024 * 1024)  # 1 MB per chunk
+        for _ in range(32):  # Would be 32 MB if not aborted around 16 MB
+            chunks_yielded += 1
+            yield chunk
+        yield f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    async def run_request():
+        transport = httpx.ASGITransport(app=fastapi_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            return await ac.post(
+                "/convert/pdf-to-docx",
+                headers={
+                    "Authorization": f"Bearer {make_token()}",
+                    "Origin": "https://nook.example.com",
+                    "Content-Type": f"multipart/form-data; boundary={boundary}",
+                },
+                content=oversized_chunked_multipart(),
+            )
+
+    resp = asyncio.run(run_request())
+    assert resp.status_code == 413
+    assert resp.json()["detail"]["code"] == "FILE_TOO_LARGE"
+    assert (
+        resp.headers.get("access-control-allow-origin") == "https://nook.example.com"
+    )
+    assert chunks_yielded < 20
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_malformed_multipart_and_fallback_errors_preserve_json_and_cors(monkeypatch):
+    fastapi_app = create_app(
+        shared_secret=SECRET, allowed_origin="https://nook.example.com"
+    )
+    client = TestClient(fastapi_app)
+    headers = {
+        "Authorization": f"Bearer {make_token()}",
+        "Origin": "https://nook.example.com",
+    }
+
+    # Malformed multipart body triggers Starlette HTTPException(400), normalized with CORS
+    malformed = client.post(
+        "/convert/pdf-to-docx",
+        headers={
+            **headers,
+            "Content-Type": "multipart/form-data; boundary=missing-boundary-content",
+        },
+        content=b"not-valid-multipart-bytes",
+    )
+    assert malformed.status_code == 400
+    malformed_body = malformed.json()
+    assert malformed_body["detail"]["code"] == "INVALID_FILE"
+    assert isinstance(malformed_body["detail"]["message"], str)
+    assert malformed_body["detail"]["message"]
+    assert (
+        malformed.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+
+    # Form field named "file" that is a plain string instead of UploadFile -> 422 INVALID_FILE
+    non_file = client.post(
+        "/convert/pdf-to-docx",
+        headers=headers,
+        data={"file": "not-an-upload-file"},
+    )
+    assert non_file.status_code == 422
+    assert non_file.json()["detail"]["code"] == "INVALID_FILE"
+    assert (
+        non_file.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+
+    # HTTP 405 Method Not Allowed normalized to { detail: { code, message } } with CORS
+    method_not_allowed = client.get(
+        "/convert/pdf-to-docx",
+        headers={"Origin": "https://nook.example.com"},
+    )
+    assert method_not_allowed.status_code == 405
+    assert method_not_allowed.json()["detail"]["code"] == "INVALID_FILE"
+    assert (
+        method_not_allowed.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+
+    # Unexpected Exception inside endpoint caught inside CORS-wrapped middleware -> 500 + CORS
+    import app.main as main_mod
+
+    async def boom_convert(_upload):
+        raise RuntimeError("Unexpected internal crash")
+
+    monkeypatch.setattr(main_mod, "convert_pdf_to_docx", boom_convert)
+    boom_resp = client.post(
+        "/convert/pdf-to-docx",
+        headers=headers,
+        files={"file": ("a.pdf", make_digital_pdf_bytes(), "application/pdf")},
+    )
+    assert boom_resp.status_code == 500
+    assert boom_resp.json()["detail"]["code"] == "CONVERSION_FAILED"
+    assert (
+        boom_resp.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )

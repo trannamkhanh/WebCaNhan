@@ -15,7 +15,7 @@ import weakref
 import zipfile
 
 import docx
-from fastapi import UploadFile
+from starlette.datastructures import UploadFile
 from pdf2docx import Converter
 import pymupdf
 
