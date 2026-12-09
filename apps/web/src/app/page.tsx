@@ -17,6 +17,7 @@ import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
 import { NotesCalendarView } from "@/components/work/notes-calendar-view";
 import { WeatherView } from "@/components/work/weather-view";
+import { WebcamView } from "@/components/work/webcam-view";
 import type { NavViewId } from "@/types/domain";
 
 interface PlaceholderViewMeta {
@@ -87,6 +88,10 @@ function renderView(
     return (
       <WeatherView onTempLabelChange={onWeatherTempLabelChange} />
     );
+  }
+
+  if (activeView === "work-webcam") {
+    return <WebcamView />;
   }
 
   const meta = VIEW_META[activeView];
