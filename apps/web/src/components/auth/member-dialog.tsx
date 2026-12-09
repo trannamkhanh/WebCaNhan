@@ -19,6 +19,11 @@ export interface MemberDialogProps {
 export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
   const titleId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   const [entries, setEntries] = useState<AllowlistEntry[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -44,7 +49,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -66,7 +71,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
       window.removeEventListener("keydown", onKeyDown);
       unsubscribe();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const displayRows = useMemo(() => {
     if (!ownerLower) {

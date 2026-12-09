@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useCallback, useState } from "react";
 import {
   ArrowLeftRight,
   BookOpen,
@@ -98,6 +98,10 @@ export default function HomePage() {
   const [activeView, setActiveView] = useState<NavViewId>("work-notes");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
 
+  const handleCloseMembers = useCallback(() => {
+    setMemberDialogOpen(false);
+  }, []);
+
   if (status !== "ready" || !user) {
     return <LoginScreen />;
   }
@@ -148,7 +152,7 @@ export default function HomePage() {
 
       <MemberDialog
         open={memberDialogOpen && isOwner}
-        onClose={() => setMemberDialogOpen(false)}
+        onClose={handleCloseMembers}
         ownerEmail={ownerEmail}
       />
     </>
