@@ -236,9 +236,16 @@ export function VocabView({
   );
   const [customWords, setCustomWords] = useState<VocabWord[]>([]);
   const [loading, setLoading] = useState<boolean>(!isDemoMode);
-  const [loadError, setLoadError] = useState<string | null>(null);
+  const [progressLoadError, setProgressLoadError] = useState<string | null>(
+    null
+  );
+  const [customLoadError, setCustomLoadError] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [speechError, setSpeechError] = useState<string | null>(null);
+
+  const frontFlipBtnRef = useRef<HTMLButtonElement | null>(null);
+  const backFlipBtnRef = useRef<HTMLButtonElement | null>(null);
+  const focusTimerRef = useRef<number | null>(null);
 
   // Flashcard session state
   const [sessionQueueIds, setSessionQueueIds] = useState<string[]>([]);
@@ -274,6 +281,10 @@ export function VocabView({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (focusTimerRef.current !== null) {
+        window.clearTimeout(focusTimerRef.current);
+        focusTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -328,7 +339,8 @@ export function VocabView({
   useEffect(() => {
     if (isDemoMode) {
       setLoading(false);
-      setLoadError(null);
+      setProgressLoadError(null);
+      setCustomLoadError(null);
       initialProgressSyncedRef.current = true;
       return;
     }
@@ -339,7 +351,8 @@ export function VocabView({
     }
 
     setLoading(true);
-    setLoadError(null);
+    setProgressLoadError(null);
+    setCustomLoadError(null);
     initialProgressSyncedRef.current = false;
 
     const db = getFirestoreDb();
@@ -368,11 +381,12 @@ export function VocabView({
         setProgressMap(nextMap);
         progReady = true;
         if (customReady) setLoading(false);
-        setLoadError(null);
+        setProgressLoadError(null);
       },
       () => {
+        progReady = true;
         setLoading(false);
-        setLoadError(
+        setProgressLoadError(
           "Không thể tải tiến độ từ vựng lúc này. Vui lòng thử lại."
         );
       }
@@ -394,11 +408,12 @@ export function VocabView({
         setCustomWords(nextCustom);
         customReady = true;
         if (progReady) setLoading(false);
-        setLoadError(null);
+        setCustomLoadError(null);
       },
       () => {
+        customReady = true;
         setLoading(false);
-        setLoadError(
+        setCustomLoadError(
           "Không thể tải danh sách từ cá nhân lúc này. Vui lòng thử lại."
         );
       }
@@ -688,6 +703,35 @@ export function VocabView({
     setTilt({ rx: 0, ry: 0 });
   };
 
+  const handleFlipCard = useCallback(
+    (sourceButton?: HTMLButtonElement | null) => {
+      const shouldMoveFocus =
+        typeof document !== "undefined" &&
+        Boolean(sourceButton) &&
+        document.activeElement === sourceButton;
+
+      setFlipped((prev) => {
+        const next = !prev;
+        if (shouldMoveFocus) {
+          if (focusTimerRef.current !== null) {
+            window.clearTimeout(focusTimerRef.current);
+          }
+          focusTimerRef.current = window.setTimeout(() => {
+            focusTimerRef.current = null;
+            if (!mountedRef.current) return;
+            if (next) {
+              backFlipBtnRef.current?.focus();
+            } else {
+              frontFlipBtnRef.current?.focus();
+            }
+          }, 0);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (prefersReducedMotion) return;
     const rect = e.currentTarget.getBoundingClientRect();
@@ -843,6 +887,12 @@ export function VocabView({
 
     const newId = makeCustomWordId();
     const nowMs = Date.now();
+  const activeErrors = [
+    progressLoadError,
+    customLoadError,
+    mutationError,
+    speechError,
+  ].filter((msg): msg is string => Boolean(msg));
     const newWord: VocabWord = {
       id: newId,
       word,
@@ -963,6 +1013,12 @@ export function VocabView({
   }, [quizAnswers, quizQuestions]);
 
   const nowMs = Date.now();
+  const activeErrors = [
+    progressLoadError,
+    customLoadError,
+    mutationError,
+    speechError,
+  ].filter((msg): msg is string => Boolean(msg));
 
   return (
     <section className="space-y-4">
@@ -1071,7 +1127,7 @@ export function VocabView({
         </div>
 
         {/* Alerts */}
-        {(loadError || mutationError || speechError) && (
+        {activeErrors.length > 0 && (
           <div
             role="alert"
             className="mt-4 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
@@ -1082,7 +1138,11 @@ export function VocabView({
             }}
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
-            <span>{loadError ?? mutationError ?? speechError}</span>
+            <div className="space-y-1">
+              {activeErrors.map((msg, idx) => (
+                <p key={idx}>{msg}</p>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1222,19 +1282,7 @@ export function VocabView({
                     }}
                   >
                     <div
-                      role="button"
-                      tabIndex={0}
-                      aria-pressed={flipped}
-                      aria-label={`Thẻ từ vựng ${currentWord.word}`}
-                      onClick={() => setFlipped((prev) => !prev)}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) return;
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          setFlipped((prev) => !prev);
-                        }
-                      }}
-                      className="grid cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                      className="relative grid select-none"
                       style={{
                         transformStyle: "preserve-3d",
                         transform: flipped ? "rotateY(180deg)" : "rotateY(0deg)",
@@ -1246,13 +1294,26 @@ export function VocabView({
                       {/* Front Face */}
                       <div
                         aria-hidden={flipped}
-                        className="ui-card col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6"
+                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6 ${
+                          flipped ? "pointer-events-none" : ""
+                        }`}
                         style={{
                           backfaceVisibility: "hidden",
                           WebkitBackfaceVisibility: "hidden",
                         }}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          ref={frontFlipBtnRef}
+                          type="button"
+                          aria-pressed={flipped}
+                          aria-label={`Lật thẻ từ vựng ${currentWord.word}`}
+                          tabIndex={flipped ? -1 : 0}
+                          disabled={flipped}
+                          onClick={(e) => handleFlipCard(e.currentTarget)}
+                          className="absolute inset-0 z-0 cursor-pointer rounded-[10px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        />
+
+                        <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                               {currentWord.topic || "Chung"}
@@ -1267,19 +1328,18 @@ export function VocabView({
 
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakWord(currentWord.word, accent);
-                            }}
+                            tabIndex={flipped ? -1 : 0}
+                            disabled={flipped}
+                            onClick={() => speakWord(currentWord.word, accent)}
                             aria-label={`Phát âm từ ${currentWord.word}`}
-                            className="ui-btn-outline h-8 px-2.5 text-xs"
+                            className="pointer-events-auto ui-btn-outline h-8 px-2.5 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             <span>Phát âm</span>
                           </button>
                         </div>
 
-                        <div className="my-6 text-center">
+                        <div className="pointer-events-none relative z-10 my-6 text-center">
                           <div className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
                             {currentWord.word}
                           </div>
@@ -1295,7 +1355,7 @@ export function VocabView({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                        <div className="pointer-events-none relative z-10 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
                           <span>Nhấn vào thẻ để xem nghĩa và câu ví dụ</span>
                           <span className="tabular-nums">
                             {formatNextReviewBadge(
@@ -1309,14 +1369,27 @@ export function VocabView({
                       {/* Back Face */}
                       <div
                         aria-hidden={!flipped}
-                        className="ui-card col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6"
+                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6 ${
+                          !flipped ? "pointer-events-none" : ""
+                        }`}
                         style={{
                           backfaceVisibility: "hidden",
                           WebkitBackfaceVisibility: "hidden",
                           transform: "rotateY(180deg)",
                         }}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
+                        <button
+                          ref={backFlipBtnRef}
+                          type="button"
+                          aria-pressed={flipped}
+                          aria-label={`Úp lại thẻ từ vựng ${currentWord.word}`}
+                          tabIndex={flipped ? 0 : -1}
+                          disabled={!flipped}
+                          onClick={(e) => handleFlipCard(e.currentTarget)}
+                          className="absolute inset-0 z-0 cursor-pointer rounded-[10px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                        />
+
+                        <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-baseline gap-2">
                             <span className="text-base font-semibold text-[var(--text)]">
                               {currentWord.word}
@@ -1335,19 +1408,18 @@ export function VocabView({
 
                           <button
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              speakWord(currentWord.word, accent);
-                            }}
+                            tabIndex={flipped ? 0 : -1}
+                            disabled={!flipped}
+                            onClick={() => speakWord(currentWord.word, accent)}
                             aria-label={`Nghe lại từ ${currentWord.word}`}
-                            className="ui-btn-outline h-8 px-2.5 text-xs"
+                            className="pointer-events-auto ui-btn-outline h-8 px-2.5 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             <span>Phát âm</span>
                           </button>
                         </div>
 
-                        <div className="my-4 space-y-3">
+                        <div className="pointer-events-none relative z-10 my-4 space-y-3">
                           <div>
                             <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
                               Nghĩa tiếng Việt
@@ -1373,17 +1445,17 @@ export function VocabView({
                           )}
                         </div>
 
-                        <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                        <div className="pointer-events-none relative z-10 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
                           <span>Nhấn lại vào thẻ để úp xuống</span>
                           {currentWord.isCustom && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                              tabIndex={flipped ? 0 : -1}
+                              disabled={!flipped || deletingWordId === currentWord.id}
+                              onClick={() => {
                                 void handleDeleteCustomWord(currentWord.id);
                               }}
-                              disabled={deletingWordId === currentWord.id}
-                              className="ui-btn-ghost h-7 px-2 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                              className="pointer-events-auto ui-btn-ghost h-7 px-2 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                               <span>Xóa từ này</span>

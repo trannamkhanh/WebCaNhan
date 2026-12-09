@@ -32,9 +32,11 @@ const firestoreMocks = vi.hoisted(() => ({
   progressNext: null as
     | ((snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void)
     | null,
+  progressError: null as ((err: Error) => void) | null,
   customNext: null as
     | ((snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void)
     | null,
+  customError: null as ((err: Error) => void) | null,
   unsubProgress: vi.fn(),
   unsubCustom: vi.fn(),
   setDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
@@ -80,14 +82,17 @@ vi.mock("firebase/firestore", () => ({
   orderBy: () => ({}),
   onSnapshot: (
     target: { path: string },
-    onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void
+    onNext: (snap: { docs: Array<{ id: string; data: () => Record<string, unknown> }> }) => void,
+    onError?: (err: Error) => void
   ) => {
     if (target.path.endsWith("/vocabProgress")) {
       firestoreMocks.progressNext = onNext;
+      firestoreMocks.progressError = onError ?? null;
       return firestoreMocks.unsubProgress;
     }
     if (target.path.endsWith("/customVocab")) {
       firestoreMocks.customNext = onNext;
+      firestoreMocks.customError = onError ?? null;
       return firestoreMocks.unsubCustom;
     }
     return () => {};
@@ -126,7 +131,9 @@ describe("VocabView", () => {
     };
 
     firestoreMocks.progressNext = null;
+    firestoreMocks.progressError = null;
     firestoreMocks.customNext = null;
+    firestoreMocks.customError = null;
     firestoreMocks.unsubProgress.mockClear();
     firestoreMocks.unsubCustom.mockClear();
     firestoreMocks.setDoc.mockClear();
@@ -198,17 +205,33 @@ describe("VocabView", () => {
       globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
     ).SpeechSynthesisUtterance = MockUtterance;
 
-    render(<VocabView initialTier={450} />);
+    const { container } = render(<VocabView initialTier={450} />);
 
     // First word in 450 tier is "schedule"
-    const cardButton = screen.getByRole("button", { name: /Thẻ từ vựng/i });
-    expect(cardButton.getAttribute("aria-pressed")).toBe("false");
+    const frontFlipBtn = screen.getByRole("button", {
+      name: "Lật thẻ từ vựng schedule",
+    });
+    expect(frontFlipBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Verify no nested interactive button/role="button" elements exist
+    const allInteractive = container.querySelectorAll('button, [role="button"]');
+    for (const el of allInteractive) {
+      expect(el.parentElement?.closest('button, [role="button"]')).toBeNull();
+    }
+
+    // Hidden face buttons must be non-focusable and disabled
+    const hiddenBeforeFlip = container.querySelectorAll('[aria-hidden="true"] button');
+    expect(hiddenBeforeFlip.length).toBeGreaterThan(0);
+    for (const btn of hiddenBeforeFlip) {
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
+      expect(btn.getAttribute("tabindex")).toBe("-1");
+    }
 
     // Speak in US accent without flipping the card
     fireEvent.click(screen.getByRole("button", { name: "Phát âm từ schedule" }));
     expect(speakSpy).toHaveBeenCalledTimes(1);
     expect(speakSpy.mock.calls[0][0].lang).toBe("en-US");
-    expect(cardButton.getAttribute("aria-pressed")).toBe("false");
+    expect(frontFlipBtn.getAttribute("aria-pressed")).toBe("false");
 
     // Switch to UK accent and speak again
     fireEvent.click(screen.getByRole("button", { name: "UK" }));
@@ -216,9 +239,22 @@ describe("VocabView", () => {
     expect(speakSpy).toHaveBeenCalledTimes(2);
     expect(speakSpy.mock.calls[1][0].lang).toBe("en-GB");
 
-    // Flip card
-    fireEvent.click(cardButton);
-    expect(cardButton.getAttribute("aria-pressed")).toBe("true");
+    // Flip card to back face
+    fireEvent.click(frontFlipBtn);
+    const backFlipBtn = screen.getByRole("button", {
+      name: "Úp lại thẻ từ vựng schedule",
+    });
+    expect(backFlipBtn.getAttribute("aria-pressed")).toBe("true");
+    expect((backFlipBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(backFlipBtn.getAttribute("tabindex")).toBe("0");
+
+    // Hidden front face buttons must now be non-focusable and disabled
+    const hiddenAfterFlip = container.querySelectorAll('[aria-hidden="true"] button');
+    expect(hiddenAfterFlip.length).toBeGreaterThan(0);
+    for (const btn of hiddenAfterFlip) {
+      expect((btn as HTMLButtonElement).disabled).toBe(true);
+      expect(btn.getAttribute("tabindex")).toBe("-1");
+    }
 
     // Simulate Web Speech runtime throw on the flipped face -> shows polite Vietnamese fallback without crashing
     speakSpy.mockImplementationOnce(() => {
@@ -387,5 +423,48 @@ describe("VocabView", () => {
     expect(screen.getByText(/Hoàn thành bài kiểm tra/i)).toBeTruthy();
     expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(10);
     expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps progress and custom listener errors independent across snapshots", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-err";
+
+    render(<VocabView initialTier={600} />);
+
+    // Progress fails, then healthy custom snapshot arrives -> progress error persists
+    await act(async () => {
+      firestoreMocks.progressError?.(new Error("permission-denied"));
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Không thể tải tiến độ từ vựng/i
+    );
+
+    // Custom fails too -> both errors shown; then progress recovers -> custom error persists
+    await act(async () => {
+      firestoreMocks.customError?.(new Error("unavailable"));
+    });
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Không thể tải tiến độ từ vựng/i
+    );
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Không thể tải danh sách từ cá nhân/i
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+    });
+    expect(screen.getByRole("alert").textContent).not.toMatch(
+      /Không thể tải tiến độ từ vựng/i
+    );
+    expect(screen.getByRole("alert").textContent).toMatch(
+      /Không thể tải danh sách từ cá nhân/i
+    );
+
+    await act(async () => {
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
