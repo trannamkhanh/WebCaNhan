@@ -369,6 +369,45 @@ function toGradedDiagnostic(record: DiagnosticRecord): GradedDiagnostic {
   };
 }
 
+function buildDiagnosticDocPayload(
+  record: DiagnosticRecord,
+  aiStatus: DiagnosticRecord["aiStatus"],
+  aiReport: DiagnosticReport | null
+): Record<string, unknown> {
+  return {
+    id: record.id,
+    targetScore: record.targetScore,
+    testSource: record.testSource,
+    estimatedScore: record.estimatedScore,
+    skillScores: record.skillScores,
+    totalCorrect: record.totalCorrect,
+    totalQuestions: record.totalQuestions,
+    missedItems: record.missedItems,
+    aiReport,
+    aiStatus,
+    createdAt: record.createdAt,
+  };
+}
+
+function isNotFoundFirestoreError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) {
+    return false;
+  }
+  const code =
+    "code" in err && typeof (err as { code?: unknown }).code === "string"
+      ? (err as { code: string }).code.toLowerCase()
+      : "";
+  const message =
+    "message" in err && typeof (err as { message?: unknown }).message === "string"
+      ? (err as { message: string }).message
+      : "";
+  return (
+    code === "not-found" ||
+    code === "firestore/not-found" ||
+    /not-found|no document to update/i.test(message)
+  );
+}
+
 function findStrongestAndWeakest(
   skillScores: Record<DiagnosticSkill, DiagnosticSkillScore>
 ): { strongest: DiagnosticSkill; weakest: DiagnosticSkill } {
@@ -446,6 +485,7 @@ export function EvalView({
   const [sessionQuestionBanks, setSessionQuestionBanks] = useState<
     Record<string, DiagnosticQuestion[]>
   >({});
+  const unpersistedIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -670,13 +710,14 @@ export function EvalView({
 
   const runRemoteAnalysis = useCallback(
     async (
+      uid: string,
       recordId: string,
       recordTargetScore: number,
       graded: GradedDiagnostic,
       previousScore: number | null
     ) => {
       const db = getFirestoreDb();
-      const docRef = doc(db, "users", user!.uid, "toeicDiagnostics", recordId);
+      const docRef = doc(db, "users", uid, "toeicDiagnostics", recordId);
 
       try {
         const idToken = await getIdToken();
@@ -700,8 +741,7 @@ export function EvalView({
 
         if (!res.ok || !data?.report) {
           throw {
-            status: res.status,
-            message:
+            userMessage:
               res.status === 429
                 ? "Hệ thống phân tích đang chạm giới hạn tần suất miễn phí. Điểm 4 kỹ năng của bạn đã được lưu nguyên vẹn; hãy bấm Phân tích lại sau ít phút."
                 : data?.error ||
@@ -710,10 +750,17 @@ export function EvalView({
         }
 
         const cleanReport = sanitizeReportForFirestore(data.report);
-        await updateDoc(docRef, {
-          aiStatus: "ready",
-          aiReport: cleanReport,
-        });
+        try {
+          await updateDoc(docRef, {
+            aiStatus: "ready",
+            aiReport: cleanReport,
+          });
+        } catch {
+          throw {
+            userMessage:
+              "Đã nhận kết quả phân tích nhưng chưa đồng bộ được lên máy chủ lúc này. Điểm 4 kỹ năng vẫn được giữ nguyên; vui lòng bấm Phân tích lại.",
+          };
+        }
 
         if (mountedRef.current) {
           setRecords((prev) =>
@@ -729,9 +776,9 @@ export function EvalView({
         const message =
           typeof err === "object" &&
           err !== null &&
-          "message" in err &&
-          typeof (err as { message?: unknown }).message === "string"
-            ? (err as { message: string }).message
+          "userMessage" in err &&
+          typeof (err as { userMessage?: unknown }).userMessage === "string"
+            ? (err as { userMessage: string }).userMessage
             : "Chưa thể hoàn tất phân tích chi tiết lúc này. Điểm bài làm và lộ trình nền tảng vẫn đã được lưu.";
 
         try {
@@ -755,7 +802,7 @@ export function EvalView({
         }
       }
     },
-    [getIdToken, user]
+    [getIdToken]
   );
 
   const handleSubmitTest = useCallback(async () => {
@@ -802,6 +849,7 @@ export function EvalView({
       return;
     }
 
+    const uid = user.uid;
     const pendingRecord: DiagnosticRecord = {
       id: recordId,
       targetScore,
@@ -818,22 +866,15 @@ export function EvalView({
 
     try {
       const db = getFirestoreDb();
-      const docRef = doc(db, "users", user.uid, "toeicDiagnostics", recordId);
+      const docRef = doc(db, "users", uid, "toeicDiagnostics", recordId);
       // Review Focus #4: ALWAYS persist deterministic scores BEFORE calling /api/toeic/analyze
-      await setDoc(docRef, {
-        id: pendingRecord.id,
-        targetScore: pendingRecord.targetScore,
-        testSource: pendingRecord.testSource,
-        estimatedScore: pendingRecord.estimatedScore,
-        skillScores: pendingRecord.skillScores,
-        totalCorrect: pendingRecord.totalCorrect,
-        totalQuestions: pendingRecord.totalQuestions,
-        missedItems: pendingRecord.missedItems,
-        aiReport: null,
-        aiStatus: "pending",
-        createdAt: pendingRecord.createdAt,
-      });
+      await setDoc(
+        docRef,
+        buildDiagnosticDocPayload(pendingRecord, "pending", null)
+      );
+      unpersistedIdsRef.current.delete(recordId);
     } catch {
+      unpersistedIdsRef.current.add(recordId);
       if (mountedRef.current) {
         const localFailedRecord: DiagnosticRecord = {
           ...pendingRecord,
@@ -862,7 +903,7 @@ export function EvalView({
       setSubmittingTest(false);
     }
 
-    await runRemoteAnalysis(recordId, targetScore, graded, previousScore);
+    await runRemoteAnalysis(uid, recordId, targetScore, graded, previousScore);
   }, [
     activeQuestions,
     activeTestSource,
@@ -878,10 +919,11 @@ export function EvalView({
 
   const handleRetryAnalyze = useCallback(
     async (record: DiagnosticRecord) => {
+      const uid = user?.uid;
       if (
         retryingRecordId ||
         isDemoMode ||
-        !user?.uid ||
+        !uid ||
         !isFirebaseConfigured()
       ) {
         return;
@@ -892,14 +934,30 @@ export function EvalView({
 
       try {
         const db = getFirestoreDb();
-        const docRef = doc(
-          db,
-          "users",
-          user.uid,
-          "toeicDiagnostics",
-          record.id
-        );
-        await updateDoc(docRef, { aiStatus: "pending" });
+        const docRef = doc(db, "users", uid, "toeicDiagnostics", record.id);
+
+        if (unpersistedIdsRef.current.has(record.id)) {
+          await setDoc(
+            docRef,
+            buildDiagnosticDocPayload(record, "pending", null)
+          );
+          unpersistedIdsRef.current.delete(record.id);
+        } else {
+          try {
+            await updateDoc(docRef, { aiStatus: "pending" });
+          } catch (updateErr) {
+            if (isNotFoundFirestoreError(updateErr)) {
+              await setDoc(
+                docRef,
+                buildDiagnosticDocPayload(record, "pending", null)
+              );
+              unpersistedIdsRef.current.delete(record.id);
+            } else {
+              throw updateErr;
+            }
+          }
+        }
+
         if (mountedRef.current) {
           setRecords((prev) =>
             prev.map((item) =>
@@ -915,11 +973,23 @@ export function EvalView({
             : null;
 
         await runRemoteAnalysis(
+          uid,
           record.id,
           record.targetScore,
           toGradedDiagnostic(record),
           previousScore
         );
+      } catch {
+        if (mountedRef.current) {
+          setRecords((prev) =>
+            prev.map((item) =>
+              item.id === record.id ? { ...item, aiStatus: "failed" } : item
+            )
+          );
+          setAnalysisWarning(
+            "Không thể đồng bộ trạng thái bài làm lúc này. Điểm 4 kỹ năng vẫn được giữ nguyên; vui lòng kiểm tra kết nối và bấm Phân tích lại."
+          );
+        }
       } finally {
         if (mountedRef.current) {
           setRetryingRecordId(null);

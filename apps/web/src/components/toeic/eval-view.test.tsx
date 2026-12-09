@@ -459,4 +459,127 @@ describe("EvalView", () => {
       }
     }
   });
+
+  it("handles Firestore setDoc/updateDoc failures cleanly during 'Phân tích lại' with no unhandled rejection and clear Vietnamese error", async () => {
+    const unhandledErrors: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandledErrors.push(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+
+    const recoveredReport = makeAiReport({
+      estimatedScore: 150,
+      overallSummary: "Phân tích đã phục hồi sau lỗi lưu trữ.",
+    });
+
+    try {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url === "/api/toeic/analyze") {
+          return new Response(JSON.stringify({ report: recoveredReport }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        throw new Error(`Unexpected fetch ${url}`);
+      }) as unknown as typeof fetch;
+
+      // 1) Initial setDoc fails on submit -> enters localFailedRecord state
+      firestoreMocks.setDoc.mockRejectedValueOnce(new Error("offline"));
+
+      render(<EvalView />);
+
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({ docs: [] });
+      });
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Làm bài kiểm tra/i })
+      );
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+        );
+      });
+
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Không thể lưu bài làm lên máy chủ lúc này/i
+      );
+
+      // 2) First retry: Firestore still unreachable (setDoc rejects) -> no unhandled rejection & restores Vietnamese warning
+      firestoreMocks.setDoc.mockRejectedValueOnce(new Error("unavailable"));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phân tích lại/i }));
+      });
+
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Không thể đồng bộ trạng thái bài làm lúc này/i
+      );
+      expect(
+        screen.getByRole("button", { name: /Phân tích lại/i })
+      ).toBeTruthy();
+
+      // 3) Second retry: Firestore recovers -> persists via setDoc then updates to ready
+      firestoreMocks.setDoc.mockResolvedValueOnce(undefined);
+      firestoreMocks.updateDoc.mockResolvedValueOnce(undefined);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phân tích lại/i }));
+      });
+
+      await waitFor(() => {
+        expect(
+          screen.getByText("Phân tích đã phục hồi sau lỗi lưu trữ.")
+        ).toBeTruthy();
+      });
+      expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(3);
+      expect(firestoreMocks.updateDoc).toHaveBeenCalledWith(
+        expect.any(Object),
+        expect.objectContaining({
+          aiStatus: "ready",
+          aiReport: recoveredReport,
+        })
+      );
+
+      // 4) Existing failed snapshot whose updateDoc throws transient error -> caught cleanly with Vietnamese warning
+      firestoreMocks.updateDoc.mockRejectedValueOnce(new Error("unavailable"));
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({
+          docs: [
+            {
+              id: "diag_existing_failed",
+              data: () => ({
+                id: "diag_existing_failed",
+                targetScore: 750,
+                testSource: "baseline",
+                estimatedScore: 550,
+                skillScores: {
+                  listening: { correct: 2, total: 4 },
+                  grammar: { correct: 2, total: 4 },
+                  vocabulary: { correct: 2, total: 4 },
+                  reading: { correct: 2, total: 4 },
+                },
+                totalCorrect: 8,
+                totalQuestions: 16,
+                missedItems: [],
+                aiReport: null,
+                aiStatus: "failed",
+                createdAt: 1_700_000_300_000,
+              }),
+            },
+          ],
+        });
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phân tích lại/i }));
+      });
+
+      expect(screen.getByRole("alert").textContent).toMatch(
+        /Không thể đồng bộ trạng thái bài làm lúc này/i
+      );
+      expect(unhandledErrors).toHaveLength(0);
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
+  });
 });
