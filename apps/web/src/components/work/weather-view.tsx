@@ -147,13 +147,27 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
   const [locationError, setLocationError] = useState<string | null>(null);
 
   const searchBoxRef = useRef<HTMLDivElement | null>(null);
-  const submitSearchAbortRef = useRef<AbortController | null>(null);
+  const searchTimerRef = useRef<number | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchRequestIdRef = useRef(0);
+
+  const cancelPendingSearch = useCallback(() => {
+    searchRequestIdRef.current += 1;
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current);
+      searchTimerRef.current = null;
+    }
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+      searchAbortRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
-      submitSearchAbortRef.current?.abort();
+      cancelPendingSearch();
     };
-  }, []);
+  }, [cancelPendingSearch]);
 
   // Sync saved city from user profile when loaded asynchronously, unless user already picked a city in this mount.
   useEffect(() => {
@@ -243,27 +257,40 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
     };
   }, [selectedCity.lat, selectedCity.lon, refreshTick, onTempLabelChange]);
 
-  // Debounced city search with AbortController.
-  useEffect(() => {
-    const trimmed = searchQuery.trim();
-    if (!trimmed) {
-      setSearchResults([]);
-      setSearchError(null);
-      setSearching(false);
-      return;
-    }
+  const executeCitySearch = useCallback(
+    async (rawQuery: string) => {
+      cancelPendingSearch();
+      const trimmed = rawQuery.trim();
+      if (!trimmed) {
+        setSearchResults([]);
+        setSearchError(null);
+        setSearching(false);
+        return;
+      }
 
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+      const requestId = searchRequestIdRef.current;
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
       setSearching(true);
       setSearchError(null);
+
       try {
         const items = await searchCities(trimmed, fetch, controller.signal);
-        if (controller.signal.aborted) return;
+        if (
+          requestId !== searchRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         setSearchResults(items);
         setSearchOpen(true);
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (
+          requestId !== searchRequestIdRef.current ||
+          controller.signal.aborted
+        ) {
+          return;
+        }
         if (err instanceof DOMException && err.name === "AbortError") {
           return;
         }
@@ -275,17 +302,35 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
         setSearchResults([]);
         setSearchOpen(true);
       } finally {
-        if (!controller.signal.aborted) {
+        if (requestId === searchRequestIdRef.current) {
+          searchAbortRef.current = null;
           setSearching(false);
         }
       }
+    },
+    [cancelPendingSearch]
+  );
+
+  // Unified debounced city search with timer + AbortController cleanup.
+  useEffect(() => {
+    cancelPendingSearch();
+    const trimmed = searchQuery.trim();
+    if (!trimmed) {
+      setSearchResults([]);
+      setSearchError(null);
+      setSearching(false);
+      return;
+    }
+
+    searchTimerRef.current = window.setTimeout(() => {
+      searchTimerRef.current = null;
+      void executeCitySearch(trimmed);
     }, 300);
 
     return () => {
-      window.clearTimeout(timer);
-      controller.abort();
+      cancelPendingSearch();
     };
-  }, [searchQuery]);
+  }, [searchQuery, cancelPendingSearch, executeCitySearch]);
 
   const persistCityToProfile = useCallback(
     async (city: CityOption) => {
@@ -322,6 +367,9 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
 
   const handleSelectCity = useCallback(
     (city: CityOption) => {
+      cancelPendingSearch();
+      setSearching(false);
+      setSearchError(null);
       hasManualOverrideRef.current = true;
       setLocationError(null);
       setSelectedCity(city);
@@ -330,42 +378,24 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
       setSearchResults([]);
       void persistCityToProfile(city);
     },
-    [persistCityToProfile]
+    [cancelPendingSearch, persistCityToProfile]
   );
 
+  const handleClearSearch = useCallback(() => {
+    cancelPendingSearch();
+    setSearching(false);
+    setSearchQuery("");
+    setSearchResults([]);
+    setSearchError(null);
+    setSearchOpen(false);
+  }, [cancelPendingSearch]);
+
   const handleSearchSubmit = useCallback(
-    async (e: React.FormEvent) => {
+    (e: React.FormEvent) => {
       e.preventDefault();
-      const trimmed = searchQuery.trim();
-      if (!trimmed) return;
-      submitSearchAbortRef.current?.abort();
-      const controller = new AbortController();
-      submitSearchAbortRef.current = controller;
-      setSearching(true);
-      setSearchError(null);
-      try {
-        const items = await searchCities(trimmed, fetch, controller.signal);
-        if (controller.signal.aborted) return;
-        setSearchResults(items);
-        setSearchOpen(true);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        if (err instanceof DOMException && err.name === "AbortError") {
-          return;
-        }
-        setSearchError(
-          err instanceof Error && err.message
-            ? err.message
-            : "Không thể tìm kiếm thành phố lúc này."
-        );
-        setSearchOpen(true);
-      } finally {
-        if (!controller.signal.aborted) {
-          setSearching(false);
-        }
-      }
+      void executeCitySearch(searchQuery);
     },
-    [searchQuery]
+    [executeCitySearch, searchQuery]
   );
 
   const handleUseMyLocation = useCallback(() => {
@@ -531,12 +561,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
               {searchQuery && (
                 <button
                   type="button"
-                  onClick={() => {
-                    setSearchQuery("");
-                    setSearchResults([]);
-                    setSearchError(null);
-                    setSearchOpen(false);
-                  }}
+                  onClick={handleClearSearch}
                   aria-label="Xóa từ khóa tìm kiếm"
                   className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--text-subtle)] hover:text-[var(--text)]"
                 >
