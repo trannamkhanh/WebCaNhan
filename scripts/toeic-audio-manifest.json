@@ -1,0 +1,351 @@
+{
+  "version": 1,
+  "outputDir": "apps/web/public/audio",
+  "voices": [
+    "en-US-AndrewNeural",
+    "en-GB-SoniaNeural",
+    "en-AU-NatashaNeural",
+    "en-US-JennyNeural",
+    "en-GB-RyanNeural"
+  ],
+  "drills": [
+    {
+      "id": "drill-1",
+      "part": 2,
+      "tier": 450,
+      "accents": "US · UK",
+      "title": "Hỏi đáp nhanh: Lịch họp & Lễ tân",
+      "outputFile": "drill-1.mp3",
+      "audioUrl": "/audio/drill-1.mp3",
+      "pauseMs": 720,
+      "lines": [
+        {
+          "speaker": "Speaker A",
+          "voice": "en-US-AndrewNeural",
+          "text": "Question one. Where should I leave the signed delivery forms?"
+        },
+        {
+          "speaker": "Speaker B",
+          "voice": "en-GB-SoniaNeural",
+          "text": "Question two. When does the new marketing intern start?"
+        },
+        {
+          "speaker": "Speaker A",
+          "voice": "en-US-AndrewNeural",
+          "text": "Question three. Would you like me to reserve the corner conference room?"
+        }
+      ]
+    },
+    {
+      "id": "drill-2",
+      "part": 2,
+      "tier": 600,
+      "accents": "US · AU",
+      "title": "Hỏi đáp gián tiếp: Giao nhận & Công tác",
+      "outputFile": "drill-2.mp3",
+      "audioUrl": "/audio/drill-2.mp3",
+      "pauseMs": 720,
+      "lines": [
+        {
+          "speaker": "Speaker A",
+          "voice": "en-US-JennyNeural",
+          "text": "Question one. Who is picking up our visitor from the train station?"
+        },
+        {
+          "speaker": "Speaker B",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Question two. Why hasn't the printer technician arrived yet?"
+        },
+        {
+          "speaker": "Speaker A",
+          "voice": "en-US-JennyNeural",
+          "text": "Question three. Could you send me the updated travel expense form?"
+        }
+      ]
+    },
+    {
+      "id": "drill-3",
+      "part": 3,
+      "tier": 600,
+      "accents": "US · UK",
+      "title": "Hội thoại: Đổi phòng họp & Thiết bị",
+      "outputFile": "drill-3.mp3",
+      "audioUrl": "/audio/drill-3.mp3",
+      "pauseMs": 380,
+      "lines": [
+        {
+          "speaker": "Claire",
+          "voice": "en-GB-SoniaNeural",
+          "text": "Mark, have you checked the room schedule for our two o'clock product demo?"
+        },
+        {
+          "speaker": "Mark",
+          "voice": "en-US-AndrewNeural",
+          "text": "Actually, yes. The finance team booked Conference Room B until three, so we'll need to relocate."
+        },
+        {
+          "speaker": "Claire",
+          "voice": "en-GB-SoniaNeural",
+          "text": "That's tight. Is Room 304 available? We'll need a projector and seating for twelve people."
+        },
+        {
+          "speaker": "Mark",
+          "voice": "en-US-AndrewNeural",
+          "text": "I already reserved Room 304 for us, and IT confirmed the projector is working. Could you email the updated room number to our guests?"
+        },
+        {
+          "speaker": "Claire",
+          "voice": "en-GB-SoniaNeural",
+          "text": "Of course. I'll send the message right away and bring extra printed handouts."
+        }
+      ]
+    },
+    {
+      "id": "drill-4",
+      "part": 3,
+      "tier": 750,
+      "accents": "UK · AU",
+      "title": "Hội thoại: Đơn hàng giao chậm & Vận chuyển",
+      "outputFile": "drill-4.mp3",
+      "audioUrl": "/audio/drill-4.mp3",
+      "pauseMs": 380,
+      "lines": [
+        {
+          "speaker": "Hannah",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Liam, the display banners from Apex Print haven't cleared customs yet, and our trade show booth opens Friday morning."
+        },
+        {
+          "speaker": "Liam",
+          "voice": "en-GB-RyanNeural",
+          "text": "Wait, didn't they ship all four crates last Tuesday?"
+        },
+        {
+          "speaker": "Hannah",
+          "voice": "en-AU-NatashaNeural",
+          "text": "They did, though two crates were held for inspection. The good news is our tabletop brochures arrived this morning."
+        },
+        {
+          "speaker": "Liam",
+          "voice": "en-GB-RyanNeural",
+          "text": "Let's not risk missing the opening. Call Apex Print and ask them to reprint two banner stands locally using express courier."
+        },
+        {
+          "speaker": "Hannah",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Good idea. I'll send over the print files and confirm the extra rush fee with procurement first."
+        }
+      ]
+    },
+    {
+      "id": "drill-5",
+      "part": 4,
+      "tier": 750,
+      "accents": "US",
+      "title": "Thông báo nội bộ: Bảo trì hệ thống cuối tuần",
+      "outputFile": "drill-5.mp3",
+      "audioUrl": "/audio/drill-5.mp3",
+      "pauseMs": 320,
+      "lines": [
+        {
+          "speaker": "Notice",
+          "voice": "en-US-JennyNeural",
+          "text": "Attention all staff. Our information technology team will perform a scheduled server upgrade this Saturday from nine PM until three AM Sunday."
+        },
+        {
+          "speaker": "Notice",
+          "voice": "en-US-JennyNeural",
+          "text": "During this six-hour window, company email and the expense reimbursement portal will be temporarily offline."
+        },
+        {
+          "speaker": "Notice",
+          "voice": "en-US-JennyNeural",
+          "text": "If you plan to submit monthly travel claims this week, please upload all receipts before five PM on Friday."
+        },
+        {
+          "speaker": "Notice",
+          "voice": "en-US-JennyNeural",
+          "text": "Building keycards will continue to work normally, so employees working on Saturday afternoon will not be affected. Thank you for your cooperation."
+        }
+      ]
+    },
+    {
+      "id": "drill-6",
+      "part": 4,
+      "tier": 900,
+      "accents": "UK",
+      "title": "Bản tin dự án: Điều chỉnh tiến độ ra mắt chi nhánh",
+      "outputFile": "drill-6.mp3",
+      "audioUrl": "/audio/drill-6.mp3",
+      "pauseMs": 320,
+      "lines": [
+        {
+          "speaker": "Director",
+          "voice": "en-GB-RyanNeural",
+          "text": "Good afternoon, everyone. This is Owen Reed from Regional Operations with a brief update on the Bristol branch launch."
+        },
+        {
+          "speaker": "Director",
+          "voice": "en-GB-RyanNeural",
+          "text": "Although interior renovations finished ahead of schedule, the municipal fire inspection has been pushed back to the nineteenth of October."
+        },
+        {
+          "speaker": "Director",
+          "voice": "en-GB-RyanNeural",
+          "text": "Consequently, we are shifting the public opening from October twenty-second to November third to allow ample time for staff safety drills."
+        },
+        {
+          "speaker": "Director",
+          "voice": "en-GB-RyanNeural",
+          "text": "Please pause all local radio advertisements until Monday, when Sarah will circulate the revised promotional calendar and updated vendor timelines."
+        }
+      ]
+    }
+  ],
+  "diagnostics": [
+    {
+      "id": "diag-l1",
+      "part": 2,
+      "accents": "US",
+      "subtopic": "Part 2 — Hỏi đáp trực tiếp",
+      "outputFile": "diag-l1.mp3",
+      "audioUrl": "/audio/diag-l1.mp3",
+      "pauseMs": 0,
+      "lines": [
+        {
+          "speaker": "Speaker",
+          "voice": "en-US-AndrewNeural",
+          "text": "Has the quarterly sales report been sent to the regional director yet?"
+        }
+      ],
+      "audioScript": "Speaker: Has the quarterly sales report been sent to the regional director yet?",
+      "prompt": "Nghe câu hỏi và chọn câu trả lời phù hợp nhất:",
+      "options": [
+        "Yes, Ms. Chen emailed it before noon.",
+        "About forty-five pages in total.",
+        "At the downtown conference center.",
+        "Because the printer needed more ink."
+      ],
+      "correctIndex": 0,
+      "explanationVi": "Câu hỏi hỏi xem báo cáo doanh số quý đã được gửi cho giám đốc khu vực hay chưa; đáp án đúng xác nhận cô Chen đã gửi qua email trước buổi trưa."
+    },
+    {
+      "id": "diag-l2",
+      "part": 3,
+      "accents": "UK · US",
+      "subtopic": "Part 3 — Lịch họp văn phòng",
+      "outputFile": "diag-l2.mp3",
+      "audioUrl": "/audio/diag-l2.mp3",
+      "pauseMs": 360,
+      "lines": [
+        {
+          "speaker": "Sophie",
+          "voice": "en-GB-SoniaNeural",
+          "text": "Daniel, do we still have the budget review meeting at ten o'clock on Tuesday?"
+        },
+        {
+          "speaker": "Daniel",
+          "voice": "en-US-AndrewNeural",
+          "text": "We actually moved it to two thirty in the afternoon in Room 4B, because the morning client presentation ran longer than planned."
+        },
+        {
+          "speaker": "Sophie",
+          "voice": "en-GB-SoniaNeural",
+          "text": "Got it. Should I send out an updated calendar invite to the accounting team?"
+        },
+        {
+          "speaker": "Daniel",
+          "voice": "en-US-AndrewNeural",
+          "text": "Yes, please do that before five today so everyone sees the room change."
+        }
+      ],
+      "audioScript": "Sophie: Daniel, do we still have the budget review meeting at ten o'clock on Tuesday?\nDaniel: We actually moved it to two thirty in the afternoon in Room 4B, because the morning client presentation ran longer than planned.\nSophie: Got it. Should I send out an updated calendar invite to the accounting team?\nDaniel: Yes, please do that before five today so everyone sees the room change.",
+      "prompt": "Tại sao cuộc họp rà soát ngân sách vào thứ Ba được dời sang buổi chiều?",
+      "options": [
+        "Phòng họp 4B chỉ trống vào buổi sáng thứ Ba.",
+        "Buổi thuyết trình với khách hàng buổi sáng kéo dài hơn dự kiến.",
+        "Nhóm kế toán bận hoàn thiện báo cáo trước năm giờ chiều.",
+        "Lời mời lịch họp trước đó chưa được gửi đi."
+      ],
+      "correctIndex": 1,
+      "explanationVi": "Daniel giải thích cuộc họp chuyển sang 2 giờ 30 chiều ở phòng 4B vì buổi thuyết trình với khách hàng vào buổi sáng kéo dài hơn dự kiến."
+    },
+    {
+      "id": "diag-l3",
+      "part": 3,
+      "accents": "US · AU",
+      "subtopic": "Part 3 — Giao nhận & Hóa đơn",
+      "outputFile": "diag-l3.mp3",
+      "audioUrl": "/audio/diag-l3.mp3",
+      "pauseMs": 360,
+      "lines": [
+        {
+          "speaker": "Maya",
+          "voice": "en-US-JennyNeural",
+          "text": "Claire, I'm checking invoice 4820 from Metro Office Supply. It bills us for fifty chairs, but our warehouse log only lists thirty-five."
+        },
+        {
+          "speaker": "Claire",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Let me check the shipping notice. Ah, the remaining fifteen chairs are on a second truck scheduled to arrive Thursday morning."
+        },
+        {
+          "speaker": "Maya",
+          "voice": "en-US-JennyNeural",
+          "text": "Thanks for verifying that. Should accounting release payment now or wait?"
+        },
+        {
+          "speaker": "Claire",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Please hold the payment until Thursday afternoon once we sign off on the final delivery."
+        }
+      ],
+      "audioScript": "Maya: Claire, I'm checking invoice 4820 from Metro Office Supply. It bills us for fifty chairs, but our warehouse log only lists thirty-five.\nClaire: Let me check the shipping notice. Ah, the remaining fifteen chairs are on a second truck scheduled to arrive Thursday morning.\nMaya: Thanks for verifying that. Should accounting release payment now or wait?\nClaire: Please hold the payment until Thursday afternoon once we sign off on the final delivery.",
+      "prompt": "Người phụ trách kho đề nghị bộ phận kế toán xử lý hóa đơn 4820 như thế nào?",
+      "options": [
+        "Thanh toán ngay cho 35 chiếc ghế đã giao trước.",
+        "Yêu cầu nhà cung cấp hủy đơn cho 15 chiếc ghế còn thiếu.",
+        "Tạm giữ thanh toán cho đến chiều thứ Năm sau khi nhận đủ hàng.",
+        "Xuất lại hóa đơn mới trong sáng thứ Năm."
+      ],
+      "correctIndex": 2,
+      "explanationVi": "Claire xác nhận 15 chiếc ghế còn lại giao vào sáng thứ Năm và đề nghị giữ thanh toán đến chiều thứ Năm sau khi ký nhận đủ lô hàng."
+    },
+    {
+      "id": "diag-l4",
+      "part": 4,
+      "accents": "AU",
+      "subtopic": "Part 4 — Thông báo nội bộ",
+      "outputFile": "diag-l4.mp3",
+      "audioUrl": "/audio/diag-l4.mp3",
+      "pauseMs": 300,
+      "lines": [
+        {
+          "speaker": "Announcement",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Good morning, Greenline Logistics staff. Starting next Monday, maintenance crews will upgrade the security turnstiles in the north lobby."
+        },
+        {
+          "speaker": "Announcement",
+          "voice": "en-AU-NatashaNeural",
+          "text": "Please enter through the east entrance using your updated ID badge between eight AM and six PM."
+        },
+        {
+          "speaker": "Announcement",
+          "voice": "en-AU-NatashaNeural",
+          "text": "If you happen to forget your badge, stop by the reception desk on the ground floor to pick up a temporary visitor pass."
+        }
+      ],
+      "audioScript": "Announcement: Good morning, Greenline Logistics staff. Starting next Monday, maintenance crews will upgrade the security turnstiles in the north lobby.\nAnnouncement: Please enter through the east entrance using your updated ID badge between eight AM and six PM.\nAnnouncement: If you happen to forget your badge, stop by the reception desk on the ground floor to pick up a temporary visitor pass.",
+      "prompt": "Nhân viên quên thẻ ra vào từ thứ Hai tuần tới cần làm gì?",
+      "options": [
+        "Đi qua cổng bảo trì ở sảnh phía Bắc.",
+        "Đăng ký làm lại thẻ mới sau sáu giờ tối.",
+        "Liên hệ bộ phận kỹ thuật để mở cửa từ xa.",
+        "Ghé quầy lễ tân tầng trệt để nhận thẻ khách tạm thời."
+      ],
+      "correctIndex": 3,
+      "explanationVi": "Thông báo hướng dẫn nhân viên nếu quên thẻ hãy ghé quầy lễ tân tầng trệt để lấy thẻ khách tạm thời."
+    }
+  ]
+}

@@ -20,6 +20,7 @@ import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
 import { VocabView } from "@/components/toeic/vocab-view";
+import { ListeningView } from "@/components/toeic/listening-view";
 import type { NavViewId, VocabTier } from "@/types/domain";
 
 interface PlaceholderViewMeta {
@@ -109,6 +110,10 @@ function renderView(
         onDueCountChange={onVocabDueCountChange}
       />
     );
+  }
+
+  if (activeView === "toeic-listening") {
+    return <ListeningView />;
   }
 
   const meta = VIEW_META[activeView];

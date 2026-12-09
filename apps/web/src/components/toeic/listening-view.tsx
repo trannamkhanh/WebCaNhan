@@ -1,0 +1,1842 @@
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileAudio,
+  FileText,
+  Headphones,
+  History,
+  Loader2,
+  Pause,
+  Play,
+  Repeat,
+  RotateCcw,
+  RotateCw,
+  Save,
+  Trash2,
+  Upload,
+  X,
+  XCircle,
+} from "lucide-react";
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  setDoc,
+} from "firebase/firestore";
+import { useAuth } from "@/components/auth/auth-provider";
+import { TOEIC_LISTENING_DRILLS } from "@/data/toeic-listening";
+import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import {
+  computeAbLoopTime,
+  formatAudioTime,
+  validateLoopRange,
+} from "@/lib/toeic/ab-loop";
+import type { ListeningDrill, ListeningSessionDoc } from "@/types/domain";
+
+type ListeningMode = "drill" | "mp3_lab";
+type PartFilter = "all" | 2 | 3 | 4;
+
+const DRILL_SPEED_OPTIONS = [0.8, 1.0, 1.2] as const;
+const LAB_SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5] as const;
+const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
+const MAX_NOTES_LENGTH = 20_000;
+const MAX_TITLE_LENGTH = 200;
+
+function makeSessionId(prefix: "drill" | "mp3"): string {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function getTierBadgeLabel(tier: ListeningDrill["tier"]): string {
+  return tier === 900 ? "900+" : String(tier);
+}
+
+function stripAudioExtension(filename: string): string {
+  const cleaned = filename.replace(/\.(mp3|wav|m4a|ogg|aac|flac)$/i, "").trim();
+  return cleaned.slice(0, MAX_TITLE_LENGTH);
+}
+
+function isSupportedAudioFile(file: File): boolean {
+  if (file.type && file.type.toLowerCase().startsWith("audio/")) {
+    return true;
+  }
+  return /\.(mp3|wav|m4a|aac|ogg)$/i.test(file.name);
+}
+
+function formatDateTimeVi(epochMs: number): string {
+  if (!Number.isFinite(epochMs) || epochMs <= 0) return "";
+  try {
+    return new Intl.DateTimeFormat("vi-VN", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(new Date(epochMs));
+  } catch {
+    return "";
+  }
+}
+
+function normalizeSessionSnapshot(
+  docId: string,
+  raw: Record<string, unknown>
+): ListeningSessionDoc | null {
+  const mode =
+    raw.mode === "drill" || raw.mode === "mp3_lab" ? raw.mode : null;
+  if (!mode) return null;
+
+  const title =
+    typeof raw.title === "string" && raw.title.trim()
+      ? raw.title.trim().slice(0, MAX_TITLE_LENGTH)
+      : "Phiên luyện nghe";
+
+  const drillId =
+    typeof raw.drillId === "string" && raw.drillId.trim()
+      ? raw.drillId.trim().slice(0, 128)
+      : null;
+
+  const score =
+    typeof raw.score === "number" && Number.isFinite(raw.score)
+      ? Math.max(0, Math.min(200, Math.floor(raw.score)))
+      : null;
+  const total =
+    typeof raw.total === "number" && Number.isFinite(raw.total) && raw.total > 0
+      ? Math.min(200, Math.floor(raw.total))
+      : null;
+
+  const safeScore =
+    score !== null && total !== null ? Math.min(score, total) : score;
+
+  const notes =
+    typeof raw.notes === "string" ? raw.notes.slice(0, MAX_NOTES_LENGTH) : "";
+
+  const createdAt =
+    typeof raw.createdAt === "number" && Number.isFinite(raw.createdAt)
+      ? Math.max(0, raw.createdAt)
+      : 0;
+
+  return {
+    id: docId,
+    mode,
+    title,
+    drillId,
+    score: safeScore,
+    total,
+    notes,
+    createdAt,
+  };
+}
+
+export function ListeningView() {
+  const { user, isDemoMode } = useAuth();
+  const mountedRef = useRef(true);
+
+  const [activeMode, setActiveMode] = useState<ListeningMode>("drill");
+  const [sessions, setSessions] = useState<ListeningSessionDoc[]>([]);
+  const [loadingSessions, setLoadingSessions] = useState<boolean>(!isDemoMode);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+  const [deletingSessionId, setDeletingSessionId] = useState<string | null>(
+    null
+  );
+
+  // Mode A: Built-in TOEIC drill state
+  const [partFilter, setPartFilter] = useState<PartFilter>("all");
+  const [selectedDrillId, setSelectedDrillId] = useState<string>(
+    TOEIC_LISTENING_DRILLS[0]?.id ?? "drill-1"
+  );
+  const drillAudioRef = useRef<HTMLAudioElement | null>(null);
+  const [drillPlaying, setDrillPlaying] = useState(false);
+  const [drillCurrentTime, setDrillCurrentTime] = useState(0);
+  const [drillDuration, setDrillDuration] = useState(0);
+  const [drillRate, setDrillRate] = useState<number>(1.0);
+  const [drillAudioError, setDrillAudioError] = useState<string | null>(null);
+  const [showTranscript, setShowTranscript] = useState(false);
+
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>(
+    {}
+  );
+  const selectedAnswersRef = useRef<Record<string, number>>({});
+  const [savedAttemptKey, setSavedAttemptKey] = useState<string | null>(null);
+  const [attemptCounter, setAttemptCounter] = useState(1);
+  const [savingDrillScore, setSavingDrillScore] = useState(false);
+  const [drillSaveNotice, setDrillSaveNotice] = useState<string | null>(null);
+  const [drillSaveFailed, setDrillSaveFailed] = useState(false);
+
+  // Mode B: Local MP3 Lab state
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const labAudioRef = useRef<HTMLAudioElement | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [labFileName, setLabFileName] = useState<string | null>(null);
+  const [labObjectUrl, setLabObjectUrl] = useState<string | null>(null);
+  const [labFileError, setLabFileError] = useState<string | null>(null);
+  const [labPlaying, setLabPlaying] = useState(false);
+  const [labCurrentTime, setLabCurrentTime] = useState(0);
+  const [labDuration, setLabDuration] = useState(0);
+  const [labRate, setLabRate] = useState<number>(1.0);
+
+  const [loopStartSec, setLoopStartSec] = useState<number | null>(null);
+  const [loopEndSec, setLoopEndSec] = useState<number | null>(null);
+  const [loopEnabled, setLoopEnabled] = useState(false);
+  const [loopError, setLoopError] = useState<string | null>(null);
+
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingCreatedAt, setEditingCreatedAt] = useState<number | null>(null);
+  const [noteTitle, setNoteTitle] = useState("");
+  const [noteBody, setNoteBody] = useState("");
+  const [noteFormError, setNoteFormError] = useState<string | null>(null);
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteSavedNotice, setNoteSavedNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+        objectUrlRef.current = null;
+      }
+    };
+  }, []);
+
+  // Subscribe to user's listeningSessions collection
+  useEffect(() => {
+    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+      setLoadingSessions(false);
+      setSessionsError(null);
+      return;
+    }
+
+    setLoadingSessions(true);
+    setSessionsError(null);
+    const db = getFirestoreDb();
+    const sessionsRef = collection(db, "users", user.uid, "listeningSessions");
+    const sessionsQuery = query(sessionsRef, orderBy("createdAt", "desc"));
+
+    const unsub = onSnapshot(
+      sessionsQuery,
+      (snap) => {
+        if (!mountedRef.current) return;
+        const parsed: ListeningSessionDoc[] = [];
+        for (const docSnap of snap.docs) {
+          const normalized = normalizeSessionSnapshot(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>
+          );
+          if (normalized) {
+            parsed.push(normalized);
+          }
+        }
+        setSessions(parsed);
+        setLoadingSessions(false);
+      },
+      () => {
+        if (!mountedRef.current) return;
+        setSessionsError(
+          "Không thể tải lịch sử luyện nghe lúc này. Vui lòng thử lại."
+        );
+        setLoadingSessions(false);
+      }
+    );
+
+    return () => unsub();
+  }, [isDemoMode, user?.uid]);
+
+  const filteredDrills = useMemo(() => {
+    if (partFilter === "all") return TOEIC_LISTENING_DRILLS;
+    return TOEIC_LISTENING_DRILLS.filter((d) => d.part === partFilter);
+  }, [partFilter]);
+
+  const selectedDrill = useMemo(
+    () =>
+      TOEIC_LISTENING_DRILLS.find((d) => d.id === selectedDrillId) ??
+      TOEIC_LISTENING_DRILLS[0],
+    [selectedDrillId]
+  );
+
+  const drillSessions = useMemo(
+    () => sessions.filter((s) => s.mode === "drill"),
+    [sessions]
+  );
+
+  const labSessions = useMemo(
+    () => sessions.filter((s) => s.mode === "mp3_lab"),
+    [sessions]
+  );
+
+  const bestScoreByDrill = useMemo(() => {
+    const map: Record<string, { score: number; total: number }> = {};
+    for (const session of drillSessions) {
+      if (
+        !session.drillId ||
+        session.score === null ||
+        session.total === null ||
+        session.total <= 0
+      ) {
+        continue;
+      }
+      const prev = map[session.drillId];
+      if (!prev || session.score / session.total > prev.score / prev.total) {
+        map[session.drillId] = { score: session.score, total: session.total };
+      }
+    }
+    return map;
+  }, [drillSessions]);
+
+  // Switch tab cleanly without two audio elements overlapping
+  const handleSwitchMode = (mode: ListeningMode) => {
+    if (mode === activeMode) return;
+    if (mode === "mp3_lab" && drillAudioRef.current) {
+      drillAudioRef.current.pause();
+      setDrillPlaying(false);
+    }
+    if (mode === "drill" && labAudioRef.current) {
+      labAudioRef.current.pause();
+      setLabPlaying(false);
+    }
+    setActiveMode(mode);
+  };
+
+  // Mode A: select another drill
+  const handleSelectDrill = useCallback((drillId: string) => {
+    if (drillId === selectedDrill.id) return;
+    if (drillAudioRef.current) {
+      drillAudioRef.current.pause();
+      drillAudioRef.current.currentTime = 0;
+    }
+    setSelectedDrillId(drillId);
+    setDrillPlaying(false);
+    setDrillCurrentTime(0);
+    setDrillDuration(0);
+    setDrillAudioError(null);
+    setShowTranscript(false);
+    selectedAnswersRef.current = {};
+    setSelectedAnswers({});
+    setSavedAttemptKey(null);
+    setAttemptCounter((c) => c + 1);
+    setDrillSaveNotice(null);
+    setDrillSaveFailed(false);
+  }, [selectedDrill.id]);
+
+  const handleChangePartFilter = (nextPart: PartFilter) => {
+    setPartFilter(nextPart);
+    if (nextPart !== "all" && selectedDrill.part !== nextPart) {
+      const firstMatch = TOEIC_LISTENING_DRILLS.find((d) => d.part === nextPart);
+      if (firstMatch) {
+        handleSelectDrill(firstMatch.id);
+      }
+    }
+  };
+
+  const handleToggleDrillPlay = async () => {
+    const audio = drillAudioRef.current;
+    if (!audio) return;
+    setDrillAudioError(null);
+    if (audio.paused) {
+      try {
+        audio.playbackRate = drillRate;
+        await audio.play();
+      } catch {
+        setDrillAudioError("Không thể phát tệp âm thanh bài tập này.");
+      }
+    } else {
+      audio.pause();
+    }
+  };
+
+  const handleDrillSeek = (nextSec: number) => {
+    const audio = drillAudioRef.current;
+    if (!audio || !Number.isFinite(nextSec)) return;
+    const bounded = Math.max(
+      0,
+      Math.min(nextSec, drillDuration > 0 ? drillDuration : nextSec)
+    );
+    audio.currentTime = bounded;
+    setDrillCurrentTime(bounded);
+  };
+
+  const handleSetDrillRate = (rate: number) => {
+    setDrillRate(rate);
+    if (drillAudioRef.current) {
+      drillAudioRef.current.playbackRate = rate;
+    }
+  };
+
+  const drillAnsweredCount = useMemo(
+    () =>
+      selectedDrill.questions.reduce(
+        (acc, q) => (q.id in selectedAnswers ? acc + 1 : acc),
+        0
+      ),
+    [selectedAnswers, selectedDrill.questions]
+  );
+
+  const drillCorrectCount = useMemo(
+    () =>
+      selectedDrill.questions.reduce(
+        (acc, q) =>
+          selectedAnswers[q.id] === q.correctIndex ? acc + 1 : acc,
+        0
+      ),
+    [selectedAnswers, selectedDrill.questions]
+  );
+
+  const persistDrillScore = useCallback(
+    async (drill: ListeningDrill, score: number, total: number, attemptKey: string) => {
+      const safeTitle =
+        `Part ${drill.part} — ${drill.title}`.slice(0, MAX_TITLE_LENGTH) ||
+        "Bài tập nghe TOEIC";
+      const sessionId = makeSessionId("drill");
+      const nowMs = Date.now();
+      const newSession: ListeningSessionDoc = {
+        id: sessionId,
+        mode: "drill",
+        title: safeTitle,
+        drillId: drill.id,
+        score,
+        total,
+        notes: `Hoàn thành ${score}/${total} câu (${drill.accents})`,
+        createdAt: nowMs,
+      };
+
+      setSavedAttemptKey(attemptKey);
+      setDrillSaveFailed(false);
+
+      if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+        setSessions((prev) => [newSession, ...prev]);
+        setDrillSaveNotice(`Đã ghi nhận ${score}/${total} điểm trong phiên xem thử.`);
+        return;
+      }
+
+      setSavingDrillScore(true);
+      setMutationError(null);
+      try {
+        const db = getFirestoreDb();
+        await setDoc(
+          doc(db, "users", user.uid, "listeningSessions", sessionId),
+          newSession
+        );
+        if (!mountedRef.current) return;
+        setDrillSaveNotice(`Đã lưu điểm ${score}/${total} vào lịch sử.`);
+      } catch {
+        if (!mountedRef.current) return;
+        setDrillSaveFailed(true);
+        setDrillSaveNotice(null);
+        setMutationError("Chưa thể lưu điểm bài nghe lúc này. Bạn có thể thử lưu lại.");
+      } finally {
+        if (mountedRef.current) {
+          setSavingDrillScore(false);
+        }
+      }
+    },
+    [isDemoMode, user?.uid]
+  );
+
+  const handleChooseOption = (questionId: string, optionIndex: number) => {
+    if (questionId in selectedAnswersRef.current) return;
+    const nextAnswers = {
+      ...selectedAnswersRef.current,
+      [questionId]: optionIndex,
+    };
+    selectedAnswersRef.current = nextAnswers;
+    setSelectedAnswers(nextAnswers);
+
+    const allAnswered = selectedDrill.questions.every(
+      (q) => q.id in nextAnswers
+    );
+    const attemptKey = `${selectedDrill.id}:${attemptCounter}`;
+    if (allAnswered && savedAttemptKey !== attemptKey) {
+      const total = selectedDrill.questions.length;
+      const score = selectedDrill.questions.reduce(
+        (acc, q) => (nextAnswers[q.id] === q.correctIndex ? acc + 1 : acc),
+        0
+      );
+      void persistDrillScore(selectedDrill, score, total, attemptKey);
+    }
+  };
+
+  const handleRetryDrill = () => {
+    selectedAnswersRef.current = {};
+    setSelectedAnswers({});
+    setSavedAttemptKey(null);
+    setAttemptCounter((c) => c + 1);
+    setDrillSaveNotice(null);
+    setDrillSaveFailed(false);
+    setMutationError(null);
+    if (drillAudioRef.current) {
+      drillAudioRef.current.currentTime = 0;
+      setDrillCurrentTime(0);
+    }
+  };
+
+  // Mode B: local file selection with strict URL.revokeObjectURL cleanup
+  const revokeActiveLabUrl = useCallback(() => {
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
+  const loadLocalAudioFile = useCallback(
+    (file: File) => {
+      setLabFileError(null);
+      setLoopError(null);
+
+      if (!isSupportedAudioFile(file)) {
+        setLabFileError(
+          "Định dạng chưa hỗ trợ. Vui lòng chọn tệp MP3, WAV hoặc M4A từ máy."
+        );
+        return;
+      }
+
+      if (labAudioRef.current) {
+        labAudioRef.current.pause();
+      }
+      revokeActiveLabUrl();
+
+      const nextUrl = URL.createObjectURL(file);
+      objectUrlRef.current = nextUrl;
+
+      setLabObjectUrl(nextUrl);
+      setLabFileName(file.name);
+      setLabPlaying(false);
+      setLabCurrentTime(0);
+      setLabDuration(0);
+      setLoopStartSec(null);
+      setLoopEndSec(null);
+      setLoopEnabled(false);
+
+      if (!noteTitle.trim() && !editingSessionId) {
+        setNoteTitle(stripAudioExtension(file.name));
+      }
+    },
+    [editingSessionId, noteTitle, revokeActiveLabUrl]
+  );
+
+  const handleClearLabFile = () => {
+    if (labAudioRef.current) {
+      labAudioRef.current.pause();
+    }
+    revokeActiveLabUrl();
+    setLabObjectUrl(null);
+    setLabFileName(null);
+    setLabPlaying(false);
+    setLabCurrentTime(0);
+    setLabDuration(0);
+    setLoopStartSec(null);
+    setLoopEndSec(null);
+    setLoopEnabled(false);
+    setLoopError(null);
+    setLabFileError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+  };
+
+  const handleToggleLabPlay = async () => {
+    const audio = labAudioRef.current;
+    if (!audio || !labObjectUrl) return;
+    setLabFileError(null);
+    if (audio.paused) {
+      try {
+        audio.playbackRate = labRate;
+        await audio.play();
+      } catch {
+        setLabFileError("Trình duyệt không thể phát tệp âm thanh này.");
+      }
+    } else {
+      audio.pause();
+    }
+  };
+
+  const handleSkipLab = (deltaSec: number) => {
+    const audio = labAudioRef.current;
+    if (!audio || !labObjectUrl) return;
+    const maxSec = labDuration > 0 ? labDuration : audio.duration || 0;
+    const target = Math.max(
+      0,
+      Math.min(audio.currentTime + deltaSec, maxSec > 0 ? maxSec : audio.currentTime + deltaSec)
+    );
+    audio.currentTime = target;
+    setLabCurrentTime(target);
+  };
+
+  const handleLabSeek = (nextSec: number) => {
+    const audio = labAudioRef.current;
+    if (!audio || !labObjectUrl || !Number.isFinite(nextSec)) return;
+    const bounded = Math.max(
+      0,
+      Math.min(nextSec, labDuration > 0 ? labDuration : nextSec)
+    );
+    audio.currentTime = bounded;
+    setLabCurrentTime(bounded);
+  };
+
+  const handleSetLabRate = (rate: number) => {
+    setLabRate(rate);
+    if (labAudioRef.current) {
+      labAudioRef.current.playbackRate = rate;
+    }
+  };
+
+  const validatedLoop = useMemo(() => {
+    if (loopStartSec === null || loopEndSec === null) {
+      return { valid: false, startSec: 0, endSec: 0 };
+    }
+    return validateLoopRange(loopStartSec, loopEndSec, labDuration);
+  }, [loopStartSec, loopEndSec, labDuration]);
+
+  const handleSetPointA = () => {
+    setLoopError(null);
+    const pointA = labCurrentTime;
+    setLoopStartSec(pointA);
+    if (loopEndSec !== null && !validateLoopRange(pointA, loopEndSec, labDuration).valid) {
+      setLoopEnabled(false);
+      setLoopError("Điểm A phải nhỏ hơn điểm B và nằm trong thời lượng tệp.");
+    }
+  };
+
+  const handleSetPointB = () => {
+    setLoopError(null);
+    const pointB = labCurrentTime;
+    setLoopEndSec(pointB);
+    if (loopStartSec !== null) {
+      const check = validateLoopRange(loopStartSec, pointB, labDuration);
+      if (!check.valid) {
+        setLoopEnabled(false);
+        setLoopError("Điểm B phải lớn hơn điểm A và nằm trong thời lượng tệp.");
+      }
+    }
+  };
+
+  const handleToggleLoop = () => {
+    setLoopError(null);
+    if (loopEnabled) {
+      setLoopEnabled(false);
+      return;
+    }
+    if (loopStartSec === null || loopEndSec === null) {
+      setLoopError("Hãy đặt cả điểm A và điểm B trước khi bật lặp đoạn.");
+      return;
+    }
+    const check = validateLoopRange(loopStartSec, loopEndSec, labDuration);
+    if (!check.valid) {
+      setLoopError("Khoảng A–B chưa hợp lệ (điểm B phải lớn hơn điểm A).");
+      return;
+    }
+    setLoopStartSec(check.startSec);
+    setLoopEndSec(check.endSec);
+    setLoopEnabled(true);
+    if (labAudioRef.current && labAudioRef.current.currentTime >= check.endSec) {
+      labAudioRef.current.currentTime = check.startSec;
+      setLabCurrentTime(check.startSec);
+    }
+  };
+
+  const handleClearLoop = () => {
+    setLoopStartSec(null);
+    setLoopEndSec(null);
+    setLoopEnabled(false);
+    setLoopError(null);
+  };
+
+  const handleLabTimeUpdate = () => {
+    const audio = labAudioRef.current;
+    if (!audio) return;
+    const nowSec = audio.currentTime;
+    if (loopEnabled && validatedLoop.valid) {
+      const jumpTo = computeAbLoopTime(nowSec, {
+        startSec: validatedLoop.startSec,
+        endSec: validatedLoop.endSec,
+      });
+      if (jumpTo !== null) {
+        audio.currentTime = jumpTo;
+        setLabCurrentTime(jumpTo);
+        return;
+      }
+    }
+    setLabCurrentTime(nowSec);
+  };
+
+  // Mode B: save / update dictation note session (text only, zero cloud audio!)
+  const handleSaveDictationSession = async (
+    e: React.FormEvent<HTMLFormElement>
+  ) => {
+    e.preventDefault();
+    setNoteFormError(null);
+    setNoteSavedNotice(null);
+    setMutationError(null);
+
+    const trimmedTitle = noteTitle.trim();
+    if (!trimmedTitle) {
+      setNoteFormError("Vui lòng nhập tiêu đề cho ghi chú luyện nghe.");
+      return;
+    }
+    if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+      setNoteFormError(
+        `Tiêu đề không được vượt quá ${MAX_TITLE_LENGTH} ký tự.`
+      );
+      return;
+    }
+    if (noteBody.length > MAX_NOTES_LENGTH) {
+      setNoteFormError(
+        `Nội dung ghi chú không được vượt quá ${MAX_NOTES_LENGTH.toLocaleString("vi-VN")} ký tự.`
+      );
+      return;
+    }
+
+    const isUpdating = editingSessionId !== null && editingCreatedAt !== null;
+    const sessionId = isUpdating ? editingSessionId : makeSessionId("mp3");
+    const createdAt = isUpdating ? editingCreatedAt : Date.now();
+
+    const payload: ListeningSessionDoc = {
+      id: sessionId,
+      mode: "mp3_lab",
+      title: trimmedTitle,
+      drillId: null,
+      score: null,
+      total: null,
+      notes: noteBody,
+      createdAt,
+    };
+
+    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+      setSessions((prev) => {
+        if (isUpdating) {
+          return prev.map((item) => (item.id === sessionId ? payload : item));
+        }
+        return [payload, ...prev];
+      });
+      setEditingSessionId(sessionId);
+      setEditingCreatedAt(createdAt);
+      setNoteSavedNotice("Đã lưu ghi chú trong phiên xem thử.");
+      return;
+    }
+
+    setSavingNote(true);
+    try {
+      const db = getFirestoreDb();
+      await setDoc(
+        doc(db, "users", user.uid, "listeningSessions", sessionId),
+        payload
+      );
+      if (!mountedRef.current) return;
+      setEditingSessionId(sessionId);
+      setEditingCreatedAt(createdAt);
+      setNoteSavedNotice(
+        isUpdating
+          ? "Đã cập nhật ghi chú luyện nghe."
+          : "Đã lưu ghi chú luyện nghe mới."
+      );
+    } catch {
+      if (!mountedRef.current) return;
+      setNoteFormError("Không thể lưu ghi chú lúc này. Vui lòng thử lại.");
+    } finally {
+      if (mountedRef.current) {
+        setSavingNote(false);
+      }
+    }
+  };
+
+  const handleLoadDictationSession = (session: ListeningSessionDoc) => {
+    setEditingSessionId(session.id);
+    setEditingCreatedAt(session.createdAt);
+    setNoteTitle(session.title);
+    setNoteBody(session.notes);
+    setNoteFormError(null);
+    setNoteSavedNotice(null);
+  };
+
+  const handleStartNewDictationNote = () => {
+    setEditingSessionId(null);
+    setEditingCreatedAt(null);
+    setNoteTitle(labFileName ? stripAudioExtension(labFileName) : "");
+    setNoteBody("");
+    setNoteFormError(null);
+    setNoteSavedNotice(null);
+  };
+
+  const handleDeleteSession = async (sessionId: string) => {
+    setMutationError(null);
+
+    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+      setSessions((prev) => prev.filter((item) => item.id !== sessionId));
+      if (editingSessionId === sessionId) {
+        setEditingSessionId(null);
+        setEditingCreatedAt(null);
+      }
+      return;
+    }
+
+    setDeletingSessionId(sessionId);
+    try {
+      const db = getFirestoreDb();
+      await deleteDoc(
+        doc(db, "users", user.uid, "listeningSessions", sessionId)
+      );
+      if (!mountedRef.current) return;
+      if (editingSessionId === sessionId) {
+        setEditingSessionId(null);
+        setEditingCreatedAt(null);
+      }
+    } catch {
+      if (mountedRef.current) {
+        setMutationError("Không thể xóa bản ghi này. Vui lòng thử lại.");
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDeletingSessionId((prev) => (prev === sessionId ? null : prev));
+      }
+    }
+  };
+
+  const activeAlerts = [sessionsError, mutationError].filter(
+    (msg): msg is string => Boolean(msg)
+  );
+
+  return (
+    <section className="space-y-4">
+      {/* Header & Origin UI 2-Tab Mode Switcher */}
+      <div className="ui-card p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+              <Headphones className="h-5 w-5" strokeWidth={1.7} />
+            </div>
+            <div>
+              <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                Luyện nghe TOEIC
+              </h1>
+              <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                Luyện hội thoại chuẩn giọng Anh–Mỹ–Úc hoặc nạp tệp MP3 từ máy để lặp đoạn A–B và chép chính tả.
+              </p>
+            </div>
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Chế độ luyện nghe"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 sm:inline-grid"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === "drill"}
+              onClick={() => handleSwitchMode("drill")}
+              className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeMode === "drill"
+                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <Headphones className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span>Bài tập sẵn</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeMode === "mp3_lab"}
+              onClick={() => handleSwitchMode("mp3_lab")}
+              className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeMode === "mp3_lab"
+                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <FileAudio className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span>Tự nạp MP3</span>
+            </button>
+          </div>
+        </div>
+
+        {activeAlerts.length > 0 && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--status-err-bg)",
+              borderColor: "var(--status-err-border)",
+              color: "var(--status-err)",
+            }}
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
+            <div className="space-y-1">
+              {activeAlerts.map((msg, idx) => (
+                <p key={idx}>{msg}</p>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {activeMode === "drill" ? (
+        /* MODE A: Built-in TOEIC Listening Drills */
+        <div className="grid gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
+          {/* Drill Selector Sidebar */}
+          <div className="space-y-3">
+            <div className="ui-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
+                  Danh sách bài nghe
+                </h2>
+                <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                  {filteredDrills.length} bài
+                </span>
+              </div>
+
+              <div
+                className="mt-2.5 grid grid-cols-4 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+                role="group"
+                aria-label="Lọc theo phần thi TOEIC"
+              >
+                {(["all", 2, 3, 4] as const).map((part) => {
+                  const selected = partFilter === part;
+                  return (
+                    <button
+                      key={String(part)}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => handleChangePartFilter(part)}
+                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                        selected
+                          ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                          : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      {part === "all" ? "Tất cả" : `Part ${part}`}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 space-y-2">
+                {filteredDrills.map((drill) => {
+                  const active = drill.id === selectedDrill.id;
+                  const best = bestScoreByDrill[drill.id];
+                  return (
+                    <button
+                      key={drill.id}
+                      type="button"
+                      onClick={() => handleSelectDrill(drill.id)}
+                      aria-current={active ? "true" : undefined}
+                      className={`ui-row-hover w-full border p-3 text-left ${
+                        active
+                          ? "border-[var(--border-strong)] bg-[var(--surface-muted)]"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--text)]">
+                            Part {drill.part}
+                          </span>
+                          <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-subtle)]">
+                            {getTierBadgeLabel(drill.tier)}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-medium text-[var(--text-subtle)]">
+                          {drill.accents}
+                        </span>
+                      </div>
+
+                      <div className="mt-1.5 text-xs font-medium leading-snug text-[var(--text)]">
+                        {drill.title}
+                      </div>
+
+                      <div className="mt-1.5 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                        <span className="tabular-nums">
+                          {drill.questions.length} câu hỏi
+                        </span>
+                        {best && (
+                          <span className="tabular-nums font-medium text-[var(--text)]">
+                            Tốt nhất: {best.score}/{best.total}
+                          </span>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Drill Score History */}
+            <div className="ui-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
+                  <History className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Lịch sử làm bài</span>
+                </div>
+                <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                  {drillSessions.length}
+                </span>
+              </div>
+
+              {loadingSessions ? (
+                <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+                  <span>Đang tải lịch sử...</span>
+                </div>
+              ) : drillSessions.length === 0 ? (
+                <p className="mt-2.5 text-xs text-[var(--text-subtle)]">
+                  Chưa có kết quả nào. Hoàn thành một bài nghe để lưu điểm tại đây.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {drillSessions.slice(0, 8).map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/40 px-2.5 py-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-[var(--text)]">
+                          {item.title}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                          {item.score !== null && item.total !== null && (
+                            <span className="tabular-nums font-semibold text-[var(--text)]">
+                              {item.score}/{item.total} câu
+                            </span>
+                          )}
+                          <span>{formatDateTimeVi(item.createdAt)}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={deletingSessionId === item.id}
+                        onClick={() => void handleDeleteSession(item.id)}
+                        aria-label={`Xóa kết quả ${item.title}`}
+                        className="ui-btn-ghost h-7 w-7 shrink-0 p-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+
+          {/* Drill Player & Questions */}
+          <div className="space-y-4">
+            <div className="ui-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
+                      Part {selectedDrill.part}
+                    </span>
+                    <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      Mốc {getTierBadgeLabel(selectedDrill.tier)}
+                    </span>
+                    <span className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+                      Giọng {selectedDrill.accents}
+                    </span>
+                  </div>
+                  <h2 className="mt-2 text-base font-semibold text-[var(--text)]">
+                    {selectedDrill.title}
+                  </h2>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11px] text-[var(--text-subtle)]">
+                    Tốc độ:
+                  </span>
+                  <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5">
+                    {DRILL_SPEED_OPTIONS.map((rate) => {
+                      const active = drillRate === rate;
+                      return (
+                        <button
+                          key={rate}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleSetDrillRate(rate)}
+                          className={`tabular-nums rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                              : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          {rate.toFixed(1)}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              <audio
+                ref={drillAudioRef}
+                src={selectedDrill.audioUrl}
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  const target = e.currentTarget;
+                  setDrillDuration(
+                    Number.isFinite(target.duration) ? target.duration : 0
+                  );
+                  target.playbackRate = drillRate;
+                }}
+                onDurationChange={(e) => {
+                  const target = e.currentTarget;
+                  setDrillDuration(
+                    Number.isFinite(target.duration) ? target.duration : 0
+                  );
+                }}
+                onTimeUpdate={(e) => {
+                  setDrillCurrentTime(e.currentTarget.currentTime);
+                }}
+                onPlay={() => setDrillPlaying(true)}
+                onPause={() => setDrillPlaying(false)}
+                onEnded={() => setDrillPlaying(false)}
+                onError={() => {
+                  setDrillPlaying(false);
+                  setDrillAudioError(
+                    "Không tải được tệp âm thanh cho bài tập này."
+                  );
+                }}
+              />
+
+              {/* Monochrome Audio Transport Bar */}
+              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/55 p-3.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleDrillPlay()}
+                    aria-label={drillPlaying ? "Tạm dừng bài nghe" : "Phát bài nghe"}
+                    className="ui-btn-primary h-9 w-9 shrink-0 p-0"
+                  >
+                    {drillPlaying ? (
+                      <Pause className="h-4 w-4" strokeWidth={1.7} />
+                    ) : (
+                      <Play className="h-4 w-4" strokeWidth={1.7} />
+                    )}
+                  </button>
+
+                  <div className="min-w-[160px] flex-1">
+                    <input
+                      type="range"
+                      min={0}
+                      max={drillDuration > 0 ? drillDuration : 100}
+                      step={0.1}
+                      value={
+                        drillDuration > 0
+                          ? Math.min(drillCurrentTime, drillDuration)
+                          : 0
+                      }
+                      disabled={drillDuration <= 0}
+                      onChange={(e) => handleDrillSeek(Number(e.target.value))}
+                      aria-label="Thanh tua tiến trình bài nghe"
+                      className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
+                    />
+                  </div>
+
+                  <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">
+                    {formatAudioTime(drillCurrentTime)} /{" "}
+                    {formatAudioTime(drillDuration)}
+                  </div>
+                </div>
+
+                {drillAudioError && (
+                  <p className="mt-2 text-xs text-[var(--status-err)]">
+                    {drillAudioError}
+                  </p>
+                )}
+              </div>
+
+              {/* Collapsible Transcript */}
+              <div className="mt-3">
+                <button
+                  type="button"
+                  aria-expanded={showTranscript}
+                  onClick={() => setShowTranscript((prev) => !prev)}
+                  className="ui-btn-outline h-8 px-3 text-xs"
+                >
+                  <FileText className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>{showTranscript ? "Ẩn transcript" : "Hiện transcript"}</span>
+                  {showTranscript ? (
+                    <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  )}
+                </button>
+
+                {showTranscript && (
+                  <div className="mt-2.5 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/40 p-3.5">
+                    {selectedDrill.transcript.map((line, index) => (
+                      <div key={index} className="text-xs leading-relaxed">
+                        <span className="font-semibold text-[var(--text)]">
+                          {line.speaker}:{" "}
+                        </span>
+                        <span className="text-[var(--text-muted)]">
+                          {line.text}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Interactive MCQ Questions with Instant Grading */}
+            <div className="ui-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold text-[var(--text)]">
+                    Câu hỏi đọc hiểu – nghe hiểu
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    Chọn một đáp án để chấm điểm ngay và xem giải thích tiếng Việt.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)]">
+                    {drillCorrectCount}/{selectedDrill.questions.length} đúng
+                  </span>
+                  {drillAnsweredCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRetryDrill}
+                      className="ui-btn-outline h-8 px-2.5 text-xs"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Làm lại</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-4">
+                {selectedDrill.questions.map((question, qIndex) => {
+                  const chosen = selectedAnswers[question.id];
+                  const answered = chosen !== undefined;
+                  const isCorrect = answered && chosen === question.correctIndex;
+
+                  return (
+                    <div
+                      key={question.id}
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4"
+                    >
+                      <p className="text-xs font-semibold leading-relaxed text-[var(--text)] sm:text-[13px]">
+                        <span className="tabular-nums mr-1.5 text-[var(--text-subtle)]">
+                          Câu {qIndex + 1}.
+                        </span>
+                        {question.prompt}
+                      </p>
+
+                      <div className="mt-3 space-y-2">
+                        {question.options.map((optText, optIndex) => {
+                          const isSelectedOption = chosen === optIndex;
+                          const isCorrectOption =
+                            question.correctIndex === optIndex;
+
+                          let optionStyle: React.CSSProperties | undefined;
+                          if (answered && isCorrectOption) {
+                            optionStyle = {
+                              backgroundColor: "var(--status-ok-bg)",
+                              borderColor: "var(--status-ok-border)",
+                              color: "var(--status-ok)",
+                            };
+                          } else if (answered && isSelectedOption && !isCorrectOption) {
+                            optionStyle = {
+                              backgroundColor: "var(--status-err-bg)",
+                              borderColor: "var(--status-err-border)",
+                              color: "var(--status-err)",
+                            };
+                          }
+
+                          return (
+                            <button
+                              key={optIndex}
+                              type="button"
+                              disabled={answered}
+                              aria-pressed={isSelectedOption}
+                              onClick={() =>
+                                handleChooseOption(question.id, optIndex)
+                              }
+                              style={optionStyle}
+                              className="ui-option-hover flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs disabled:cursor-default disabled:hover:transform-none"
+                            >
+                              <span className="flex items-start gap-2">
+                                <span className="tabular-nums font-semibold">
+                                  {OPTION_LETTERS[optIndex]}.
+                                </span>
+                                <span>{optText}</span>
+                              </span>
+
+                              {answered && isCorrectOption && (
+                                <Check
+                                  className="h-3.5 w-3.5 shrink-0"
+                                  strokeWidth={1.7}
+                                />
+                              )}
+                              {answered &&
+                                isSelectedOption &&
+                                !isCorrectOption && (
+                                  <XCircle
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    strokeWidth={1.7}
+                                  />
+                                )}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {answered && (
+                        <div
+                          className="mt-3 rounded-md border px-3 py-2 text-xs leading-relaxed"
+                          style={
+                            isCorrect
+                              ? {
+                                  backgroundColor: "var(--status-ok-bg)",
+                                  borderColor: "var(--status-ok-border)",
+                                  color: "var(--status-ok)",
+                                }
+                              : {
+                                  backgroundColor: "var(--surface-muted)",
+                                  borderColor: "var(--border)",
+                                  color: "var(--text-muted)",
+                                }
+                          }
+                        >
+                          <span className="font-semibold">
+                            {isCorrect ? "Chính xác: " : "Giải thích: "}
+                          </span>
+                          <span>{question.explanationVi}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {(savingDrillScore || drillSaveNotice || drillSaveFailed) && (
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5 text-xs">
+                  {savingDrillScore ? (
+                    <span className="flex items-center gap-2 text-[var(--text-muted)]">
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                      <span>Đang lưu kết quả bài nghe...</span>
+                    </span>
+                  ) : drillSaveNotice ? (
+                    <span className="flex items-center gap-2 text-[var(--status-ok)]">
+                      <CheckCircle2 className="h-4 w-4" strokeWidth={1.7} />
+                      <span>{drillSaveNotice}</span>
+                    </span>
+                  ) : (
+                    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+                      <span className="text-[var(--status-err)]">
+                        Lưu kết quả thất bại.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void persistDrillScore(
+                            selectedDrill,
+                            drillCorrectCount,
+                            selectedDrill.questions.length,
+                            `${selectedDrill.id}:${attemptCounter}`
+                          )
+                        }
+                        className="ui-btn-outline h-7 px-2.5 text-xs"
+                      >
+                        Thử lưu lại
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* MODE B: Local MP3 Lab with A-B Loop & Dictation Notes */
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+          {/* Player + A-B Loop Column */}
+          <div className="space-y-4">
+            <div className="ui-card p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Phòng luyện tệp âm thanh cá nhân
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                    Tệp phát trực tiếp trên trình duyệt, không tải lên máy chủ ngoài.
+                  </p>
+                </div>
+
+                {labObjectUrl && (
+                  <button
+                    type="button"
+                    onClick={handleClearLabFile}
+                    className="ui-btn-ghost h-8 px-2.5 text-xs"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Gỡ tệp</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".mp3,.wav,.m4a,audio/mpeg,audio/wav,audio/mp4,audio/*"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    loadLocalAudioFile(file);
+                  }
+                }}
+              />
+
+              {/* Drag & Drop / File Picker */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(true);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setIsDraggingFile(false);
+                  }
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setIsDraggingFile(false);
+                  const file = e.dataTransfer.files?.[0];
+                  if (file) {
+                    loadLocalAudioFile(file);
+                  }
+                }}
+                className={`mt-4 rounded-lg border border-dashed p-5 text-center transition-colors ${
+                  isDraggingFile
+                    ? "border-[var(--ring)] bg-[var(--surface-muted)]"
+                    : "border-[var(--border-strong)] bg-[var(--surface-muted)]/35"
+                }`}
+              >
+                <Upload
+                  className="mx-auto h-5 w-5 text-[var(--text-muted)]"
+                  strokeWidth={1.7}
+                />
+                <p className="mt-2 text-xs font-medium text-[var(--text)]">
+                  {labFileName
+                    ? `Đang nạp: ${labFileName}`
+                    : "Kéo thả tệp MP3, WAV hoặc M4A vào đây"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
+                  Phù hợp để luyện nghe chép chính tả từng câu ngắn với vòng lặp A–B.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="ui-btn-outline mt-3 h-8 px-3 text-xs"
+                >
+                  <span>{labFileName ? "Chọn tệp khác" : "Chọn tệp từ máy"}</span>
+                </button>
+              </div>
+
+              {labFileError && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-lg border px-3 py-2 text-xs"
+                  style={{
+                    backgroundColor: "var(--status-err-bg)",
+                    borderColor: "var(--status-err-border)",
+                    color: "var(--status-err)",
+                  }}
+                >
+                  {labFileError}
+                </p>
+              )}
+
+              <audio
+                ref={labAudioRef}
+                src={labObjectUrl ?? undefined}
+                preload="metadata"
+                onLoadedMetadata={(e) => {
+                  const target = e.currentTarget;
+                  setLabDuration(
+                    Number.isFinite(target.duration) ? target.duration : 0
+                  );
+                  target.playbackRate = labRate;
+                }}
+                onDurationChange={(e) => {
+                  const target = e.currentTarget;
+                  setLabDuration(
+                    Number.isFinite(target.duration) ? target.duration : 0
+                  );
+                }}
+                onTimeUpdate={handleLabTimeUpdate}
+                onPlay={() => setLabPlaying(true)}
+                onPause={() => setLabPlaying(false)}
+                onEnded={() => setLabPlaying(false)}
+                onError={() => {
+                  setLabPlaying(false);
+                  setLabFileError("Không thể đọc tệp âm thanh vừa chọn.");
+                }}
+              />
+
+              {/* Mode B Transport Controls */}
+              <div className="mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!labObjectUrl}
+                      onClick={() => handleSkipLab(-5)}
+                      aria-label="Tua lùi 5 giây"
+                      className="ui-btn-outline h-9 px-2.5 text-xs"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span className="tabular-nums">-5s</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!labObjectUrl}
+                      onClick={() => void handleToggleLabPlay()}
+                      aria-label={labPlaying ? "Tạm dừng" : "Phát tệp MP3"}
+                      className="ui-btn-primary h-9 w-9 p-0"
+                    >
+                      {labPlaying ? (
+                        <Pause className="h-4 w-4" strokeWidth={1.7} />
+                      ) : (
+                        <Play className="h-4 w-4" strokeWidth={1.7} />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!labObjectUrl}
+                      onClick={() => handleSkipLab(5)}
+                      aria-label="Tua tới 5 giây"
+                      className="ui-btn-outline h-9 px-2.5 text-xs"
+                    >
+                      <span className="tabular-nums">+5s</span>
+                      <RotateCw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    </button>
+                  </div>
+
+                  <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">
+                    {formatAudioTime(labCurrentTime)} /{" "}
+                    {formatAudioTime(labDuration)}
+                  </div>
+                </div>
+
+                <input
+                  type="range"
+                  min={0}
+                  max={labDuration > 0 ? labDuration : 100}
+                  step={0.1}
+                  value={
+                    labDuration > 0
+                      ? Math.min(labCurrentTime, labDuration)
+                      : 0
+                  }
+                  disabled={!labObjectUrl || labDuration <= 0}
+                  onChange={(e) => handleLabSeek(Number(e.target.value))}
+                  aria-label="Thanh tua tệp âm thanh cá nhân"
+                  className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
+                />
+
+                {/* Speed Pills 0.5x - 1.5x */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] font-medium text-[var(--text-subtle)]">
+                    Tốc độ phát
+                  </span>
+                  <div className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                    {LAB_SPEED_OPTIONS.map((rate) => {
+                      const active = labRate === rate;
+                      return (
+                        <button
+                          key={rate}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleSetLabRate(rate)}
+                          className={`tabular-nums rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                              : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          {rate}x
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* A-B Loop Panel */}
+              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
+                    <Repeat className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Lặp đoạn A–B</span>
+                  </div>
+
+                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                    A:{" "}
+                    <span className="font-semibold text-[var(--text)]">
+                      {loopStartSec !== null
+                        ? formatAudioTime(loopStartSec)
+                        : "--:--"}
+                    </span>
+                    {" · "}
+                    B:{" "}
+                    <span className="font-semibold text-[var(--text)]">
+                      {loopEndSec !== null
+                        ? formatAudioTime(loopEndSec)
+                        : "--:--"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    disabled={!labObjectUrl}
+                    onClick={handleSetPointA}
+                    className="ui-btn-outline h-8 px-3 text-xs"
+                  >
+                    Đặt điểm A
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!labObjectUrl}
+                    onClick={handleSetPointB}
+                    className="ui-btn-outline h-8 px-3 text-xs"
+                  >
+                    Đặt điểm B
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!labObjectUrl}
+                    aria-pressed={loopEnabled}
+                    onClick={handleToggleLoop}
+                    className={
+                      loopEnabled
+                        ? "ui-btn-primary h-8 px-3 text-xs"
+                        : "ui-btn-outline h-8 px-3 text-xs"
+                    }
+                  >
+                    {loopEnabled ? "Đang lặp A–B" : "Bật lặp A–B"}
+                  </button>
+                  {(loopStartSec !== null || loopEndSec !== null) && (
+                    <button
+                      type="button"
+                      onClick={handleClearLoop}
+                      className="ui-btn-ghost h-8 px-2.5 text-xs"
+                    >
+                      Xóa A–B
+                    </button>
+                  )}
+                </div>
+
+                {loopError && (
+                  <p className="mt-2.5 text-xs text-[var(--status-err)]">
+                    {loopError}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Dictation Notes & Saved Sessions Column */}
+          <div className="space-y-4">
+            <form
+              onSubmit={handleSaveDictationSession}
+              className="ui-card space-y-3 p-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Ghi chú chép chính tả
+                  </h2>
+                  <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                    Chỉ lưu phần chữ để xem lại trên nhiều thiết bị.
+                  </p>
+                </div>
+                {editingSessionId && (
+                  <button
+                    type="button"
+                    onClick={handleStartNewDictationNote}
+                    className="ui-btn-ghost h-7 px-2 text-xs"
+                  >
+                    Tạo bản mới
+                  </button>
+                )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="mp3-note-title"
+                  className="mb-1 block text-xs font-medium text-[var(--text)]"
+                >
+                  Tiêu đề phiên luyện nghe
+                </label>
+                <input
+                  id="mp3-note-title"
+                  type="text"
+                  maxLength={MAX_TITLE_LENGTH}
+                  value={noteTitle}
+                  onChange={(e) => setNoteTitle(e.target.value)}
+                  placeholder="Ví dụ: Hội thoại đặt phòng Part 3 (00:15 - 00:40)"
+                  className="ui-input h-9 px-3 text-xs"
+                />
+              </div>
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <label
+                    htmlFor="mp3-note-body"
+                    className="font-medium text-[var(--text)]"
+                  >
+                    Nội dung ghi chép
+                  </label>
+                  <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                    {noteBody.length.toLocaleString("vi-VN")} /{" "}
+                    {MAX_NOTES_LENGTH.toLocaleString("vi-VN")}
+                  </span>
+                </div>
+                <textarea
+                  id="mp3-note-body"
+                  rows={8}
+                  maxLength={MAX_NOTES_LENGTH}
+                  value={noteBody}
+                  onChange={(e) => setNoteBody(e.target.value)}
+                  placeholder="Chép lại câu nghe được hoặc ghi chú cụm từ dễ nhầm..."
+                  className="ui-input min-h-[180px] resize-y px-3 py-2.5 text-xs leading-relaxed"
+                />
+              </div>
+
+              {noteFormError && (
+                <p className="text-xs text-[var(--status-err)]">
+                  {noteFormError}
+                </p>
+              )}
+              {noteSavedNotice && (
+                <p className="flex items-center gap-1.5 text-xs text-[var(--status-ok)]">
+                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>{noteSavedNotice}</span>
+                </p>
+              )}
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={savingNote}
+                  className="ui-btn-primary h-9 px-4 text-xs"
+                >
+                  {savingNote ? (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      strokeWidth={1.7}
+                    />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  )}
+                  <span>
+                    {editingSessionId ? "Cập nhật ghi chú" : "Lưu ghi chú"}
+                  </span>
+                </button>
+              </div>
+            </form>
+
+            {/* Saved Dictation Sessions */}
+            <div className="ui-card p-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
+                  Ghi chú đã lưu
+                </h3>
+                <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                  {labSessions.length}
+                </span>
+              </div>
+
+              {loadingSessions ? (
+                <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+                  <span>Đang tải ghi chú...</span>
+                </div>
+              ) : labSessions.length === 0 ? (
+                <p className="mt-2.5 text-xs text-[var(--text-subtle)]">
+                  Chưa có ghi chú chép chính tả nào được lưu.
+                </p>
+              ) : (
+                <ul className="mt-3 space-y-2">
+                  {labSessions.map((session) => {
+                    const isEditing = editingSessionId === session.id;
+                    return (
+                      <li
+                        key={session.id}
+                        className={`rounded-lg border p-3 text-xs ${
+                          isEditing
+                            ? "border-[var(--border-strong)] bg-[var(--surface-muted)]"
+                            : "border-[var(--border)] bg-[var(--surface)]"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleLoadDictationSession(session)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="truncate font-medium text-[var(--text)]">
+                              {session.title}
+                            </p>
+                            {session.notes && (
+                              <p className="mt-1 line-clamp-2 text-[11px] text-[var(--text-muted)]">
+                                {session.notes}
+                              </p>
+                            )}
+                            <p className="mt-1 text-[10px] text-[var(--text-subtle)]">
+                              {formatDateTimeVi(session.createdAt)}
+                            </p>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={deletingSessionId === session.id}
+                            onClick={() => void handleDeleteSession(session.id)}
+                            aria-label={`Xóa ghi chú ${session.title}`}
+                            className="ui-btn-ghost h-7 w-7 shrink-0 p-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
