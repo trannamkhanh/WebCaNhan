@@ -18,6 +18,7 @@ import { AppShell } from "@/components/layout/app-shell";
 import { NotesCalendarView } from "@/components/work/notes-calendar-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
+import { ConverterView } from "@/components/work/converter-view";
 import type { NavViewId } from "@/types/domain";
 
 interface PlaceholderViewMeta {
@@ -92,6 +93,10 @@ function renderView(
 
   if (activeView === "work-webcam") {
     return <WebcamView />;
+  }
+
+  if (activeView === "work-converter") {
+    return <ConverterView />;
   }
 
   const meta = VIEW_META[activeView];
