@@ -11,6 +11,9 @@ import {
   Headphones,
   type LucideIcon,
 } from "lucide-react";
+import { useAuth } from "@/components/auth/auth-provider";
+import { LoginScreen } from "@/components/auth/login-screen";
+import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
 import type { NavViewId } from "@/types/domain";
 
@@ -65,41 +68,89 @@ const VIEW_META: Record<NavViewId, PlaceholderViewMeta> = {
   },
 };
 
-export default function HomePage() {
-  const [activeView, setActiveView] = useState<NavViewId>("work-notes");
+function renderView(activeView: NavViewId): React.ReactNode {
   const meta = VIEW_META[activeView];
   const Icon = meta.icon;
 
   return (
-    <AppShell
-      activeView={activeView}
-      onNavigate={setActiveView}
-      sidebarEventCount={0}
-      weatherTempLabel={null}
-      vocabDueCount={0}
-      latestToeicScore={null}
-      userEmail="preview@nook.local"
-      isOwner={false}
-      onOpenMembers={() => {}}
-      onSignOut={() => {}}
-    >
-      <section className="space-y-4">
-        <div className="ui-card p-6">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
-              <Icon className="h-5 w-5" strokeWidth={1.7} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
-                {meta.title}
-              </h1>
-              <p className="mt-1 text-sm leading-relaxed text-[var(--text-muted)]">
-                {meta.subtitle}
-              </p>
-            </div>
+    <section className="space-y-4">
+      <div className="ui-card p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <Icon className="h-5 w-5" strokeWidth={1.7} />
+          </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
+              {meta.title}
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed text-[var(--text-muted)]">
+              {meta.subtitle}
+            </p>
           </div>
         </div>
-      </section>
-    </AppShell>
+      </div>
+    </section>
+  );
+}
+
+export default function HomePage() {
+  const { status, user, isOwner, isDemoMode, signOutUser } = useAuth();
+  const [activeView, setActiveView] = useState<NavViewId>("work-notes");
+  const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+
+  if (status !== "ready" || !user) {
+    return <LoginScreen />;
+  }
+
+  const ownerEmail = (process.env.NEXT_PUBLIC_OWNER_EMAIL ?? "")
+    .trim()
+    .toLowerCase();
+
+  return (
+    <>
+      <AppShell
+        activeView={activeView}
+        onNavigate={setActiveView}
+        sidebarEventCount={0}
+        weatherTempLabel={null}
+        vocabDueCount={0}
+        latestToeicScore={null}
+        userEmail={user.email}
+        isOwner={isOwner}
+        onOpenMembers={() => setMemberDialogOpen(true)}
+        onSignOut={() => {
+          setMemberDialogOpen(false);
+          void signOutUser();
+        }}
+      >
+        <div className="space-y-4">
+          {isDemoMode && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+              <span>
+                Đang ở chế độ xem thử giao diện — dữ liệu chỉ hiển thị cục bộ
+                và chưa được lưu đồng bộ.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  void signOutUser();
+                }}
+                className="ui-btn-outline h-7 px-2.5 text-xs"
+              >
+                Quay lại đăng nhập
+              </button>
+            </div>
+          )}
+
+          {renderView(activeView)}
+        </div>
+      </AppShell>
+
+      <MemberDialog
+        open={memberDialogOpen && isOwner}
+        onClose={() => setMemberDialogOpen(false)}
+        ownerEmail={ownerEmail}
+      />
+    </>
   );
 }
