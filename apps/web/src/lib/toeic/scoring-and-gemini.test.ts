@@ -1,0 +1,424 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { DiagnosticQuestion, DiagnosticReport } from "@/types/domain";
+import { TOEIC_BASELINE_TEST } from "@/data/toeic-baseline-test";
+import { buildFallbackReport, gradeDiagnosticTest } from "./scoring";
+import {
+  GeminiServiceError,
+  analyzeWithGemini,
+  generateMiniTestWithGemini,
+  handleAnalyzeDiagnosticRequest,
+  handleGenerateTestRequest,
+  parseGeminiReportJson,
+  parseGeneratedTestJson,
+} from "./gemini";
+import { AuthError } from "../firebase/admin";
+
+interface ManifestDiagnosticItem {
+  id: string;
+  subtopic: string;
+  audioUrl: string;
+  audioScript: string;
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanationVi: string;
+}
+
+function loadDiagnosticManifest(): ManifestDiagnosticItem[] {
+  const manifestPath = path.resolve(
+    process.cwd(),
+    "../../scripts/toeic-audio-manifest.json"
+  );
+  const raw = readFileSync(manifestPath, "utf8");
+  const parsed = JSON.parse(raw) as {
+    diagnostics: ManifestDiagnosticItem[];
+  };
+  return parsed.diagnostics;
+}
+
+function makeSampleGeneratedQuestions(): DiagnosticQuestion[] {
+  const skills: DiagnosticQuestion["skill"][] = [
+    "listening",
+    "grammar",
+    "vocabulary",
+    "reading",
+  ];
+  const list: DiagnosticQuestion[] = [];
+  for (const skill of skills) {
+    for (let i = 1; i <= 4; i += 1) {
+      list.push({
+        id: `gen-${skill}-${i}`,
+        skill,
+        subtopic: `Chủ điểm ${skill} ${i}`,
+        prompt: `Sample ${skill} prompt ${i}?`,
+        ...(skill === "listening"
+          ? { audioScript: `Speaker: Sample generated audio script ${i}.` }
+          : {}),
+        ...(skill === "reading"
+          ? { passage: `Memo ${i}: Internal schedule notice for staff.` }
+          : {}),
+        options: [
+          `Option A ${skill} ${i}`,
+          `Option B ${skill} ${i}`,
+          `Option C ${skill} ${i}`,
+          `Option D ${skill} ${i}`,
+        ],
+        correctIndex: (i - 1) % 4,
+        explanationVi: `Giải thích tiếng Việt cho câu ${skill} ${i}.`,
+      });
+    }
+  }
+  return list;
+}
+
+function makeSampleReport(): DiagnosticReport {
+  return {
+    estimatedScore: 650,
+    overallSummary:
+      "Bạn đạt kết quả khá tốt ở mảng từ vựng và đọc hiểu, cần tăng tốc ở Part 3/4 nghe hiểu.",
+    strengths: ["Từ vựng văn phòng đạt 75%", "Ngữ pháp từ loại vững"],
+    weaknesses: ["Nghe hiểu hội thoại có nhiễu thông tin"],
+    studyPlan: [
+      {
+        week: 1,
+        title: "Củng cố nghe Part 2 & từ vựng cốt lõi",
+        focus: "listening",
+        dailyMinutes: 30,
+        actions: ["Luyện 2 bài nghe Part 2 mỗi ngày", "Ôn 15 từ vựng mốc 600"],
+      },
+      {
+        week: 2,
+        title: "Hệ thống ngữ pháp Part 5",
+        focus: "grammar",
+        dailyMinutes: 30,
+        actions: ["Làm 20 câu từ loại và thì động từ"],
+      },
+      {
+        week: 3,
+        title: "Tăng tốc nghe Part 3–4",
+        focus: "listening",
+        dailyMinutes: 35,
+        actions: ["Chép chính tả đoạn ngắn bằng lặp A-B"],
+      },
+      {
+        week: 4,
+        title: "Tổng ôn đọc hiểu & làm lại mini-test",
+        focus: "reading",
+        dailyMinutes: 40,
+        actions: ["Luyện đọc email nội bộ và kiểm tra lại năng lực"],
+      },
+    ],
+    recommendedTier: 600,
+    recommendedFocus: "listening",
+  };
+}
+
+describe("TOEIC_BASELINE_TEST & manifest parity", () => {
+  it("contains 16 unique questions (4 per skill) matching scripts/toeic-audio-manifest.json for diag-l1..diag-l4", () => {
+    expect(TOEIC_BASELINE_TEST).toHaveLength(16);
+
+    const ids = new Set(TOEIC_BASELINE_TEST.map((q) => q.id));
+    expect(ids.size).toBe(16);
+
+    const counts = {
+      listening: 0,
+      grammar: 0,
+      vocabulary: 0,
+      reading: 0,
+    };
+
+    for (const q of TOEIC_BASELINE_TEST) {
+      counts[q.skill] += 1;
+      expect(q.options).toHaveLength(4);
+      expect(q.correctIndex).toBeGreaterThanOrEqual(0);
+      expect(q.correctIndex).toBeLessThanOrEqual(3);
+      expect(q.explanationVi.trim().length).toBeGreaterThan(0);
+    }
+
+    expect(counts).toEqual({
+      listening: 4,
+      grammar: 4,
+      vocabulary: 4,
+      reading: 4,
+    });
+
+    const manifestDiagnostics = loadDiagnosticManifest();
+    expect(manifestDiagnostics).toHaveLength(4);
+
+    const listeningQuestions = TOEIC_BASELINE_TEST.filter(
+      (q) => q.skill === "listening"
+    );
+    expect(listeningQuestions.map((q) => q.id)).toEqual([
+      "diag-l1",
+      "diag-l2",
+      "diag-l3",
+      "diag-l4",
+    ]);
+
+    for (const manifestItem of manifestDiagnostics) {
+      const match = listeningQuestions.find((q) => q.id === manifestItem.id);
+      expect(match).toBeDefined();
+      expect(match?.audioUrl).toBe(manifestItem.audioUrl);
+      expect(match?.audioScript).toBe(manifestItem.audioScript);
+      expect(match?.prompt).toBe(manifestItem.prompt);
+      expect(match?.options).toEqual(manifestItem.options);
+      expect(match?.correctIndex).toBe(manifestItem.correctIndex);
+      expect(match?.explanationVi).toBe(manifestItem.explanationVi);
+      expect(match?.subtopic).toBe(manifestItem.subtopic);
+    }
+  });
+});
+
+describe("gradeDiagnosticTest & buildFallbackReport", () => {
+  it("grades 16/16, 0/16, and mixed answers with accurate per-skill scores and bounded estimation", () => {
+    const perfectAnswers = Object.fromEntries(
+      TOEIC_BASELINE_TEST.map((q) => [q.id, q.correctIndex])
+    );
+    const perfect = gradeDiagnosticTest(TOEIC_BASELINE_TEST, perfectAnswers);
+    expect(perfect.totalCorrect).toBe(16);
+    expect(perfect.totalQuestions).toBe(16);
+    expect(perfect.estimatedScore).toBeGreaterThanOrEqual(850);
+    expect(perfect.estimatedScore).toBeLessThanOrEqual(990);
+    expect(perfect.missedItems).toHaveLength(0);
+    expect(perfect.skillScores).toEqual({
+      listening: { correct: 4, total: 4 },
+      grammar: { correct: 4, total: 4 },
+      vocabulary: { correct: 4, total: 4 },
+      reading: { correct: 4, total: 4 },
+    });
+
+    const empty = gradeDiagnosticTest(TOEIC_BASELINE_TEST, {});
+    expect(empty.totalCorrect).toBe(0);
+    expect(empty.totalQuestions).toBe(16);
+    expect(empty.estimatedScore).toBeGreaterThanOrEqual(100);
+    expect(empty.estimatedScore).toBeLessThanOrEqual(250);
+    expect(empty.missedItems).toHaveLength(16);
+    expect(empty.missedItems[0].chosen).toBeNull();
+
+    // Mixed: all 4 listening + 2 grammar + 1 vocabulary + 3 reading = 10/16
+    const mixedAnswers: Record<string, number> = {};
+    const bySkill = {
+      listening: 4,
+      grammar: 2,
+      vocabulary: 1,
+      reading: 3,
+    };
+    const seen = { listening: 0, grammar: 0, vocabulary: 0, reading: 0 };
+    for (const q of TOEIC_BASELINE_TEST) {
+      seen[q.skill] += 1;
+      if (seen[q.skill] <= bySkill[q.skill]) {
+        mixedAnswers[q.id] = q.correctIndex;
+      } else {
+        mixedAnswers[q.id] = (q.correctIndex + 1) % 4;
+      }
+    }
+
+    const mixed = gradeDiagnosticTest(TOEIC_BASELINE_TEST, mixedAnswers);
+    expect(mixed.totalCorrect).toBe(10);
+    expect(mixed.missedItems).toHaveLength(6);
+    expect(mixed.skillScores).toEqual({
+      listening: { correct: 4, total: 4 },
+      grammar: { correct: 2, total: 4 },
+      vocabulary: { correct: 1, total: 4 },
+      reading: { correct: 3, total: 4 },
+    });
+  });
+
+  it("builds a complete 4-week deterministic fallback report with valid recommendedTier and focus", () => {
+    const graded = gradeDiagnosticTest(TOEIC_BASELINE_TEST, {});
+    const fallback = buildFallbackReport(graded, 750);
+
+    expect(fallback.estimatedScore).toBe(graded.estimatedScore);
+    expect(fallback.overallSummary.trim().length).toBeGreaterThan(20);
+    expect(fallback.strengths.length).toBeGreaterThan(0);
+    expect(fallback.weaknesses.length).toBeGreaterThan(0);
+    expect(fallback.studyPlan).toHaveLength(4);
+    expect(fallback.studyPlan.map((w) => w.week)).toEqual([1, 2, 3, 4]);
+    expect([450, 600, 750, 900]).toContain(fallback.recommendedTier);
+    expect(["listening", "grammar", "vocabulary", "reading"]).toContain(
+      fallback.recommendedFocus
+    );
+  });
+});
+
+describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", () => {
+  it("parses clean and markdown-fenced report JSON and rejects malformed or schema-invalid outputs", () => {
+    const sample = makeSampleReport();
+    expect(parseGeminiReportJson(JSON.stringify(sample))).toEqual(sample);
+
+    const fenced = "```json\n" + JSON.stringify(sample) + "\n```";
+    expect(parseGeminiReportJson(fenced)).toEqual(sample);
+
+    expect(() => parseGeminiReportJson("not valid json")).toThrow();
+    expect(() =>
+      parseGeminiReportJson(
+        JSON.stringify({ ...sample, recommendedTier: 650 })
+      )
+    ).toThrow();
+    expect(() =>
+      parseGeminiReportJson(JSON.stringify({ ...sample, studyPlan: [] }))
+    ).toThrow();
+  });
+
+  it("validates generated 16-question test JSON with 4 per skill and 4 options each", () => {
+    const questions = makeSampleGeneratedQuestions();
+    const parsedFromObj = parseGeneratedTestJson(
+      JSON.stringify({ questions })
+    );
+    expect(parsedFromObj).toHaveLength(16);
+
+    const parsedFromFencedArray = parseGeneratedTestJson(
+      "```json\n" + JSON.stringify(questions) + "\n```"
+    );
+    expect(parsedFromFencedArray).toHaveLength(16);
+
+    // Wrong skill balance (15 items) -> rejects
+    expect(() =>
+      parseGeneratedTestJson(
+        JSON.stringify({ questions: questions.slice(0, 15) })
+      )
+    ).toThrow();
+
+    // Invalid correctIndex -> rejects
+    const badIndex = questions.map((q, idx) =>
+      idx === 0 ? { ...q, correctIndex: 5 } : q
+    );
+    expect(() =>
+      parseGeneratedTestJson(JSON.stringify({ questions: badIndex }))
+    ).toThrow();
+  });
+
+  it("calls interactions.create with gemini-4-hydrogen and store: false, and maps 429 & malformed output cleanly", async () => {
+    const graded = gradeDiagnosticTest(TOEIC_BASELINE_TEST, {});
+    const sample = makeSampleReport();
+    const createInteraction = vi.fn(async () => ({
+      output_text: JSON.stringify(sample),
+    }));
+
+    const report = await analyzeWithGemini(
+      { targetScore: 750, graded, previousScore: 550 },
+      { createInteraction }
+    );
+    expect(report).toEqual(sample);
+    expect(createInteraction).toHaveBeenCalledTimes(1);
+    expect(createInteraction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        store: false,
+      })
+    );
+
+    // Maps HTTP 429 rate-limit errors to GeminiServiceError(429, "RATE_LIMITED")
+    const rateLimitedCreate = vi.fn(async () => {
+      const err = new Error("429 Too Many Requests") as Error & {
+        status?: number;
+      };
+      err.status = 429;
+      throw err;
+    });
+    await expect(
+      analyzeWithGemini(
+        { targetScore: 750, graded, previousScore: null },
+        { createInteraction: rateLimitedCreate }
+      )
+    ).rejects.toMatchObject({
+      status: 429,
+      code: "RATE_LIMITED",
+    });
+
+    // Rejects malformed model text output with GeminiServiceError(500, "INVALID_AI_OUTPUT")
+    const malformedCreate = vi.fn(async () => ({
+      output_text: "{ broken json",
+    }));
+    await expect(
+      analyzeWithGemini(
+        { targetScore: 750, graded, previousScore: null },
+        { createInteraction: malformedCreate }
+      )
+    ).rejects.toBeInstanceOf(GeminiServiceError);
+
+    // generateMiniTestWithGemini passes model & store: false and parses 16 questions
+    const sampleQs = makeSampleGeneratedQuestions();
+    const generateCreate = vi.fn(async () => ({
+      output_text: JSON.stringify({ questions: sampleQs }),
+    }));
+    const generated = await generateMiniTestWithGemini(750, {
+      createInteraction: generateCreate,
+    });
+    expect(generated).toHaveLength(16);
+    expect(generateCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        store: false,
+      })
+    );
+  });
+
+  it("enforces auth allowlist, body validation, and 429 status in /api/toeic/analyze and /api/toeic/generate-test handlers", async () => {
+    const graded = gradeDiagnosticTest(TOEIC_BASELINE_TEST, {});
+
+    const unauthReq = new Request("http://localhost/api/toeic/analyze", {
+      method: "POST",
+      body: JSON.stringify({ targetScore: 750, graded }),
+    });
+    const unauthRes = await handleAnalyzeDiagnosticRequest(unauthReq, {
+      verifyRequest: async () => {
+        throw new AuthError("Missing token", 401, "UNAUTHORIZED");
+      },
+    });
+    expect(unauthRes.status).toBe(401);
+
+    const badBodyReq = new Request("http://localhost/api/toeic/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetScore: 100, graded }),
+    });
+    const badBodyRes = await handleAnalyzeDiagnosticRequest(badBodyReq, {
+      verifyRequest: async () => ({
+        uid: "u1",
+        email: "minh@gmail.com",
+        isOwner: true,
+      }),
+    });
+    expect(badBodyRes.status).toBe(400);
+
+    const rateLimitReq = new Request("http://localhost/api/toeic/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ targetScore: 750, graded, previousScore: null }),
+    });
+    const rateLimitRes = await handleAnalyzeDiagnosticRequest(rateLimitReq, {
+      verifyRequest: async () => ({
+        uid: "u1",
+        email: "minh@gmail.com",
+        isOwner: true,
+      }),
+      createInteraction: async () => {
+        const err = new Error("RESOURCE_EXHAUSTED") as Error & {
+          status?: number;
+        };
+        err.status = 429;
+        throw err;
+      },
+    });
+    expect(rateLimitRes.status).toBe(429);
+    expect(await rateLimitRes.json()).toMatchObject({ code: "RATE_LIMITED" });
+
+    const forbiddenGenReq = new Request(
+      "http://localhost/api/toeic/generate-test",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetScore: 750 }),
+      }
+    );
+    const forbiddenGenRes = await handleGenerateTestRequest(forbiddenGenReq, {
+      verifyRequest: async () => {
+        throw new AuthError("Forbidden", 403, "FORBIDDEN");
+      },
+    });
+    expect(forbiddenGenRes.status).toBe(403);
+  });
+});
