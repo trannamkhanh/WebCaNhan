@@ -142,10 +142,15 @@ export function MistakeNotebookPanel({
   const audioCacheRef = useRef<ToeicAudioCache | null>(null);
   const ttsAbortRef = useRef<AbortController | null>(null);
   const webSpeechCancelRef = useRef<(() => void) | null>(null);
-  const audioElRef = useRef<HTMLAudioElement | null>(null);
-  const lastAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const audioRefCallbacksRef = useRef<
+    Map<string, (el: HTMLAudioElement | null) => void>
+  >(new Map());
   const audioReqSeqRef = useRef(0);
+  const reviewActionSeqRef = useRef(0);
   const pendingAutoPlayScopeRef = useRef<string | null>(null);
+  const playbackRateRef = useRef(playbackRate);
+  playbackRateRef.current = playbackRate;
 
   const getAudioCache = useCallback((): ToeicAudioCache => {
     if (!audioCacheRef.current) {
@@ -154,11 +159,32 @@ export function MistakeNotebookPanel({
     return audioCacheRef.current;
   }, []);
 
-  const attachAudioElement = useCallback((el: HTMLAudioElement | null) => {
-    audioElRef.current = el;
-    if (el) {
-      lastAudioElRef.current = el;
+  const getAudioRefCallback = useCallback((scopeKey: string) => {
+    let cb = audioRefCallbacksRef.current.get(scopeKey);
+    if (!cb) {
+      cb = (el: HTMLAudioElement | null) => {
+        if (el) {
+          audioElementsRef.current.set(scopeKey, el);
+          try {
+            el.playbackRate = playbackRateRef.current;
+          } catch {
+            // Ignore unsupported rate assignment in test environments
+          }
+        } else {
+          const existing = audioElementsRef.current.get(scopeKey);
+          if (existing) {
+            try {
+              existing.pause();
+            } catch {
+              // Ignore media pause failures on teardown
+            }
+            audioElementsRef.current.delete(scopeKey);
+          }
+        }
+      };
+      audioRefCallbacksRef.current.set(scopeKey, cb);
     }
+    return cb;
   }, []);
 
   const stopAndCleanupAudio = useCallback((revokeCache: boolean) => {
@@ -174,8 +200,7 @@ export function MistakeNotebookPanel({
       webSpeechCancelRef.current = null;
     }
 
-    const activeEl = audioElRef.current ?? lastAudioElRef.current;
-    if (activeEl) {
+    for (const activeEl of audioElementsRef.current.values()) {
       try {
         activeEl.pause();
       } catch {
@@ -196,21 +221,24 @@ export function MistakeNotebookPanel({
 
   useEffect(() => {
     mountedRef.current = true;
+    const elementsMap = audioElementsRef.current;
+    const callbacksMap = audioRefCallbacksRef.current;
     return () => {
       mountedRef.current = false;
       stopAndCleanupAudio(true);
-      lastAudioElRef.current = null;
+      elementsMap.clear();
+      callbacksMap.clear();
     };
   }, [stopAndCleanupAudio]);
 
-  // Apply playbackRate to active audio element when rate or synthesized URL changes
+  // Apply playbackRate to all mounted audio elements when rate or synthesized URL changes
   useEffect(() => {
-    const el = audioElRef.current;
-    if (!el) return;
-    try {
-      el.playbackRate = playbackRate;
-    } catch {
-      // Ignore unsupported rate assignment in test environments
+    for (const el of audioElementsRef.current.values()) {
+      try {
+        el.playbackRate = playbackRate;
+      } catch {
+        // Ignore unsupported rate assignment in test environments
+      }
     }
   }, [playbackRate, synthesizedAudio]);
 
@@ -219,7 +247,7 @@ export function MistakeNotebookPanel({
     if (!synthesizedAudio) return;
     if (pendingAutoPlayScopeRef.current !== synthesizedAudio.scopeKey) return;
     pendingAutoPlayScopeRef.current = null;
-    const el = audioElRef.current;
+    const el = audioElementsRef.current.get(synthesizedAudio.scopeKey);
     if (el && typeof el.play === "function") {
       try {
         el.playbackRate = playbackRate;
@@ -427,31 +455,40 @@ export function MistakeNotebookPanel({
   const startReviewSession = () => {
     const queue = selectMistakeReviewQueue(mistakes, Date.now());
     if (queue.length === 0) return;
+    reviewActionSeqRef.current += 1;
     stopAndCleanupAudio(true);
     setReviewQueueIds(queue.map((item) => item.id));
     setReviewIndex(0);
     setReviewOutcome(null);
     setReviewSessionCorrect(0);
     setReviewCompleted(false);
+    setSubmittingReview(false);
     setReviewError(null);
     setReviewActive(true);
   };
 
   const exitReviewSession = () => {
+    reviewActionSeqRef.current += 1;
     stopAndCleanupAudio(true);
     setReviewActive(false);
     setReviewQueueIds([]);
     setReviewIndex(0);
     setReviewOutcome(null);
     setReviewCompleted(false);
+    setSubmittingReview(false);
     setReviewError(null);
   };
 
   const handleSelectReviewOption = async (optIdx: number) => {
     if (!activeReviewCard || reviewOutcome || submittingReview) return;
+    const actionSeq = ++reviewActionSeqRef.current;
     const isCorrect = optIdx === activeReviewCard.correctIndex;
     const rating: MistakeReviewRating = isCorrect ? "good" : "again";
-    const previousWrongChoice = activeReviewCard.lastChosenIndex;
+    const previousWrongChoice =
+      activeReviewCard.lastChosenIndex !== null &&
+      activeReviewCard.lastChosenIndex !== activeReviewCard.correctIndex
+        ? activeReviewCard.lastChosenIndex
+        : null;
     const updated = scheduleMistakeReview(
       activeReviewCard,
       rating,
@@ -474,21 +511,23 @@ export function MistakeNotebookPanel({
     try {
       await onReviewMistake(updated);
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && reviewActionSeqRef.current === actionSeq) {
         setReviewError(
           "Không thể lưu kết quả ôn tập lúc này. Bạn vẫn có thể tiếp tục sang câu tiếp theo."
         );
       }
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && reviewActionSeqRef.current === actionSeq) {
         setSubmittingReview(false);
       }
     }
   };
 
   const handleAdvanceReview = () => {
+    reviewActionSeqRef.current += 1;
     stopAndCleanupAudio(true);
     setReviewOutcome(null);
+    setSubmittingReview(false);
     setReviewError(null);
     if (reviewIndex + 1 >= reviewQueueIds.length) {
       setReviewCompleted(true);
@@ -526,13 +565,23 @@ export function MistakeNotebookPanel({
 
   const toggleExpanded = (id: string) => {
     const scopeKey = `browse:${id}`;
-    if (
-      expandedIds.has(id) &&
-      (synthesizingScope === scopeKey ||
+    if (expandedIds.has(id)) {
+      const scopedEl = audioElementsRef.current.get(scopeKey);
+      if (scopedEl) {
+        try {
+          scopedEl.pause();
+        } catch {
+          // Ignore media pause failures on collapse
+        }
+        audioElementsRef.current.delete(scopeKey);
+      }
+      if (
+        synthesizingScope === scopeKey ||
         playingSpeechScope === scopeKey ||
-        synthesizedAudio?.scopeKey === scopeKey)
-    ) {
-      stopAndCleanupAudio(true);
+        synthesizedAudio?.scopeKey === scopeKey
+      ) {
+        stopAndCleanupAudio(true);
+      }
     }
     setExpandedIds((prev) => {
       const next = new Set(prev);
@@ -558,7 +607,8 @@ export function MistakeNotebookPanel({
   };
 
   const renderAudioSection = (scopeKey: string, item: ToeicMistakeDoc) => {
-    if (item.skill !== "listening" && !item.audioUrl && !item.audioScript) {
+    const hasScript = Boolean(item.audioScript?.trim());
+    if (!item.audioUrl && !hasScript) {
       return null;
     }
 
@@ -570,6 +620,7 @@ export function MistakeNotebookPanel({
     const staticFailed = staticAudioErrors.has(scopeKey);
     const scriptVisible = revealedScripts.has(scopeKey) || staticFailed;
     const notice = audioNoticeByScope[scopeKey];
+    const audioRefCallback = getAudioRefCallback(scopeKey);
 
     return (
       <div className="space-y-2.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
@@ -580,7 +631,7 @@ export function MistakeNotebookPanel({
                 <Headphones className="h-3.5 w-3.5" strokeWidth={1.65} />
                 <span>Nghe lại đoạn âm thanh</span>
               </div>
-              {item.audioScript && (
+              {hasScript && (
                 <button
                   type="button"
                   onClick={() => toggleScriptReveal(scopeKey)}
@@ -591,7 +642,7 @@ export function MistakeNotebookPanel({
               )}
             </div>
             <audio
-              ref={attachAudioElement}
+              ref={audioRefCallback}
               key={`${scopeKey}:${item.audioUrl}`}
               controls
               preload="metadata"
@@ -606,7 +657,7 @@ export function MistakeNotebookPanel({
               className="w-full"
             />
           </div>
-        ) : item.audioScript ? (
+        ) : hasScript ? (
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-medium text-[var(--text)]">
@@ -708,7 +759,7 @@ export function MistakeNotebookPanel({
 
             {activeSynthUrl && (
               <audio
-                ref={attachAudioElement}
+                ref={audioRefCallback}
                 key={`${scopeKey}:${activeSynthUrl}`}
                 controls
                 src={activeSynthUrl}
@@ -719,7 +770,11 @@ export function MistakeNotebookPanel({
               />
             )}
           </div>
-        ) : null}
+        ) : (
+          <p className="text-xs text-[var(--status-warn)]">
+            Không thể phát tệp âm thanh lúc này.
+          </p>
+        )}
 
         {notice && (
           <p className="text-xs text-[var(--status-warn)]">{notice}</p>

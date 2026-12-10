@@ -572,4 +572,197 @@ describe("MistakeNotebookPanel", () => {
       window.removeEventListener("unhandledrejection", onUnhandled);
     }
   });
+
+  it("omits 'Lần sai trước bạn chọn' on repeat SRS cards when lastChosenIndex equals correctIndex and guards stale review persistence", async () => {
+    const now = Date.now();
+    const repeatCard = makeMistake({
+      id: "mk_repeat_good",
+      prompt: "Repeat SRS card ____.",
+      options: ["wrong", "right", "other", "none"],
+      correctIndex: 1,
+      lastChosenIndex: 1,
+      correctStreak: 1,
+      wrongCount: 2,
+      nextReviewAt: now - 60_000,
+    });
+    const nextCard = makeMistake({
+      id: "mk_next_card",
+      prompt: "Next SRS card ____.",
+      options: ["alpha", "beta", "gamma", "delta"],
+      correctIndex: 0,
+      lastChosenIndex: 2,
+      correctStreak: 0,
+      wrongCount: 1,
+      nextReviewAt: now - 30_000,
+    });
+
+    let rejectFirstReview!: (err: Error) => void;
+    const onReviewMistake = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_, reject) => {
+            rejectFirstReview = reject;
+          })
+      )
+      .mockResolvedValueOnce(undefined);
+
+    render(
+      <MistakeNotebookPanel
+        mistakes={[repeatCard, nextCard]}
+        loading={false}
+        isDemoMode={false}
+        onReviewMistake={onReviewMistake}
+        onDeleteMistake={vi.fn(async () => {})}
+        onStartWeaknessDrill={vi.fn()}
+      />
+    );
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Bắt đầu ôn \(2 câu đến hạn\)/i })
+    );
+
+    // Choose option B (right) while card 1's previous lastChosenIndex === correctIndex
+    fireEvent.click(screen.getByRole("button", { name: /B\.\s*right\b/i }));
+
+    expect(screen.queryByText(/Lần sai trước bạn chọn/i)).toBeNull();
+
+    // Advance immediately while first onReviewMistake is still pending, then reject first save
+    fireEvent.click(screen.getByRole("button", { name: /Câu tiếp theo/i }));
+    await act(async () => {
+      rejectFirstReview(new Error("stale rejection"));
+      await Promise.resolve();
+    });
+
+    // Stale error/loading state must NOT bleed onto card 2
+    expect(screen.queryByRole("alert")).toBeNull();
+    const alphaBtn = screen.getByRole("button", {
+      name: /A\.\s*alpha\b/i,
+    }) as HTMLButtonElement;
+    expect(alphaBtn.disabled).toBe(false);
+
+    // Card 2 had lastChosenIndex !== correctIndex so it DOES show previous wrong choice
+    await act(async () => {
+      fireEvent.click(alphaBtn);
+    });
+    expect(screen.getByText(/Lần sai trước bạn chọn:/i)).toBeTruthy();
+  });
+
+  it("tracks per-card audio elements across simultaneously expanded browse cards and handles missing/broken audio cleanly", () => {
+    const now = Date.now();
+    const cardA = makeMistake({
+      id: "mk_browse_a",
+      source: "listening",
+      skill: "listening",
+      subtopic: "Part 2 — Câu A",
+      prompt: "Browse audio A?",
+      audioUrl: "/audio/browse-a.mp3",
+      nextReviewAt: now + 60_000,
+    });
+    const cardB = makeMistake({
+      id: "mk_browse_b",
+      source: "listening",
+      skill: "listening",
+      subtopic: "Part 2 — Câu B",
+      prompt: "Browse audio B?",
+      audioUrl: "/audio/browse-b.mp3",
+      nextReviewAt: now + 120_000,
+    });
+    const cardNoMedia = makeMistake({
+      id: "mk_listen_empty",
+      source: "listening",
+      skill: "listening",
+      subtopic: "Part 2 — Không có tệp nghe",
+      prompt: "Listening mistake missing media?",
+      audioUrl: null,
+      audioScript: null,
+      nextReviewAt: now + 180_000,
+    });
+    const cardBrokenStatic = makeMistake({
+      id: "mk_listen_broken",
+      source: "listening",
+      skill: "listening",
+      subtopic: "Part 2 — Tệp hỏng",
+      prompt: "Broken static audio?",
+      audioUrl: "/audio/broken.mp3",
+      audioScript: null,
+      nextReviewAt: now + 240_000,
+    });
+
+    const { unmount } = render(
+      <MistakeNotebookPanel
+        mistakes={[cardA, cardB, cardNoMedia, cardBrokenStatic]}
+        loading={false}
+        isDemoMode={true}
+        onReviewMistake={vi.fn(async () => {})}
+        onDeleteMistake={vi.fn(async () => {})}
+        onStartWeaknessDrill={vi.fn()}
+      />
+    );
+
+    const cardAArticle = screen
+      .getByText("Browse audio A?")
+      .closest("article") as HTMLElement;
+    const cardBArticle = screen
+      .getByText("Browse audio B?")
+      .closest("article") as HTMLElement;
+    const cardEmptyArticle = screen
+      .getByText("Listening mistake missing media?")
+      .closest("article") as HTMLElement;
+    const cardBrokenArticle = screen
+      .getByText("Broken static audio?")
+      .closest("article") as HTMLElement;
+
+    // Expand all four cards simultaneously
+    fireEvent.click(
+      within(cardAArticle).getByRole("button", { name: /Xem chi tiết/i })
+    );
+    fireEvent.click(
+      within(cardBArticle).getByRole("button", { name: /Xem chi tiết/i })
+    );
+    fireEvent.click(
+      within(cardEmptyArticle).getByRole("button", { name: /Xem chi tiết/i })
+    );
+    fireEvent.click(
+      within(cardBrokenArticle).getByRole("button", { name: /Xem chi tiết/i })
+    );
+
+    // Card with neither audioUrl nor audioScript must not render an audio box
+    expect(cardEmptyArticle.querySelector("audio")).toBeNull();
+    expect(
+      within(cardEmptyArticle).queryByText(/Nghe lại đoạn/i)
+    ).toBeNull();
+
+    // Static audio failure without audioScript renders clean fallback notice
+    const brokenAudioEl = cardBrokenArticle.querySelector(
+      "audio"
+    ) as HTMLAudioElement;
+    fireEvent.error(brokenAudioEl);
+    expect(
+      within(cardBrokenArticle).getByText(
+        /Không thể phát tệp âm thanh lúc này\./i
+      )
+    ).toBeTruthy();
+
+    const audioA = cardAArticle.querySelector("audio") as HTMLAudioElement;
+    const audioB = cardBArticle.querySelector("audio") as HTMLAudioElement;
+    expect(audioA).toBeTruthy();
+    expect(audioB).toBeTruthy();
+
+    const pauseSpyA = vi.fn();
+    const pauseSpyB = vi.fn();
+    audioA.pause = pauseSpyA;
+    audioB.pause = pauseSpyB;
+
+    // Collapsing card B pauses card B's audio without pausing or losing card A's audio ref
+    fireEvent.click(
+      within(cardBArticle).getByRole("button", { name: /Thu gọn/i })
+    );
+    expect(pauseSpyB).toHaveBeenCalledTimes(1);
+    expect(pauseSpyA).not.toHaveBeenCalled();
+
+    // Unmounting pauses card A's still-expanded audio
+    unmount();
+    expect(pauseSpyA).toHaveBeenCalledTimes(1);
+  });
 });
