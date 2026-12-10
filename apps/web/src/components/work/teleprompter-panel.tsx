@@ -177,6 +177,7 @@ export function TeleprompterPanel({
     }
 
     let cancelled = false;
+    setSelectedNoteId("");
     setLoadingNotes(true);
     setNotesError(null);
 
@@ -240,9 +241,10 @@ export function TeleprompterPanel({
       const chosen = notes.find((item) => item.id === noteId);
       if (chosen) {
         onScriptChange(chosen.content.trim() ? chosen.content : chosen.title);
+        onResetScroll();
       }
     },
-    [notes, onScriptChange]
+    [notes, onResetScroll, onScriptChange]
   );
 
   const handleSelectPreset = useCallback(

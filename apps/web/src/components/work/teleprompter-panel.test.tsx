@@ -149,11 +149,12 @@ describe("TeleprompterPanel", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("loads demo notes into the script selector in standalone/demo mode and calls onScriptChange", () => {
+  it("loads demo notes into the script selector in standalone/demo mode, calls onScriptChange, and resets scroll", () => {
     const onScriptChange = vi.fn();
+    const onResetScroll = vi.fn();
     render(
       <TeleprompterPanel
-        {...buildDefaultProps({ script: "", onScriptChange })}
+        {...buildDefaultProps({ script: "", onScriptChange, onResetScroll })}
       />
     );
 
@@ -168,10 +169,27 @@ describe("TeleprompterPanel", () => {
 
     expect(onScriptChange).toHaveBeenCalledTimes(1);
     expect(onScriptChange.mock.calls[0][0].trim().length).toBeGreaterThan(30);
+    expect(onResetScroll).toHaveBeenCalledTimes(1);
     expect(firestoreMocks.getDocs).not.toHaveBeenCalled();
   });
 
-  it("loads up to 40 user notes ordered by updatedAt desc when signed in and not in demo mode", async () => {
+  it("loads up to 40 user notes ordered by updatedAt desc when signed in, resets selectedNoteId on transition, and resets scroll on selection", async () => {
+    const onScriptChange = vi.fn();
+    const onResetScroll = vi.fn();
+    const { rerender } = render(
+      <TeleprompterPanel
+        {...buildDefaultProps({ onScriptChange, onResetScroll })}
+      />
+    );
+
+    const demoSelect = screen.getByLabelText(
+      "Nạp kịch bản từ ghi chú"
+    ) as HTMLSelectElement;
+    fireEvent.change(demoSelect, { target: { value: demoSelect.options[1].value } });
+    expect(demoSelect.value).toBe(demoSelect.options[1].value);
+    onScriptChange.mockClear();
+    onResetScroll.mockClear();
+
     mockAuthState.value = {
       status: "ready",
       user: {
@@ -202,8 +220,11 @@ describe("TeleprompterPanel", () => {
       ],
     });
 
-    const onScriptChange = vi.fn();
-    render(<TeleprompterPanel {...buildDefaultProps({ onScriptChange })} />);
+    rerender(
+      <TeleprompterPanel
+        {...buildDefaultProps({ onScriptChange, onResetScroll })}
+      />
+    );
 
     await waitFor(() => {
       expect(firestoreMocks.getDocs).toHaveBeenCalledTimes(1);
@@ -220,6 +241,7 @@ describe("TeleprompterPanel", () => {
     const select = screen.getByLabelText(
       "Nạp kịch bản từ ghi chú"
     ) as HTMLSelectElement;
+    expect(select.value).toBe("");
     await waitFor(() => {
       expect(
         Array.from(select.options).some((o) => o.value === "note-capstone")
@@ -230,6 +252,7 @@ describe("TeleprompterPanel", () => {
     expect(onScriptChange).toHaveBeenCalledWith(
       "Xin chào thầy cô, hôm nay em trình bày đồ án tốt nghiệp."
     );
+    expect(onResetScroll).toHaveBeenCalledTimes(1);
   });
 
   it("fires scroll, mirror, font-size, speed, display-mode, and close callbacks cleanly", () => {

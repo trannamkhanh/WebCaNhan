@@ -402,6 +402,7 @@ export function DocAssistantPanel({
       payload: DocAssistRequestPayload,
       onSuccess: (data: unknown) => void
     ) => {
+      abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setIsLoading(true);
@@ -426,9 +427,9 @@ export function DocAssistantPanel({
       } finally {
         if (abortRef.current === controller) {
           abortRef.current = null;
-        }
-        if (mountedRef.current) {
-          setIsLoading(false);
+          if (mountedRef.current) {
+            setIsLoading(false);
+          }
         }
       }
     },
@@ -1061,9 +1062,9 @@ export function DocAssistantPanel({
                     Thuật ngữ chuyên ngành
                   </h3>
                   <dl className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                    {summaryResult.glossary.map((entry) => (
+                    {summaryResult.glossary.map((entry, idx) => (
                       <div
-                        key={entry.term}
+                        key={`${idx}-${entry.term}`}
                         className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)]/45 px-3 py-2"
                       >
                         <dt className="text-xs font-semibold text-[var(--text)]">

@@ -525,4 +525,111 @@ describe("DocAssistantPanel", () => {
     expect(md).toContain("- Ý 1 chi tiết");
     expect(md).toContain("- [ ] Dòng đầu dòng hai dòng ba");
   });
+
+  it("aborts superseded requests and preserves isLoading until the latest active request settles", async () => {
+    type DeferredFetch = {
+      promise: Promise<Response>;
+      resolve: (res: Response) => void;
+      reject: (err: unknown) => void;
+    };
+    const createDeferredFetch = (): DeferredFetch => {
+      let resolve!: (res: Response) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<Response>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const deferredQueue: DeferredFetch[] = [];
+    const fetchMock = vi.fn(() => {
+      const next = createDeferredFetch();
+      deferredQueue.push(next);
+      return next.promise;
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    // 1. Synchronous double-submit: Request 1 is aborted by Request 2 before fetch,
+    // and Request 1's early finally must NOT clear isLoading while Request 2 is pending.
+    const { rerender } = render(
+      <DocAssistantPanel
+        initialText="Nội dung ban đầu đủ dài hơn hai mươi ký tự để kiểm tra trùng lặp."
+        initialTitle="Đợt 1"
+        seedToken={1}
+      />
+    );
+
+    const submitBtn = screen.getByRole("button", { name: /^Tóm tắt tài liệu$/i });
+    await act(async () => {
+      fireEvent.click(submitBtn);
+      fireEvent.click(submitBtn);
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: /Hủy/i })).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Đang tóm tắt/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+
+    // 2. Late-settling fetch from an aborted Request 1 after seedToken + Request 2 started:
+    // Request 1's finally must NOT clear isLoading for Request 2.
+    rerender(
+      <DocAssistantPanel
+        initialText="Nội dung mới đợt 2 đủ dài hơn hai mươi ký tự để kiểm tra tải."
+        initialTitle="Đợt 2"
+        seedToken={2}
+      />
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Tóm tắt tài liệu$/i })
+      );
+      await Promise.resolve();
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("button", { name: /Hủy/i })).toBeTruthy();
+
+    // Settle Request 1 late (aborted) -> Request 2 must STILL show loading state!
+    await act(async () => {
+      deferredQueue[0].reject(new DOMException("Aborted", "AbortError"));
+      await Promise.resolve();
+    });
+
+    expect(screen.getByRole("button", { name: /Hủy/i })).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: /Đang tóm tắt/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Resolve Request 2 cleanly (including duplicate glossary term names to ensure stable React keys)
+    await act(async () => {
+      deferredQueue[1].resolve(
+        new Response(
+          JSON.stringify({
+            mode: "summarize",
+            title: "Kết quả đợt 2",
+            overview: "Tóm tắt mới nhất đã hoàn tất.",
+            keyPoints: ["Ý mới"],
+            actionItems: [],
+            glossary: [
+              { term: "Token", meaningVi: "Mã thông báo" },
+              { term: "Token", meaningVi: "Mã xác thực" },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("button", { name: /Hủy/i })).toBeNull();
+    expect(screen.getByText("Kết quả đợt 2")).toBeTruthy();
+    expect(screen.getByText("Tóm tắt mới nhất đã hoàn tất.")).toBeTruthy();
+  });
 });

@@ -1261,6 +1261,38 @@ describe("WebcamView countdown and flipped webm recording", () => {
     expect(toggleBtn.disabled).toBe(false);
     expect(env.downloadClicks).toHaveLength(1);
   });
+
+  it("offsets overlay teleprompter with top-12 across all breakpoints while recording to prevent badge overlap", async () => {
+    setupBrowserRecordingMocks();
+    const camStream = createMockStream(1, "cam-1");
+    getUserMediaMock.mockResolvedValueOnce(camStream.stream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Máy nhắc chữ & Bấm giờ/i })
+    );
+    fireEvent.change(screen.getByLabelText("Nội dung kịch bản"), {
+      target: { value: "Kịch bản kiểm tra vị trí lớp phủ khi đang quay." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+
+    const overlayBeforeRec = screen.getByTestId("teleprompter-overlay");
+    expect(overlayBeforeRec.className).toContain("top-3");
+    expect(overlayBeforeRec.className).not.toContain("top-12");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+
+    const overlayDuringRec = screen.getByTestId("teleprompter-overlay");
+    expect(overlayDuringRec.className).toContain("top-12");
+    expect(overlayDuringRec.className).not.toContain("sm:top-3");
+  });
 });
 
 describe("WebcamView 2-tab studio shell and teleprompter integration", () => {
@@ -1412,5 +1444,75 @@ describe("WebcamView 2-tab studio shell and teleprompter integration", () => {
     expect(rafCallbacks.size).toBe(1);
     unmount();
     expect(rafCallbacks.size).toBe(0);
+  });
+
+  it("reads updated teleprompter speed smoothly in rAF without cancelling or restarting the animation loop", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    globalThis.requestAnimationFrame = rafSpy;
+    const cancelRafSpy = vi.fn((id: number) => {
+      rafCallbacks.delete(id);
+    });
+    globalThis.cancelAnimationFrame = cancelRafSpy;
+
+    render(<WebcamView />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Máy nhắc chữ & Bấm giờ/i })
+    );
+    fireEvent.change(screen.getByLabelText("Nội dung kịch bản"), {
+      target: { value: "Đoạn 1.\nĐoạn 2.\nĐoạn 3." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+
+    const overlay = screen.getByTestId("teleprompter-overlay");
+    Object.defineProperty(overlay, "clientHeight", {
+      configurable: true,
+      value: 100,
+    });
+    Object.defineProperty(overlay, "scrollHeight", {
+      configurable: true,
+      value: 500,
+    });
+    overlay.scrollTop = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: /Chạy chữ/i }));
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+
+    // Baseline frame (t=1000ms) + frame at default speed 36 px/s (t=1250ms => +9px)
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1000);
+    });
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1250);
+    });
+    expect(overlay.scrollTop).toBe(9);
+    const rafCallsBeforeSpeedDrag = rafSpy.mock.calls.length;
+
+    // Drag speed slider from 36 to 72 px/s -> rAF loop must NOT cancel/restart
+    fireEvent.change(screen.getByLabelText(/Tốc độ cuộn/i), {
+      target: { value: "72" },
+    });
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+    expect(rafSpy).toHaveBeenCalledTimes(rafCallsBeforeSpeedDrag);
+
+    // Next frame (t=1500ms => 250ms * 72 px/s = +18px -> total 27px)
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1500);
+    });
+    expect(overlay.scrollTop).toBe(27);
   });
 });

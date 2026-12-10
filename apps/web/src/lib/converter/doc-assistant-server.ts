@@ -537,7 +537,7 @@ export async function runDocAssistWithGemini(
       system_instruction: systemInstruction,
       input: inputPrompt,
       generation_config: {
-        max_output_tokens: 4096,
+        max_output_tokens: parsed.data.mode === "polish" ? 16_384 : 4096,
       },
     });
   } catch (err) {

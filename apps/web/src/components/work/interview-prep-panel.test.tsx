@@ -578,6 +578,13 @@ describe("InterviewPrepPanel", () => {
     expect(screen.getByText(/Đã hoàn thành lượt ôn hiện tại/i)).toBeTruthy();
   });
 
+  it("uses DynamoDB instead of internal stack terms in iv-db-2", () => {
+    const db2 = STARTER_INTERVIEW_CARDS.find((card) => card.id === "iv-db-2");
+    expect(db2).toBeTruthy();
+    expect(db2?.answer).toContain("DynamoDB");
+    expect(db2?.answer).not.toMatch(/firestore|firebase/i);
+  });
+
   it("ignores stale setDoc rejection when a newer rating on the same card supersedes it", async () => {
     authState.value = makeLiveAuth("uid-live-race");
     render(<InterviewPrepPanel />);

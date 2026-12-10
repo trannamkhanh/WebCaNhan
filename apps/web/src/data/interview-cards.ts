@@ -172,7 +172,7 @@ export const STARTER_INTERVIEW_CARDS: readonly StarterInterviewCard[] = [
     question:
       "Khi nào bạn chọn cơ sở dữ liệu quan hệ (SQL) và khi nào chọn NoSQL (Document/Key-Value)?",
     answer:
-      "Chọn SQL (như PostgreSQL) khi dữ liệu có cấu trúc rõ ràng, nhiều quan hệ ràng buộc (foreign key), cần truy vấn tổng hợp/JOIN linh hoạt và đòi hỏi chặt chẽ ACID (ví dụ: tài chính, đơn hàng, tồn kho). Chọn NoSQL (như Firestore, MongoDB, Redis) khi schema thay đổi linh hoạt theo từng loại thực thể, mô hình truy cập tập trung theo document/key tốc độ cao, hoặc cần mở rộng ngang và đồng bộ thời gian thực.",
+      "Chọn SQL (như PostgreSQL) khi dữ liệu có cấu trúc rõ ràng, nhiều quan hệ ràng buộc (foreign key), cần truy vấn tổng hợp/JOIN linh hoạt và đòi hỏi chặt chẽ ACID (ví dụ: tài chính, đơn hàng, tồn kho). Chọn NoSQL (như DynamoDB, MongoDB, Redis) khi schema thay đổi linh hoạt theo từng loại thực thể, mô hình truy cập tập trung theo document/key tốc độ cao, hoặc cần mở rộng ngang và đồng bộ thời gian thực.",
     keyPoints: [
       "SQL mạnh về toàn vẹn dữ liệu, quan hệ phức tạp, JOIN và giao dịch ACID",
       "NoSQL phù hợp dữ liệu lồng nhau, schema linh hoạt, đọc theo key/realtime",

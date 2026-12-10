@@ -290,6 +290,13 @@ describe("runDocAssistWithGemini", () => {
         { createInteraction }
       );
 
+      const polishCallArg = (createInteraction.mock.calls as unknown[][])[0]?.[0] as {
+        store?: boolean;
+        generation_config?: { max_output_tokens?: number };
+      };
+      expect(polishCallArg.store).toBe(false);
+      expect(polishCallArg.generation_config?.max_output_tokens).toBe(16_384);
+
       expect(res.mode).toBe("polish");
       if (res.mode !== "polish") throw new Error("unexpected mode");
       expect(res.revisedText).toBe(

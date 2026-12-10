@@ -1663,7 +1663,7 @@ export function ConverterView() {
                 aria-selected={selected}
                 disabled={isProcessing}
                 onClick={() => handleTabChange(tab.id)}
-                className={`flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
+                className={`flex min-w-0 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
                   selected
                     ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                     : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"

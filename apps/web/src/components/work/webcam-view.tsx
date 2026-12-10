@@ -165,6 +165,7 @@ export function WebcamView() {
   const isRecordingRef = useRef(false);
   const flipHRef = useRef(flipH);
   const flipVRef = useRef(flipV);
+  const teleprompterSpeedRef = useRef(teleprompterSpeed);
   const preferredFacingModeRef = useRef<CameraFacingMode | null>(null);
   const requestIdRef = useRef(0);
   const recordingSessionIdRef = useRef(0);
@@ -181,6 +182,10 @@ export function WebcamView() {
   useEffect(() => {
     flipVRef.current = flipV;
   }, [flipV]);
+
+  useEffect(() => {
+    teleprompterSpeedRef.current = teleprompterSpeed;
+  }, [teleprompterSpeed]);
 
   const detachAndStopStream = useCallback(() => {
     stopMediaStream(streamRef.current);
@@ -832,7 +837,10 @@ export function WebcamView() {
 
       if (lastTimestamp !== null && activeEl) {
         const deltaMs = timestamp - lastTimestamp;
-        const deltaPx = computeScrollDeltaPx(teleprompterSpeed, deltaMs);
+        const deltaPx = computeScrollDeltaPx(
+          teleprompterSpeedRef.current,
+          deltaMs
+        );
         teleprompterFractionRef.current += deltaPx;
         const wholePx = Math.floor(teleprompterFractionRef.current);
 
@@ -875,7 +883,6 @@ export function WebcamView() {
     teleprompterDisplayMode,
     teleprompterOpen,
     teleprompterScript,
-    teleprompterSpeed,
   ]);
 
   const isActive = status === "active";
@@ -1091,7 +1098,7 @@ export function WebcamView() {
               ref={overlayScrollRef}
               data-testid="teleprompter-overlay"
               className={`absolute inset-x-3 z-10 mx-auto max-h-28 max-w-lg overflow-y-auto rounded-lg border border-zinc-700/80 bg-zinc-950/75 px-3.5 py-2.5 text-zinc-50 backdrop-blur-[1px] sm:max-h-32 ${
-                isActive && isRecording ? "top-12 sm:top-3" : "top-3"
+                isActive && isRecording ? "top-12" : "top-3"
               }`}
             >
               <div
