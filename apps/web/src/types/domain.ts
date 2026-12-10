@@ -15,6 +15,19 @@ export type DiagnosticSkill =
   | "vocabulary"
   | "reading";
 
+export type ToeicAccent = "US" | "UK" | "AU" | "CA";
+
+export type DiagnosticTestSource =
+  | "baseline"
+  | "generated"
+  | "weakness"
+  | "mock_mini"
+  | "mock_half";
+
+export type MistakeSource = "diagnostic" | "listening";
+
+export type MistakeStatus = "learning" | "mastered";
+
 export type ReminderMinutes = 0 | 5 | 10 | 15 | 30 | null;
 
 export type RecurrenceFrequency = "daily" | "weekly" | "weekdays" | "monthly";
@@ -159,6 +172,7 @@ export interface DiagnosticQuestion {
   passage?: string;
   audioUrl?: string;
   audioScript?: string;
+  accent?: ToeicAccent;
   options: [string, string, string, string];
   correctIndex: number;
   explanationVi: string;
@@ -188,7 +202,7 @@ export interface DiagnosticReport {
 export interface DiagnosticRecord {
   id: string;
   targetScore: number;
-  testSource: "baseline" | "generated";
+  testSource: DiagnosticTestSource;
   estimatedScore: number;
   skillScores: Record<DiagnosticSkill, DiagnosticSkillScore>;
   totalCorrect: number;
@@ -202,5 +216,34 @@ export interface DiagnosticRecord {
   }>;
   aiReport: DiagnosticReport | null;
   aiStatus: "pending" | "ready" | "failed";
+  timedMode?: boolean;
+  durationSeconds?: number | null;
+  timeLimitSeconds?: number | null;
+  flaggedCount?: number;
+  focusSkill?: DiagnosticSkill | null;
+  focusSubtopic?: string | null;
   createdAt: number;
+}
+
+export interface ToeicMistakeDoc {
+  id: string;
+  source: MistakeSource;
+  skill: DiagnosticSkill;
+  subtopic: string;
+  prompt: string;
+  passage: string | null;
+  audioUrl: string | null;
+  audioScript: string | null;
+  accent: ToeicAccent | null;
+  options: [string, string, string, string];
+  correctIndex: number;
+  lastChosenIndex: number | null;
+  explanationVi: string;
+  status: MistakeStatus;
+  correctStreak: number;
+  wrongCount: number;
+  nextReviewAt: number;
+  lastReviewedAt: number;
+  createdAt: number;
+  updatedAt: number;
 }

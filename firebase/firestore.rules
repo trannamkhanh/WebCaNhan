@@ -103,7 +103,7 @@ rules_version = '2';
 // Fields:
 //   - id: string (optional, must equal {testId} if present)
 //   - targetScore: number (required, immutable, 450..990)
-//   - testSource: string (required, immutable, enum: 'baseline' | 'generated')
+//   - testSource: string (required, immutable, enum: 'baseline' | 'generated' | 'weakness' | 'mock_mini' | 'mock_half')
 //   - estimatedScore: number (required, 0..990)
 //   - skillScores: map (optional, keys in listening/grammar/vocabulary/reading)
 //   - totalCorrect: number (optional, 0..200)
@@ -111,7 +111,37 @@ rules_version = '2';
 //   - missedItems: list (optional, <= 50 items)
 //   - aiReport: map | null (optional, structured coaching summary)
 //   - aiStatus: string (required, enum: 'pending' | 'ready' | 'failed')
+//   - timedMode: bool (optional)
+//   - durationSeconds: number | null (optional, 0..7200)
+//   - timeLimitSeconds: number | null (optional, 60..7200)
+//   - flaggedCount: number (optional, 0..200)
+//   - focusSkill: string | null (optional, enum: 'listening' | 'grammar' | 'vocabulary' | 'reading')
+//   - focusSubtopic: string | null (optional, <= 160 chars)
 //   - createdAt: number (required, immutable, >= 0)
+//
+// Subcollection: users/{uid}/toeicMistakes
+// Document ID: {mistakeId}
+// Fields:
+//   - id: string (optional, must equal {mistakeId} if present)
+//   - source: string (required, enum: 'diagnostic' | 'listening')
+//   - skill: string (required, enum: 'listening' | 'grammar' | 'vocabulary' | 'reading')
+//   - subtopic: string (required, 1..160 chars)
+//   - prompt: string (required, 1..1000 chars)
+//   - passage: string | null (optional, <= 4000 chars)
+//   - audioUrl: string | null (optional, <= 500 chars, starts with '/audio/' or 'https://')
+//   - audioScript: string | null (optional, <= 3000 chars)
+//   - accent: string | null (optional, enum: 'US' | 'UK' | 'AU' | 'CA')
+//   - options: list (required, exactly 4 items)
+//   - correctIndex: number (required, 0..3)
+//   - lastChosenIndex: number | null (optional, 0..3)
+//   - explanationVi: string (required, 1..1500 chars)
+//   - status: string (required, enum: 'learning' | 'mastered')
+//   - correctStreak: number (required, 0..1000)
+//   - wrongCount: number (required, 1..1000)
+//   - nextReviewAt: number (required, >= 0, epoch milliseconds)
+//   - lastReviewedAt: number (required, >= 0, epoch milliseconds)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
 //
 // Subcollection: users/{uid}/pomodoroSessions
 // Document ID: {sessionId}
@@ -527,7 +557,10 @@ service cloud.firestore {
              hasOnlyAllowedFields([
                'id', 'targetScore', 'testSource', 'estimatedScore',
                'skillScores', 'totalCorrect', 'totalQuestions',
-               'missedItems', 'aiReport', 'aiStatus', 'createdAt'
+               'missedItems', 'aiReport', 'aiStatus',
+               'timedMode', 'durationSeconds', 'timeLimitSeconds',
+               'flaggedCount', 'focusSkill', 'focusSubtopic',
+               'createdAt'
              ]) &&
              hasRequiredFields([
                'targetScore', 'testSource', 'estimatedScore',
@@ -537,7 +570,7 @@ service cloud.firestore {
              data.targetScore is number &&
              data.targetScore >= 450 &&
              data.targetScore <= 990 &&
-             data.testSource in ['baseline', 'generated'] &&
+             data.testSource in ['baseline', 'generated', 'weakness', 'mock_mini', 'mock_half'] &&
              data.estimatedScore is number &&
              data.estimatedScore >= 0 &&
              data.estimatedScore <= 990 &&
@@ -551,6 +584,19 @@ service cloud.firestore {
              (!('missedItems' in data) || isValidList(data.missedItems, 50)) &&
              (!('aiReport' in data) || data.aiReport == null || isValidDiagnosticReport(data.aiReport)) &&
              data.aiStatus in ['pending', 'ready', 'failed'] &&
+             (!('timedMode' in data) || data.timedMode is bool) &&
+             (!('durationSeconds' in data) ||
+              data.durationSeconds == null ||
+              (data.durationSeconds is number && data.durationSeconds >= 0 && data.durationSeconds <= 7200)) &&
+             (!('timeLimitSeconds' in data) ||
+              data.timeLimitSeconds == null ||
+              (data.timeLimitSeconds is number && data.timeLimitSeconds >= 60 && data.timeLimitSeconds <= 7200)) &&
+             (!('flaggedCount' in data) ||
+              (data.flaggedCount is number && data.flaggedCount >= 0 && data.flaggedCount <= 200)) &&
+             (!('focusSkill' in data) ||
+              data.focusSkill == null ||
+              data.focusSkill in ['listening', 'grammar', 'vocabulary', 'reading']) &&
+             isValidOptionalNullableString('focusSubtopic', 0, 160) &&
              data.createdAt is number &&
              data.createdAt >= 0;
     }
@@ -561,6 +607,71 @@ service cloud.firestore {
       return (prev == 'pending' && next in ['pending', 'ready', 'failed']) ||
              (prev == 'failed' && next in ['pending', 'ready', 'failed']) ||
              (prev == 'ready' && next in ['ready', 'pending']);
+    }
+
+    function isValidToeicMistake(mistakeId) {
+      let data = request.resource.data;
+      return mistakeId is string &&
+             mistakeId.size() > 0 &&
+             mistakeId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'source', 'skill', 'subtopic', 'prompt', 'passage',
+               'audioUrl', 'audioScript', 'accent', 'options',
+               'correctIndex', 'lastChosenIndex', 'explanationVi',
+               'status', 'correctStreak', 'wrongCount',
+               'nextReviewAt', 'lastReviewedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'source', 'skill', 'subtopic', 'prompt', 'options',
+               'correctIndex', 'explanationVi', 'status',
+               'correctStreak', 'wrongCount',
+               'nextReviewAt', 'lastReviewedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(mistakeId) &&
+             data.source in ['diagnostic', 'listening'] &&
+             data.skill in ['listening', 'grammar', 'vocabulary', 'reading'] &&
+             data.subtopic is string &&
+             data.subtopic.size() > 0 &&
+             data.subtopic.size() <= 160 &&
+             data.prompt is string &&
+             data.prompt.size() > 0 &&
+             data.prompt.size() <= 1000 &&
+             isValidOptionalNullableString('passage', 0, 4000) &&
+             (!('audioUrl' in data) ||
+              data.audioUrl == null ||
+              (data.audioUrl is string &&
+               data.audioUrl.size() <= 500 &&
+               (data.audioUrl.matches('^/audio/.*') || data.audioUrl.matches('^https://.*')))) &&
+             isValidOptionalNullableString('audioScript', 0, 3000) &&
+             (!('accent' in data) ||
+              data.accent == null ||
+              data.accent in ['US', 'UK', 'AU', 'CA']) &&
+             data.options is list &&
+             data.options.size() == 4 &&
+             data.correctIndex is number &&
+             data.correctIndex >= 0 &&
+             data.correctIndex <= 3 &&
+             (!('lastChosenIndex' in data) ||
+              data.lastChosenIndex == null ||
+              (data.lastChosenIndex is number && data.lastChosenIndex >= 0 && data.lastChosenIndex <= 3)) &&
+             data.explanationVi is string &&
+             data.explanationVi.size() > 0 &&
+             data.explanationVi.size() <= 1500 &&
+             data.status in ['learning', 'mastered'] &&
+             data.correctStreak is number &&
+             data.correctStreak >= 0 &&
+             data.correctStreak <= 1000 &&
+             data.wrongCount is number &&
+             data.wrongCount >= 1 &&
+             data.wrongCount <= 1000 &&
+             data.nextReviewAt is number &&
+             data.nextReviewAt >= 0 &&
+             data.lastReviewedAt is number &&
+             data.lastReviewedAt >= 0 &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
     }
 
     function isValidPomodoroSession(sessionId) {
@@ -668,6 +779,15 @@ service cloud.firestore {
                       isValidToeicDiagnostic(testId) &&
                       areImmutableFieldsUnchanged(['targetScore', 'testSource', 'createdAt']) &&
                       isValidDiagnosticStatusTransition();
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /toeicMistakes/{mistakeId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidToeicMistake(mistakeId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidToeicMistake(mistakeId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if isAuthorizedUser(uid);
       }
 
