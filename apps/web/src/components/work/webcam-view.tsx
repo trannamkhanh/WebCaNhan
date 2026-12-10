@@ -18,6 +18,7 @@ import {
   Video,
   X,
 } from "lucide-react";
+import { InterviewPrepPanel } from "@/components/work/interview-prep-panel";
 import { TeleprompterPanel } from "@/components/work/teleprompter-panel";
 import {
   MAX_RECORDING_SECONDS,
@@ -1315,29 +1316,7 @@ export function WebcamView() {
         )}
         </>
         ) : (
-          <div
-            data-testid="interview-prep-placeholder"
-            className="flex flex-col items-center justify-center rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-muted)] px-6 py-12 text-center"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]">
-              <MessageSquareText className="h-5 w-5" strokeWidth={1.7} />
-            </div>
-            <h2 className="mt-3 text-sm font-semibold text-[var(--text)]">
-              Ôn Phản biện &amp; Phỏng vấn
-            </h2>
-            <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
-              Bộ thẻ ghi nhớ ôn tập phản biện đồ án và phỏng vấn kỹ thuật sẽ
-              được tích hợp tại khu vực này.
-            </p>
-            <button
-              type="button"
-              onClick={() => handleTabChange("studio")}
-              className="ui-btn-outline mt-4 h-9 px-3.5 text-xs"
-            >
-              <Camera className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span>Quay lại Camera &amp; Thuyết trình</span>
-            </button>
-          </div>
+          <InterviewPrepPanel />
         )}
       </div>
     </section>

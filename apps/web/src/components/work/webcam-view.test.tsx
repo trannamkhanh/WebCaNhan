@@ -1398,7 +1398,7 @@ describe("WebcamView 2-tab studio shell and teleprompter integration", () => {
     }
     expect(rafCallbacks.size).toBe(0);
     expect(cancelRafSpy).toHaveBeenCalled();
-    expect(screen.getByTestId("interview-prep-placeholder")).toBeTruthy();
+    expect(screen.getByTestId("interview-prep-panel")).toBeTruthy();
 
     // Switch back to Studio tab -> camera idle, script preserved, start scroll and unmount -> rAF cancels
     fireEvent.click(
