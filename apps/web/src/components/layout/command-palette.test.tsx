@@ -404,4 +404,31 @@ describe("CommandPalette", () => {
 
     expect(errorSpy).not.toHaveBeenCalled();
   });
+
+  it("matches teleprompter, defense/interview, and document assistant keywords to work-webcam and work-converter", () => {
+    const callbacks = makeCallbacks();
+    render(<Harness callbacks={callbacks} />);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input = within(dialog).getByRole("combobox");
+
+    for (const kw of ["teleprompter", "phản biện", "phỏng vấn"]) {
+      fireEvent.change(input, { target: { value: kw } });
+      expect(
+        within(dialog).getByRole("option", { name: /Webcam/i })
+      ).toBeTruthy();
+    }
+
+    for (const kw of ["tóm tắt", "soát báo cáo"]) {
+      fireEvent.change(input, { target: { value: kw } });
+      expect(
+        within(dialog).getByRole("option", { name: /Chuyển đổi file/i })
+      ).toBeTruthy();
+    }
+
+    fireEvent.change(input, { target: { value: "tóm tắt" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(callbacks.onNavigate).toHaveBeenCalledWith("work-converter");
+  });
 });

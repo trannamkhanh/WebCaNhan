@@ -5,48 +5,35 @@ import {
   verifyAllowedRequest,
   type VerifiedUserIdentity,
 } from "@/lib/firebase/admin";
+import {
+  formatSummaryAsNoteMarkdown,
+  stripChecklistAndBulletPrefix,
+  type DocAssistLanguage,
+  type DocAssistMode,
+  type DocAssistResult,
+  type DocPolishEditItem,
+  type DocPolishResult,
+  type DocPolishStyle,
+  type DocSummaryGlossaryItem,
+  type DocSummaryResult,
+} from "@/lib/converter/doc-assistant-types";
+
+export {
+  formatSummaryAsNoteMarkdown,
+  type DocAssistLanguage,
+  type DocAssistMode,
+  type DocAssistResult,
+  type DocPolishEditItem,
+  type DocPolishResult,
+  type DocPolishStyle,
+  type DocSummaryGlossaryItem,
+  type DocSummaryResult,
+};
 
 export const DEFAULT_DOC_ASSIST_MODEL = "gemini-3.5-flash-lite";
 export const MIN_DOC_ASSIST_INPUT_CHARS = 20;
 export const MAX_DOC_ASSIST_INPUT_CHARS = 24_000;
 export const MAX_DOC_ASSIST_TITLE_CHARS = 160;
-
-export type DocAssistMode = "summarize" | "polish";
-export type DocPolishStyle =
-  | "academic_vi"
-  | "email_vi"
-  | "academic_en"
-  | "email_en";
-export type DocAssistLanguage = "vi" | "en" | "auto";
-
-export interface DocSummaryGlossaryItem {
-  term: string;
-  meaningVi: string;
-}
-
-export interface DocSummaryResult {
-  mode: "summarize";
-  title: string;
-  overview: string;
-  keyPoints: string[];
-  actionItems: string[];
-  glossary: DocSummaryGlossaryItem[];
-}
-
-export interface DocPolishEditItem {
-  original: string;
-  improved: string;
-  reasonVi: string;
-}
-
-export interface DocPolishResult {
-  mode: "polish";
-  revisedText: string;
-  summaryVi: string;
-  edits: DocPolishEditItem[];
-}
-
-export type DocAssistResult = DocSummaryResult | DocPolishResult;
 
 export type DocAssistInput =
   | {
@@ -256,47 +243,6 @@ export function parseModelJsonObject(
   }
 
   return null;
-}
-
-function stripChecklistAndBulletPrefix(text: string): string {
-  return text
-    .trim()
-    .replace(/^(?:[-*•]\s*)?\[[ xX]?\]\s*/, "")
-    .replace(/^[-*•]\s+/, "")
-    .trim();
-}
-
-/**
- * Formats a structured document summary as Markdown suitable for Notes with `- [ ]` checklists.
- */
-export function formatSummaryAsNoteMarkdown(summary: DocSummaryResult): string {
-  const sections: string[] = [`## Tóm tắt\n${summary.overview.trim()}`];
-
-  if (summary.keyPoints.length > 0) {
-    sections.push(
-      `## Ý chính\n${summary.keyPoints
-        .map((point) => `- ${stripChecklistAndBulletPrefix(point)}`)
-        .join("\n")}`
-    );
-  }
-
-  if (summary.actionItems.length > 0) {
-    sections.push(
-      `## Việc cần làm\n${summary.actionItems
-        .map((item) => `- [ ] ${stripChecklistAndBulletPrefix(item)}`)
-        .join("\n")}`
-    );
-  }
-
-  if (summary.glossary.length > 0) {
-    sections.push(
-      `## Thuật ngữ chính\n${summary.glossary
-        .map((entry) => `- **${entry.term.trim()}**: ${entry.meaningVi.trim()}`)
-        .join("\n")}`
-    );
-  }
-
-  return sections.join("\n\n").trim();
 }
 
 function extractInteractionText(

@@ -20,12 +20,14 @@ import {
   NotebookPen,
   ScanText,
   Scissors,
+  Sparkles,
   Trash2,
   Upload,
   X,
   type LucideIcon,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { DocAssistantPanel } from "@/components/work/doc-assistant-panel";
 import { SignaturePad } from "@/components/work/signature-pad";
 import {
   getPdfPageCount,
@@ -71,7 +73,8 @@ type ConverterTabId =
   | "image-pdf"
   | "merge-split"
   | "compress-stamp"
-  | "ocr";
+  | "ocr"
+  | "doc-assist";
 type ImagePdfSubMode = "images-to-pdf" | "pdf-to-images";
 type MergeSplitSubMode = "merge-pdf" | "split-pdf";
 type CompressStampSubMode = "compress" | "stamp";
@@ -129,6 +132,7 @@ const CONVERTER_TABS: TabConfig[] = [
   { id: "merge-split", label: "Gộp / Tách PDF", icon: Layers },
   { id: "compress-stamp", label: "Nén & Đóng dấu", icon: Minimize2 },
   { id: "ocr", label: "Trích chữ (OCR)", icon: ScanText },
+  { id: "doc-assist", label: "Trợ lý tài liệu", icon: Sparkles },
 ];
 
 const COMPRESS_PRESET_OPTIONS: Array<{
@@ -435,6 +439,11 @@ export function ConverterView() {
   );
   const [ocrCopied, setOcrCopied] = useState(false);
   const [isSavingOcrNote, setIsSavingOcrNote] = useState(false);
+  const [docAssistSeed, setDocAssistSeed] = useState<{
+    text: string;
+    title: string;
+    token: number;
+  }>({ text: "", title: "", token: 0 });
 
   // Shared status
   const [isProcessing, setIsProcessing] = useState(false);
@@ -1594,12 +1603,24 @@ export function ConverterView() {
     triggerBlobDownload,
   ]);
 
+  const handleSendOcrToDocAssist = useCallback(() => {
+    if (!ocrText.trim() || isProcessing) return;
+    setDocAssistSeed((prev) => ({
+      text: ocrText,
+      title: ocrOutputTitle,
+      token: prev.token + 1,
+    }));
+    handleTabChange("doc-assist");
+  }, [handleTabChange, isProcessing, ocrOutputTitle, ocrText]);
+
   const isRemoteTab = activeTab === "pdf-to-docx" || activeTab === "docx-to-pdf";
   const headerBadgeText = isRemoteTab
     ? "Giới hạn 15 MB"
     : activeTab === "ocr"
       ? "Tối đa 10 trang"
-      : "Xử lý tại trình duyệt";
+      : activeTab === "doc-assist"
+        ? "Tóm tắt & Soát văn"
+        : "Xử lý tại trình duyệt";
 
   return (
     <section className="space-y-4">
@@ -1615,7 +1636,7 @@ export function ConverterView() {
                 Chuyển đổi file
               </h1>
               <p className="text-xs text-[var(--text-muted)]">
-                Chuyển đổi PDF ↔ Word, ảnh ↔ PDF, gộp/tách/nén, ký tên, đóng dấu và trích xuất chữ.
+                Chuyển đổi PDF ↔ Word, ảnh ↔ PDF, gộp/tách/nén, ký tên, trích xuất chữ và trợ lý tài liệu.
               </p>
             </div>
           </div>
@@ -1625,11 +1646,11 @@ export function ConverterView() {
           </span>
         </div>
 
-        {/* 6-Tab Origin UI Bar */}
+        {/* 7-Tab Navigation Bar */}
         <div
           role="tablist"
           aria-label="Công cụ chuyển đổi file"
-          className="mt-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-6"
+          className="mt-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:grid sm:grid-cols-4 lg:grid-cols-7"
         >
           {CONVERTER_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -1642,7 +1663,7 @@ export function ConverterView() {
                 aria-selected={selected}
                 disabled={isProcessing}
                 onClick={() => handleTabChange(tab.id)}
-                className={`flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors sm:gap-2 ${
+                className={`flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
                   selected
                     ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                     : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -3138,6 +3159,16 @@ export function ConverterView() {
 
                   <button
                     type="button"
+                    disabled={!ocrText.trim() || isProcessing}
+                    onClick={handleSendOcrToDocAssist}
+                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Đưa sang Tóm tắt</span>
+                  </button>
+
+                  <button
+                    type="button"
                     disabled={!ocrText.trim()}
                     onClick={() => {
                       void handleDownloadOcrDocx();
@@ -3151,6 +3182,16 @@ export function ConverterView() {
               </div>
             )}
           </div>
+        )}
+
+        {/* Tab 7: Trợ lý tài liệu */}
+        {activeTab === "doc-assist" && (
+          <DocAssistantPanel
+            initialText={docAssistSeed.text}
+            initialTitle={docAssistSeed.title}
+            seedToken={docAssistSeed.token}
+            onSwitchToOcr={() => handleTabChange("ocr")}
+          />
         )}
 
         {/* Error & Success Banners */}

@@ -452,7 +452,7 @@ describe("ConverterView", () => {
     ).toBeTruthy();
   });
 
-  it("renders all 6 converter tabs cleanly", () => {
+  it("renders all 7 converter tabs cleanly", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
@@ -468,6 +468,7 @@ describe("ConverterView", () => {
       "Gộp / Tách PDF",
       "Nén & Đóng dấu",
       "Trích chữ (OCR)",
+      "Trợ lý tài liệu",
     ]);
   });
 
@@ -966,7 +967,7 @@ describe("ConverterView", () => {
     );
   });
 
-  it("renders a single-row horizontally scrollable 6-tab rail on mobile with shrink-0 tabs and full-width mobile CTAs", () => {
+  it("renders a single-row horizontally scrollable 7-tab rail on mobile with shrink-0 tabs and full-width mobile CTAs", () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
@@ -983,7 +984,7 @@ describe("ConverterView", () => {
     expect(tablist.className).not.toContain("grid-cols-2");
 
     const tabs = screen.getAllByRole("tab");
-    expect(tabs).toHaveLength(6);
+    expect(tabs).toHaveLength(7);
     for (const tab of tabs) {
       expect(tab.className).toContain("shrink-0");
       expect(tab.className).toContain("whitespace-nowrap");
@@ -996,6 +997,7 @@ describe("ConverterView", () => {
       { tab: /Gộp \/ Tách PDF/i, cta: /Gộp thành 1 PDF/i },
       { tab: /Nén & Đóng dấu/i, cta: /Nén file PDF/i },
       { tab: /Trích chữ \(OCR\)/i, cta: /Trích xuất chữ/i },
+      { tab: /Trợ lý tài liệu/i, cta: /^Tóm tắt tài liệu$/i },
     ];
 
     for (const entry of expectedCtas) {
@@ -1006,5 +1008,57 @@ describe("ConverterView", () => {
       expect(ctaBtn.className).toContain("w-full");
       expect(ctaBtn.className).toContain("sm:w-auto");
     }
+  });
+
+  it("hands off extracted Tab 6 OCR text into Tab 7 Trợ lý tài liệu when clicking Đưa sang Tóm tắt", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const { container } = render(<ConverterView />);
+    fireEvent.click(screen.getByRole("tab", { name: /Trích chữ \(OCR\)/i }));
+
+    const img = new File(["img"], "bai-giang.png", { type: "image/png" });
+    const ocrInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.change(ocrInput, { target: { files: [img] } });
+    });
+
+    vi.mocked(ocrClient.prepareImagesForOcr).mockResolvedValueOnce([
+      { mimeType: "image/jpeg", dataBase64: "A".repeat(32), pageLabel: "bai-giang.png" },
+    ]);
+    vi.mocked(ocrClient.runBatchedOcr).mockResolvedValueOnce({
+      text: "Kiến trúc Microservices\nTài liệu tổng hợp cách tách dịch vụ và truyền thông điệp bất đồng bộ.",
+      completedPages: 1,
+      totalPages: 1,
+      partialError: null,
+      cancelled: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Trích xuất chữ/i }));
+    });
+
+    const handoffBtn = screen.getByRole("button", { name: /Đưa sang Tóm tắt/i });
+    fireEvent.click(handoffBtn);
+
+    const docAssistTab = screen.getByRole("tab", { name: /Trợ lý tài liệu/i });
+    expect(docAssistTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(/Tóm tắt & Soát văn/i)).toBeTruthy();
+
+    const summarizeInput = screen.getByPlaceholderText(
+      /Dán nội dung tài liệu, slide, báo cáo cần tóm tắt/i
+    ) as HTMLTextAreaElement;
+    expect(summarizeInput.value).toBe(
+      "Kiến trúc Microservices\nTài liệu tổng hợp cách tách dịch vụ và truyền thông điệp bất đồng bộ."
+    );
+    const titleInput = screen.getByPlaceholderText(
+      /Tiêu đề tài liệu/i
+    ) as HTMLInputElement;
+    expect(titleInput.value).toBe("Kiến trúc Microservices");
   });
 });
