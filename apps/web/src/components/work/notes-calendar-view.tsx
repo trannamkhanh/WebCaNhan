@@ -1,0 +1,2509 @@
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  Bell,
+  BellOff,
+  Calendar as CalendarIcon,
+  CalendarClock,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  FileText,
+  Loader2,
+  Pencil,
+  Pin,
+  Plus,
+  RotateCcw,
+  Search,
+  Tag,
+  Trash2,
+  X,
+} from "lucide-react";
+import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
+import { useAuth } from "@/components/auth/auth-provider";
+import { findDueReminders } from "@/lib/calendar/reminders";
+import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import {
+  computeEventSyncOps,
+  deleteCalendarEvent,
+  deleteNoteWithCalendarBatch,
+  saveNoteWithCalendarBatch,
+  saveStandaloneEvent,
+} from "@/lib/notes/sync";
+import { parseNoteScheduleLines } from "@/lib/notes/time-parser";
+import type {
+  CalendarEventDoc,
+  NoteDoc,
+  ParsedScheduleLine,
+  ReminderMinutes,
+} from "@/types/domain";
+
+export interface NotesCalendarViewProps {
+  onTodayEventCountChange?: (count: number) => void;
+}
+
+type CalendarMode = "month" | "week" | "agenda";
+
+interface EventFormState {
+  editingEvent: CalendarEventDoc | null;
+  title: string;
+  dateStr: string;
+  allDay: boolean;
+  startTimeStr: string;
+  endTimeStr: string;
+  reminderMinutes: ReminderMinutes;
+  description: string;
+}
+
+const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+
+const REMINDER_OPTIONS: Array<{ value: ReminderMinutes; label: string }> = [
+  { value: 0, label: "Đúng giờ" },
+  { value: 5, label: "5 phút" },
+  { value: 10, label: "10 phút" },
+  { value: 15, label: "15 phút" },
+  { value: 30, label: "30 phút" },
+  { value: null, label: "Tắt" },
+];
+
+function parseClockTimeInput(
+  raw: string
+): { hours: number; minutes: number } | null {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+  if (!match) return null;
+  const hours = Number.parseInt(match[1], 10);
+  const minutes = Number.parseInt(match[2], 10);
+  if (
+    !Number.isInteger(hours) ||
+    !Number.isInteger(minutes) ||
+    hours < 0 ||
+    hours > 23 ||
+    minutes < 0 ||
+    minutes > 59
+  ) {
+    return null;
+  }
+  return { hours, minutes };
+}
+
+/**
+ * Validates event modal date string (YYYY-MM-DD with calendar roundtrip) and optional start/end times.
+ */
+export function validateEventScheduleInput(params: {
+  dateStr: string;
+  allDay: boolean;
+  startTimeStr: string;
+  endTimeStr: string;
+}):
+  | { ok: true; startAtMs: number; endAtMs: number | null }
+  | { ok: false; error: string } {
+  const dateMatch = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(params.dateStr.trim());
+  if (!dateMatch) {
+    return { ok: false, error: "Ngày không hợp lệ." };
+  }
+  const year = Number.parseInt(dateMatch[1], 10);
+  const month = Number.parseInt(dateMatch[2], 10);
+  const day = Number.parseInt(dateMatch[3], 10);
+  const dateProbe = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    year < 1970 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    dateProbe.getFullYear() !== year ||
+    dateProbe.getMonth() !== month - 1 ||
+    dateProbe.getDate() !== day
+  ) {
+    return { ok: false, error: "Ngày không hợp lệ." };
+  }
+
+  if (params.allDay) {
+    return {
+      ok: true,
+      startAtMs: new Date(year, month - 1, day, 0, 0, 0, 0).getTime(),
+      endAtMs: null,
+    };
+  }
+
+  const startParsed = parseClockTimeInput(params.startTimeStr);
+  if (!startParsed) {
+    return { ok: false, error: "Giờ bắt đầu không hợp lệ." };
+  }
+  const startAtMs = new Date(
+    year,
+    month - 1,
+    day,
+    startParsed.hours,
+    startParsed.minutes,
+    0,
+    0
+  ).getTime();
+
+  let endAtMs: number | null = null;
+  if (params.endTimeStr.trim()) {
+    const endParsed = parseClockTimeInput(params.endTimeStr);
+    if (!endParsed) {
+      return { ok: false, error: "Giờ kết thúc không hợp lệ." };
+    }
+    endAtMs = new Date(
+      year,
+      month - 1,
+      day,
+      endParsed.hours,
+      endParsed.minutes,
+      0,
+      0
+    ).getTime();
+    if (endAtMs < startAtMs) {
+      return {
+        ok: false,
+        error: "Giờ kết thúc phải sau hoặc bằng giờ bắt đầu.",
+      };
+    }
+  }
+
+  return { ok: true, startAtMs, endAtMs };
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+}
+
+function addDays(date: Date, delta: number): Date {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate() + delta,
+    0,
+    0,
+    0,
+    0
+  );
+}
+
+function toDayKey(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatDateVi(date: Date): string {
+  const d = String(date.getDate()).padStart(2, "0");
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const y = date.getFullYear();
+  return `${d}/${m}/${y}`;
+}
+
+function formatShortDateVi(date: Date): string {
+  const d = String(date.getDate()).padStart(2, "0");
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  return `${d}/${m}`;
+}
+
+function formatTimeHHMM(ms: number): string {
+  const date = new Date(ms);
+  return `${String(date.getHours()).padStart(2, "0")}:${String(
+    date.getMinutes()
+  ).padStart(2, "0")}`;
+}
+
+function getMondayOfWeek(date: Date): Date {
+  const clean = startOfLocalDay(date);
+  const jsDay = clean.getDay(); // 0 (Sun) .. 6 (Sat)
+  const diffToMonday = jsDay === 0 ? -6 : 1 - jsDay;
+  return addDays(clean, diffToMonday);
+}
+
+function buildMonthGrid(anchorMonth: Date): Date[] {
+  const firstOfMonth = new Date(
+    anchorMonth.getFullYear(),
+    anchorMonth.getMonth(),
+    1
+  );
+  const gridStart = getMondayOfWeek(firstOfMonth);
+  const days: Date[] = [];
+  for (let i = 0; i < 42; i += 1) {
+    days.push(addDays(gridStart, i));
+  }
+  return days;
+}
+
+function formatRelativeDayPrefix(date: Date, referenceDate: Date): string {
+  const todayKey = toDayKey(referenceDate);
+  const tomorrowKey = toDayKey(addDays(referenceDate, 1));
+  const targetKey = toDayKey(date);
+  if (targetKey === todayKey) return "Hôm nay";
+  if (targetKey === tomorrowKey) return "Ngày mai";
+  return formatShortDateVi(date);
+}
+
+function formatReminderLabel(minutes: ReminderMinutes): string {
+  if (minutes === null) return "Tắt nhắc";
+  if (minutes === 0) return "Đúng giờ";
+  return `${minutes} phút`;
+}
+
+function makeClientId(prefix: string): string {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function sortNotes(notes: NoteDoc[]): NoteDoc[] {
+  return [...notes].sort((a, b) => {
+    if (a.pinned !== b.pinned) {
+      return a.pinned ? -1 : 1;
+    }
+    return b.updatedAt - a.updatedAt;
+  });
+}
+
+function sortEvents(events: CalendarEventDoc[]): CalendarEventDoc[] {
+  return [...events].sort((a, b) => {
+    if (a.allDay !== b.allDay && toDayKey(new Date(a.startAt)) === toDayKey(new Date(b.startAt))) {
+      return a.allDay ? -1 : 1;
+    }
+    return a.startAt - b.startAt;
+  });
+}
+
+function updateIgnoredLineKeys(
+  existingKeys: string[],
+  content: string,
+  referenceDate: Date,
+  targetKey: string,
+  mute: boolean
+): string[] {
+  const base = existingKeys.filter((k) => k !== targetKey);
+  const next = mute ? [...base, targetKey] : base;
+  const deduped = Array.from(new Set(next));
+  if (deduped.length <= 50) {
+    return deduped;
+  }
+  const liveKeys = new Set(
+    parseNoteScheduleLines(content, referenceDate, []).map((l) => l.lineKey)
+  );
+  const relevant = deduped.filter((k) => k === targetKey || liveKeys.has(k));
+  return relevant.slice(-50);
+}
+
+function createDemoSeedData(referenceDate: Date): {
+  notes: NoteDoc[];
+  events: CalendarEventDoc[];
+} {
+  const nowMs = referenceDate.getTime();
+  const note1: NoteDoc = {
+    id: "demo-note-work",
+    title: "Lịch làm việc hôm nay",
+    content: [
+      "09:00 Họp chốt tiến độ team",
+      "14h30 Nộp báo cáo tuần",
+      "mai 8h sáng Khám răng",
+      "Mua 20 cái bánh giá 250k",
+    ].join("\n"),
+    tags: ["công việc", "hằng ngày"],
+    pinned: true,
+    ignoredLineKeys: [],
+    createdAt: nowMs - 3_600_000,
+    updatedAt: nowMs - 1_200_000,
+  };
+
+  const note2: NoteDoc = {
+    id: "demo-note-toeic",
+    title: "Kế hoạch ôn tập TOEIC",
+    content: [
+      "chiều 4h Luyện nghe hội thoại",
+      "20:00 Ôn 20 từ vựng mục tiêu 750",
+      "Ghi chú: làm tối thiểu 1 bài kiểm tra ngắn cuối tuần",
+    ].join("\n"),
+    tags: ["toeic", "học tập"],
+    pinned: false,
+    ignoredLineKeys: [],
+    createdAt: nowMs - 7_200_000,
+    updatedAt: nowMs - 2_400_000,
+  };
+
+  const ops1 = computeEventSyncOps(
+    note1.id,
+    parseNoteScheduleLines(note1.content, referenceDate, note1.ignoredLineKeys),
+    [],
+    note1.createdAt
+  );
+  const ops2 = computeEventSyncOps(
+    note2.id,
+    parseNoteScheduleLines(note2.content, referenceDate, note2.ignoredLineKeys),
+    [],
+    note2.createdAt
+  );
+
+  const todayEvening = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+    17,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const standaloneEvent: CalendarEventDoc = {
+    id: "demo-ev-standalone-1",
+    title: "Kiểm tra hộp thư và dọn danh sách việc",
+    description: "Sự kiện tạo trực tiếp trên lịch",
+    startAt: todayEvening,
+    endAt: null,
+    allDay: false,
+    color: "#18181b",
+    reminderMinutes: 10,
+    sourceNoteId: null,
+    sourceLineKey: null,
+    autoDetected: false,
+    createdAt: nowMs - 1_800_000,
+    updatedAt: nowMs - 1_800_000,
+  };
+
+  return {
+    notes: sortNotes([note1, note2]),
+    events: sortEvents([...ops1.toUpsert, ...ops2.toUpsert, standaloneEvent]),
+  };
+}
+
+function normalizeNoteSnapshot(id: string, raw: Record<string, unknown>): NoteDoc {
+  return {
+    id,
+    title: typeof raw.title === "string" ? raw.title : "",
+    content: typeof raw.content === "string" ? raw.content : "",
+    tags: Array.isArray(raw.tags)
+      ? raw.tags.filter((t): t is string => typeof t === "string")
+      : [],
+    pinned: Boolean(raw.pinned),
+    ignoredLineKeys: Array.isArray(raw.ignoredLineKeys)
+      ? raw.ignoredLineKeys.filter((k): k is string => typeof k === "string")
+      : [],
+    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Date.now(),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
+  };
+}
+
+function normalizeEventSnapshot(
+  id: string,
+  raw: Record<string, unknown>
+): CalendarEventDoc {
+  const reminder = raw.reminderMinutes;
+  const validReminder: ReminderMinutes =
+    reminder === 0 ||
+    reminder === 5 ||
+    reminder === 10 ||
+    reminder === 15 ||
+    reminder === 30
+      ? reminder
+      : null;
+
+  return {
+    id,
+    title: typeof raw.title === "string" ? raw.title : "Sự kiện",
+    description: typeof raw.description === "string" ? raw.description : "",
+    startAt: typeof raw.startAt === "number" ? raw.startAt : Date.now(),
+    endAt: typeof raw.endAt === "number" ? raw.endAt : null,
+    allDay: Boolean(raw.allDay),
+    color: typeof raw.color === "string" ? raw.color : "#18181b",
+    reminderMinutes: validReminder,
+    sourceNoteId:
+      typeof raw.sourceNoteId === "string" ? raw.sourceNoteId : null,
+    sourceLineKey:
+      typeof raw.sourceLineKey === "string" ? raw.sourceLineKey : null,
+    autoDetected: Boolean(raw.autoDetected),
+    createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Date.now(),
+    updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
+  };
+}
+
+export function NotesCalendarView({
+  onTodayEventCountChange,
+}: NotesCalendarViewProps) {
+  const { user, isDemoMode } = useAuth();
+  const modalTitleId = useId();
+  const modalTitleInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [todayDate, setTodayDate] = useState<Date>(() =>
+    startOfLocalDay(new Date())
+  );
+  const [notes, setNotes] = useState<NoteDoc[]>([]);
+  const [events, setEvents] = useState<CalendarEventDoc[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [notesLoadError, setNotesLoadError] = useState<string | null>(null);
+  const [eventsLoadError, setEventsLoadError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
+
+  // Notes pane state
+  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [draftTitle, setDraftTitle] = useState("");
+  const [draftContent, setDraftContent] = useState("");
+  const [draftTags, setDraftTags] = useState<string[]>([]);
+  const [draftPinned, setDraftPinned] = useState(false);
+  const [draftIgnoredKeys, setDraftIgnoredKeys] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
+  const [dirtyNote, setDirtyNote] = useState(false);
+  const [savingNote, setSavingNote] = useState(false);
+
+  // Calendar pane state
+  const [calendarMode, setCalendarMode] = useState<CalendarMode>("month");
+  const [selectedDate, setSelectedDate] = useState<Date>(() =>
+    startOfLocalDay(new Date())
+  );
+  const [viewMonth, setViewMonth] = useState<Date>(
+    () => new Date(new Date().getFullYear(), new Date().getMonth(), 1)
+  );
+
+  // Reminders state
+  const firedReminderIdsRef = useRef<Set<string>>(new Set());
+  const [activeReminders, setActiveReminders] = useState<CalendarEventDoc[]>(
+    []
+  );
+  const [browserNotifyEnabled, setBrowserNotifyEnabled] = useState<boolean>(
+    () =>
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+  );
+  const [notifyHint, setNotifyHint] = useState<string | null>(null);
+
+  // Event modal state
+  const [eventModal, setEventModal] = useState<EventFormState | null>(null);
+  const [eventModalError, setEventModalError] = useState<string | null>(null);
+  const [savingEvent, setSavingEvent] = useState(false);
+
+  // Cache of latest known events (to preserve immutable createdAt across rapid saves)
+  const knownEventsByIdRef = useRef<Map<string, CalendarEventDoc>>(new Map());
+  const eventsRef = useRef<CalendarEventDoc[]>([]);
+  const saveChainRef = useRef<Promise<void>>(Promise.resolve());
+  const onTodayCountRef = useRef(onTodayEventCountChange);
+
+  useEffect(() => {
+    eventsRef.current = events;
+  }, [events]);
+
+  useEffect(() => {
+    onTodayCountRef.current = onTodayEventCountChange;
+  }, [onTodayEventCountChange]);
+
+  const loadNoteIntoDraft = useCallback((note: NoteDoc | null) => {
+    if (!note) {
+      setDraftTitle("");
+      setDraftContent("");
+      setDraftTags([]);
+      setDraftPinned(false);
+      setDraftIgnoredKeys([]);
+      setTagInput("");
+      setDirtyNote(false);
+      return;
+    }
+    setDraftTitle(note.title);
+    setDraftContent(note.content);
+    setDraftTags(note.tags);
+    setDraftPinned(note.pinned);
+    setDraftIgnoredKeys(note.ignoredLineKeys);
+    setTagInput("");
+    setDirtyNote(false);
+  }, []);
+
+  // Load either Demo Seed or Real-time Firestore Subscriptions
+  useEffect(() => {
+    if (isDemoMode) {
+      const seed = createDemoSeedData(new Date());
+      setNotes(seed.notes);
+      setEvents(seed.events);
+      knownEventsByIdRef.current = new Map(
+        seed.events.map((ev) => [ev.id, ev])
+      );
+      const initialNote = seed.notes[0] ?? null;
+      setSelectedNoteId(initialNote?.id ?? null);
+      loadNoteIntoDraft(initialNote);
+      setLoading(false);
+      setNotesLoadError(null);
+      setEventsLoadError(null);
+      setMutationError(null);
+      return;
+    }
+
+    if (!user?.uid || !isFirebaseConfigured()) {
+      setLoading(false);
+      return;
+    }
+
+    setLoading(true);
+    setNotesLoadError(null);
+    setEventsLoadError(null);
+    setMutationError(null);
+
+    const db = getFirestoreDb();
+    const notesQuery = query(
+      collection(db, "users", user.uid, "notes"),
+      orderBy("updatedAt", "desc")
+    );
+    const eventsQuery = query(
+      collection(db, "users", user.uid, "events"),
+      orderBy("startAt", "asc")
+    );
+
+    let notesReady = false;
+    let eventsReady = false;
+
+    const unsubNotes = onSnapshot(
+      notesQuery,
+      (snap) => {
+        const nextNotes = sortNotes(
+          snap.docs.map((d) =>
+            normalizeNoteSnapshot(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+        setNotes(nextNotes);
+        notesReady = true;
+        if (eventsReady) setLoading(false);
+        setNotesLoadError(null);
+      },
+      () => {
+        setLoading(false);
+        setNotesLoadError(
+          "Không thể tải danh sách ghi chú lúc này. Vui lòng thử lại."
+        );
+      }
+    );
+
+    const unsubEvents = onSnapshot(
+      eventsQuery,
+      (snap) => {
+        const nextEvents = sortEvents(
+          snap.docs.map((d) =>
+            normalizeEventSnapshot(d.id, d.data() as Record<string, unknown>)
+          )
+        );
+        knownEventsByIdRef.current = new Map(
+          nextEvents.map((ev) => [ev.id, ev])
+        );
+        setEvents(nextEvents);
+        eventsReady = true;
+        if (notesReady) setLoading(false);
+        setEventsLoadError(null);
+      },
+      () => {
+        setLoading(false);
+        setEventsLoadError(
+          "Không thể đồng bộ dữ liệu lịch lúc này. Vui lòng thử lại."
+        );
+      }
+    );
+
+    return () => {
+      unsubNotes();
+      unsubEvents();
+    };
+  }, [isDemoMode, loadNoteIntoDraft, user?.uid]);
+
+  // Keep draft synced when notes list loads or selected note disappears
+  useEffect(() => {
+    if (notes.length === 0) {
+      if (selectedNoteId !== null) {
+        setSelectedNoteId(null);
+        loadNoteIntoDraft(null);
+      }
+      return;
+    }
+    const current = selectedNoteId
+      ? notes.find((n) => n.id === selectedNoteId) ?? null
+      : null;
+    if (!current) {
+      setSelectedNoteId(notes[0].id);
+      loadNoteIntoDraft(notes[0]);
+    }
+  }, [loadNoteIntoDraft, notes, selectedNoteId]);
+
+  // Refresh todayDate periodically in case tab stays open past midnight
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const fresh = startOfLocalDay(new Date());
+      setTodayDate((prev) =>
+        toDayKey(prev) === toDayKey(fresh) ? prev : fresh
+      );
+    }, 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  // Emit today's event count to AppShell sidebar badge
+  const todayKey = useMemo(() => toDayKey(todayDate), [todayDate]);
+  const todayEventCount = useMemo(
+    () =>
+      events.filter((ev) => toDayKey(new Date(ev.startAt)) === todayKey).length,
+    [events, todayKey]
+  );
+
+  useEffect(() => {
+    onTodayCountRef.current?.(todayEventCount);
+  }, [todayEventCount]);
+
+  // Poll reminders every 30s (and immediately when events list updates)
+  const checkReminders = useCallback(() => {
+    const due = findDueReminders(
+      events,
+      new Date(),
+      firedReminderIdsRef.current
+    );
+    if (due.length === 0) return;
+
+    for (const ev of due) {
+      firedReminderIdsRef.current.add(ev.id);
+      if (
+        browserNotifyEnabled &&
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        Notification.permission === "granted"
+      ) {
+        try {
+          new Notification(ev.title, {
+            body: ev.allDay
+              ? `Cả ngày · ${formatDateVi(new Date(ev.startAt))}`
+              : `${formatTimeHHMM(ev.startAt)} · ${formatDateVi(
+                  new Date(ev.startAt)
+                )}`,
+          });
+        } catch {
+          // Ignore browser notification runtime blocks in restricted environments.
+        }
+      }
+    }
+
+    setActiveReminders((prev) => {
+      const existingIds = new Set(prev.map((item) => item.id));
+      const added = due.filter((item) => !existingIds.has(item.id));
+      return added.length > 0 ? [...prev, ...added] : prev;
+    });
+  }, [browserNotifyEnabled, events]);
+
+  useEffect(() => {
+    checkReminders();
+    const timer = window.setInterval(checkReminders, 30_000);
+    return () => window.clearInterval(timer);
+  }, [checkReminders]);
+
+  // Modal keyboard & initial focus lifecycle
+  const isEventModalOpen = eventModal !== null;
+  useEffect(() => {
+    if (!isEventModalOpen) return;
+    const focusTimer = window.setTimeout(() => {
+      modalTitleInputRef.current?.focus();
+    }, 10);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setEventModal(null);
+        setEventModalError(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [isEventModalOpen]);
+
+  const selectedNote = useMemo(
+    () => notes.find((n) => n.id === selectedNoteId) ?? null,
+    [notes, selectedNoteId]
+  );
+
+  const parsedLines = useMemo<ParsedScheduleLine[]>(() => {
+    if (!selectedNote && !draftContent.trim()) {
+      return [];
+    }
+    return parseNoteScheduleLines(
+      draftContent,
+      todayDate,
+      draftIgnoredKeys
+    );
+  }, [draftContent, draftIgnoredKeys, selectedNote, todayDate]);
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return notes;
+    return notes.filter(
+      (n) =>
+        n.title.toLowerCase().includes(q) ||
+        n.content.toLowerCase().includes(q) ||
+        n.tags.some((t) => t.toLowerCase().includes(q))
+    );
+  }, [notes, searchQuery]);
+
+  const persistNoteSnapshot = useCallback(
+    async (noteToSave: NoteDoc): Promise<boolean> => {
+      const referenceDate = new Date();
+      setMutationError(null);
+
+      if (isDemoMode) {
+        const nowMs = Date.now();
+        const savedNote: NoteDoc = {
+          ...noteToSave,
+          title: noteToSave.title.slice(0, 200),
+          content: noteToSave.content.slice(0, 50000),
+          updatedAt: nowMs,
+        };
+        const existingLinked = Array.from(
+          knownEventsByIdRef.current.values()
+        ).filter((ev) => ev.sourceNoteId === savedNote.id);
+        const parsed = parseNoteScheduleLines(
+          savedNote.content,
+          referenceDate,
+          savedNote.ignoredLineKeys
+        );
+        const { toUpsert, toDeleteIds } = computeEventSyncOps(
+          savedNote.id,
+          parsed,
+          existingLinked,
+          nowMs
+        );
+        const deleteSet = new Set(toDeleteIds);
+
+        setNotes((prev) => {
+          const exists = prev.some((n) => n.id === savedNote.id);
+          const next = exists
+            ? prev.map((n) => (n.id === savedNote.id ? savedNote : n))
+            : [savedNote, ...prev];
+          return sortNotes(next);
+        });
+
+        setEvents((prev) => {
+          const remaining = prev.filter(
+            (ev) => !deleteSet.has(ev.id) && !toUpsert.some((u) => u.id === ev.id)
+          );
+          const merged = sortEvents([...remaining, ...toUpsert]);
+          knownEventsByIdRef.current = new Map(merged.map((ev) => [ev.id, ev]));
+          return merged;
+        });
+
+        setDirtyNote(false);
+        return true;
+      }
+
+      if (!user?.uid) return false;
+      setSavingNote(true);
+
+      const run = saveChainRef.current.then(async () => {
+        const existingLinked = Array.from(
+          knownEventsByIdRef.current.values()
+        ).filter((ev) => ev.sourceNoteId === noteToSave.id);
+
+        const { toUpsert, toDeleteIds } = await saveNoteWithCalendarBatch(
+          user.uid,
+          noteToSave,
+          existingLinked,
+          referenceDate
+        );
+
+        for (const id of toDeleteIds) {
+          knownEventsByIdRef.current.delete(id);
+        }
+        for (const ev of toUpsert) {
+          knownEventsByIdRef.current.set(ev.id, ev);
+        }
+      });
+
+      saveChainRef.current = run.catch(() => undefined);
+
+      try {
+        await run;
+        setDirtyNote(false);
+        return true;
+      } catch {
+        setMutationError(
+          "Không thể lưu ghi chú và đồng bộ lịch. Vui lòng thử lại."
+        );
+        return false;
+      } finally {
+        setSavingNote(false);
+      }
+    },
+    [isDemoMode, user?.uid]
+  );
+
+  const buildNoteFromDraft = useCallback(
+    (overrides?: Partial<NoteDoc>): NoteDoc | null => {
+      if (!selectedNote) return null;
+      const pendingTag = tagInput.trim().replace(/,+$/, "").slice(0, 40);
+      const nextTags =
+        pendingTag && !draftTags.includes(pendingTag) && draftTags.length < 20
+          ? [...draftTags, pendingTag]
+          : draftTags;
+
+      return {
+        id: selectedNote.id,
+        title: draftTitle.slice(0, 200),
+        content: draftContent.slice(0, 50000),
+        tags: nextTags,
+        pinned: draftPinned,
+        ignoredLineKeys: draftIgnoredKeys,
+        createdAt: selectedNote.createdAt,
+        updatedAt: Date.now(),
+        ...overrides,
+      };
+    },
+    [
+      draftContent,
+      draftIgnoredKeys,
+      draftPinned,
+      draftTags,
+      draftTitle,
+      selectedNote,
+      tagInput,
+    ]
+  );
+
+  const handleSaveCurrentNote = useCallback(async () => {
+    const noteToSave = buildNoteFromDraft();
+    if (!noteToSave) return;
+    if (tagInput.trim()) {
+      setDraftTags(noteToSave.tags);
+      setTagInput("");
+    }
+    await persistNoteSnapshot(noteToSave);
+  }, [buildNoteFromDraft, persistNoteSnapshot, tagInput]);
+
+  const handleSelectNote = useCallback(
+    async (target: NoteDoc) => {
+      if (target.id === selectedNoteId) return;
+      if (dirtyNote) {
+        const currentDraft = buildNoteFromDraft();
+        if (currentDraft) {
+          const flushed = await persistNoteSnapshot(currentDraft);
+          if (!flushed) {
+            return;
+          }
+        }
+      }
+      setSelectedNoteId(target.id);
+      loadNoteIntoDraft(target);
+    },
+    [
+      buildNoteFromDraft,
+      dirtyNote,
+      loadNoteIntoDraft,
+      persistNoteSnapshot,
+      selectedNoteId,
+    ]
+  );
+
+  const handleCreateNote = useCallback(async () => {
+    if (dirtyNote) {
+      const currentDraft = buildNoteFromDraft();
+      if (currentDraft) {
+        const flushed = await persistNoteSnapshot(currentDraft);
+        if (!flushed) {
+          return;
+        }
+      }
+    }
+
+    const nowMs = Date.now();
+    const freshNote: NoteDoc = {
+      id: makeClientId("note"),
+      title: "",
+      content: "",
+      tags: [],
+      pinned: false,
+      ignoredLineKeys: [],
+      createdAt: nowMs,
+      updatedAt: nowMs,
+    };
+
+    if (isDemoMode) {
+      setNotes((prev) => sortNotes([freshNote, ...prev]));
+      setSelectedNoteId(freshNote.id);
+      loadNoteIntoDraft(freshNote);
+      return;
+    }
+
+    setNotes((prev) => sortNotes([freshNote, ...prev]));
+    setSelectedNoteId(freshNote.id);
+    loadNoteIntoDraft(freshNote);
+    const saved = await persistNoteSnapshot(freshNote);
+    if (!saved) {
+      setDirtyNote(true);
+    }
+  }, [
+    buildNoteFromDraft,
+    dirtyNote,
+    isDemoMode,
+    loadNoteIntoDraft,
+    persistNoteSnapshot,
+  ]);
+
+  const handleDeleteNote = useCallback(
+    async (noteId: string) => {
+      setMutationError(null);
+
+      if (isDemoMode) {
+        const linkedIds = eventsRef.current
+          .filter((ev) => ev.sourceNoteId === noteId)
+          .map((ev) => ev.id);
+        const linkedSet = new Set(linkedIds);
+        const remainingNotes = notes.filter((n) => n.id !== noteId);
+        setNotes(remainingNotes);
+        setEvents((prev) => {
+          const next = prev.filter((ev) => !linkedSet.has(ev.id));
+          knownEventsByIdRef.current = new Map(next.map((ev) => [ev.id, ev]));
+          return next;
+        });
+        if (selectedNoteId === noteId) {
+          const fallback = remainingNotes[0] ?? null;
+          setSelectedNoteId(fallback?.id ?? null);
+          loadNoteIntoDraft(fallback);
+        }
+        return;
+      }
+
+      if (!user?.uid) return;
+      const run = saveChainRef.current.then(async () => {
+        const linkedIdSet = new Set<string>();
+        for (const ev of eventsRef.current) {
+          if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
+        }
+        for (const ev of knownEventsByIdRef.current.values()) {
+          if (ev.sourceNoteId === noteId) linkedIdSet.add(ev.id);
+        }
+        const linkedIds = Array.from(linkedIdSet);
+        await deleteNoteWithCalendarBatch(user.uid, noteId, linkedIds);
+        for (const id of linkedIds) {
+          knownEventsByIdRef.current.delete(id);
+        }
+      });
+
+      saveChainRef.current = run.catch(() => undefined);
+
+      try {
+        await run;
+        if (selectedNoteId === noteId) {
+          const remainingNotes = notes.filter((n) => n.id !== noteId);
+          const fallback = remainingNotes[0] ?? null;
+          setSelectedNoteId(fallback?.id ?? null);
+          loadNoteIntoDraft(fallback);
+        }
+      } catch {
+        setMutationError("Không thể xóa ghi chú lúc này. Vui lòng thử lại.");
+      }
+    },
+    [isDemoMode, loadNoteIntoDraft, notes, selectedNoteId, user?.uid]
+  );
+
+  const handleTogglePin = useCallback(
+    async (note: NoteDoc) => {
+      const prevPinned = note.pinned;
+      const nextPinned = !prevPinned;
+      if (note.id === selectedNoteId) {
+        setDraftPinned(nextPinned);
+        const noteToSave = buildNoteFromDraft({ pinned: nextPinned });
+        if (noteToSave) {
+          const ok = await persistNoteSnapshot(noteToSave);
+          if (!ok) setDraftPinned(prevPinned);
+        }
+      } else {
+        await persistNoteSnapshot({ ...note, pinned: nextPinned });
+      }
+    },
+    [buildNoteFromDraft, persistNoteSnapshot, selectedNoteId]
+  );
+
+  const handleToggleMuteLine = useCallback(
+    async (lineKey: string, mute: boolean) => {
+      const prevIgnored = draftIgnoredKeys;
+      const nextIgnored = updateIgnoredLineKeys(
+        prevIgnored,
+        draftContent,
+        todayDate,
+        lineKey,
+        mute
+      );
+
+      setDraftIgnoredKeys(nextIgnored);
+      const noteToSave = buildNoteFromDraft({ ignoredLineKeys: nextIgnored });
+      if (noteToSave) {
+        const ok = await persistNoteSnapshot(noteToSave);
+        if (!ok) {
+          setDraftIgnoredKeys(prevIgnored);
+        }
+      }
+    },
+    [
+      buildNoteFromDraft,
+      draftContent,
+      draftIgnoredKeys,
+      persistNoteSnapshot,
+      todayDate,
+    ]
+  );
+
+  const handleAddTag = () => {
+    const clean = tagInput.trim().replace(/,+$/, "").slice(0, 40);
+    if (!clean) return;
+    if (draftTags.includes(clean) || draftTags.length >= 20) {
+      setTagInput("");
+      return;
+    }
+    setDraftTags([...draftTags, clean]);
+    setTagInput("");
+    setDirtyNote(true);
+  };
+
+  const handleRemoveTag = (tagToRemove: string) => {
+    setDraftTags((prev) => prev.filter((t) => t !== tagToRemove));
+    setDirtyNote(true);
+  };
+
+  const handleToggleBrowserNotify = async () => {
+    setNotifyHint(null);
+    if (typeof window === "undefined" || !("Notification" in window)) {
+      setNotifyHint("Trình duyệt không hỗ trợ thông báo ngoài tab.");
+      return;
+    }
+    if (browserNotifyEnabled) {
+      setBrowserNotifyEnabled(false);
+      return;
+    }
+    if (Notification.permission === "granted") {
+      setBrowserNotifyEnabled(true);
+      return;
+    }
+    if (Notification.permission === "denied") {
+      setNotifyHint(
+        "Thông báo trình duyệt đang bị chặn — nhắc lịch vẫn hiện ngay trong tab này."
+      );
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === "granted") {
+        setBrowserNotifyEnabled(true);
+      } else {
+        setNotifyHint(
+          "Chưa cấp quyền thông báo trình duyệt — hệ thống vẫn nhắc trong tab."
+        );
+      }
+    } catch {
+      setNotifyHint("Không thể bật thông báo trình duyệt.");
+    }
+  };
+
+  const openCreateEventModal = (targetDate: Date) => {
+    setEventModalError(null);
+    setEventModal({
+      editingEvent: null,
+      title: "",
+      dateStr: toDayKey(targetDate),
+      allDay: false,
+      startTimeStr: "09:00",
+      endTimeStr: "",
+      reminderMinutes: 10,
+      description: "",
+    });
+  };
+
+  const openEditEventModal = (event: CalendarEventDoc) => {
+    const start = new Date(event.startAt);
+    setEventModalError(null);
+    setEventModal({
+      editingEvent: event,
+      title: event.title,
+      dateStr: toDayKey(start),
+      allDay: event.allDay,
+      startTimeStr: formatTimeHHMM(event.startAt),
+      endTimeStr: event.endAt !== null ? formatTimeHHMM(event.endAt) : "",
+      reminderMinutes: event.reminderMinutes,
+      description: event.description,
+    });
+  };
+
+  const handleSaveEventModal = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!eventModal) return;
+    setEventModalError(null);
+
+    const editing = eventModal.editingEvent;
+    const isLinked = Boolean(editing?.autoDetected && editing?.sourceNoteId);
+    const trimmedTitle = eventModal.title.trim().slice(0, 200);
+    if (!trimmedTitle) {
+      setEventModalError("Vui lòng nhập tiêu đề sự kiện.");
+      return;
+    }
+
+    let startAtMs: number;
+    let endAtMs: number | null = null;
+
+    if (isLinked && editing) {
+      startAtMs = editing.startAt;
+      endAtMs = editing.endAt;
+    } else {
+      const validated = validateEventScheduleInput({
+        dateStr: eventModal.dateStr,
+        allDay: eventModal.allDay,
+        startTimeStr: eventModal.startTimeStr,
+        endTimeStr: eventModal.endTimeStr,
+      });
+      if (!validated.ok) {
+        setEventModalError(validated.error);
+        return;
+      }
+      startAtMs = validated.startAtMs;
+      endAtMs = validated.endAtMs;
+    }
+
+    const nowMs = Date.now();
+    const nextEvent: CalendarEventDoc = {
+      id: editing ? editing.id : makeClientId("ev"),
+      title: isLinked && editing ? editing.title : trimmedTitle,
+      description: eventModal.description.slice(0, 5000),
+      startAt: startAtMs,
+      endAt: endAtMs,
+      allDay: isLinked && editing ? editing.allDay : eventModal.allDay,
+      color: editing ? editing.color : "#18181b",
+      reminderMinutes: eventModal.reminderMinutes,
+      sourceNoteId: editing ? editing.sourceNoteId : null,
+      sourceLineKey: editing ? editing.sourceLineKey : null,
+      autoDetected: editing ? editing.autoDetected : false,
+      createdAt: editing ? editing.createdAt : nowMs,
+      updatedAt: nowMs,
+    };
+
+    if (isDemoMode) {
+      setEvents((prev) => {
+        const exists = prev.some((ev) => ev.id === nextEvent.id);
+        const merged = sortEvents(
+          exists
+            ? prev.map((ev) => (ev.id === nextEvent.id ? nextEvent : ev))
+            : [...prev, nextEvent]
+        );
+        knownEventsByIdRef.current = new Map(merged.map((ev) => [ev.id, ev]));
+        return merged;
+      });
+      setSelectedDate(startOfLocalDay(new Date(nextEvent.startAt)));
+      setEventModal(null);
+      return;
+    }
+
+    if (!user?.uid) return;
+    setSavingEvent(true);
+    try {
+      await saveStandaloneEvent(user.uid, nextEvent);
+      knownEventsByIdRef.current.set(nextEvent.id, nextEvent);
+      setSelectedDate(startOfLocalDay(new Date(nextEvent.startAt)));
+      setEventModal(null);
+    } catch {
+      setEventModalError("Không thể lưu sự kiện lúc này. Vui lòng thử lại.");
+    } finally {
+      setSavingEvent(false);
+    }
+  };
+
+  const handleDeleteEvent = useCallback(
+    async (event: CalendarEventDoc) => {
+      setMutationError(null);
+
+      // If event is note-linked, add its sourceLineKey to the source note's ignoredLineKeys
+      // so it does not resurrect on the next note save.
+      if (event.autoDetected && event.sourceNoteId && event.sourceLineKey) {
+        const sourceNote = notes.find((n) => n.id === event.sourceNoteId);
+        if (sourceNote) {
+          const isSelectedSource = sourceNote.id === selectedNoteId;
+          const prevIgnored = isSelectedSource
+            ? draftIgnoredKeys
+            : sourceNote.ignoredLineKeys;
+          const baseContent = isSelectedSource
+            ? draftContent
+            : sourceNote.content;
+
+          const nextIgnored = updateIgnoredLineKeys(
+            prevIgnored,
+            baseContent,
+            todayDate,
+            event.sourceLineKey,
+            true
+          );
+
+          if (isSelectedSource) {
+            setDraftIgnoredKeys(nextIgnored);
+            const noteToSave = buildNoteFromDraft({
+              ignoredLineKeys: nextIgnored,
+            });
+            if (noteToSave) {
+              const ok = await persistNoteSnapshot(noteToSave);
+              if (!ok) {
+                setDraftIgnoredKeys(prevIgnored);
+              }
+            }
+          } else {
+            await persistNoteSnapshot({
+              ...sourceNote,
+              ignoredLineKeys: nextIgnored,
+            });
+          }
+          return;
+        }
+      }
+
+      if (isDemoMode) {
+        setEvents((prev) => {
+          const next = prev.filter((ev) => ev.id !== event.id);
+          knownEventsByIdRef.current = new Map(next.map((ev) => [ev.id, ev]));
+          return next;
+        });
+        return;
+      }
+
+      if (!user?.uid) return;
+      try {
+        await deleteCalendarEvent(user.uid, event.id);
+        knownEventsByIdRef.current.delete(event.id);
+      } catch {
+        setMutationError("Không thể xóa sự kiện lúc này. Vui lòng thử lại.");
+      }
+    },
+    [
+      buildNoteFromDraft,
+      draftContent,
+      draftIgnoredKeys,
+      isDemoMode,
+      notes,
+      persistNoteSnapshot,
+      selectedNoteId,
+      todayDate,
+      user?.uid,
+    ]
+  );
+
+  // Calendar groupings
+  const eventsByDay = useMemo(() => {
+    const map = new Map<string, CalendarEventDoc[]>();
+    for (const ev of events) {
+      const key = toDayKey(new Date(ev.startAt));
+      const list = map.get(key) ?? [];
+      list.push(ev);
+      map.set(key, list);
+    }
+    return map;
+  }, [events]);
+
+  const monthDays = useMemo(() => buildMonthGrid(viewMonth), [viewMonth]);
+
+  const weekDays = useMemo(() => {
+    const monday = getMondayOfWeek(selectedDate);
+    return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
+  }, [selectedDate]);
+
+  const selectedDayKey = toDayKey(selectedDate);
+  const selectedDayEvents = useMemo(
+    () => eventsByDay.get(selectedDayKey) ?? [],
+    [eventsByDay, selectedDayKey]
+  );
+
+  const agendaDayGroups = useMemo(() => {
+    const startKey = toDayKey(selectedDate);
+    const endKey = toDayKey(addDays(selectedDate, 14));
+    const keys = new Set<string>([startKey]);
+    for (const k of eventsByDay.keys()) {
+      if (k >= startKey && k <= endKey) {
+        keys.add(k);
+      }
+    }
+    return Array.from(keys)
+      .sort()
+      .map((key) => {
+        const [y, m, d] = key.split("-").map((v) => Number.parseInt(v, 10));
+        return {
+          key,
+          date: new Date(y, m - 1, d),
+          items: eventsByDay.get(key) ?? [],
+        };
+      });
+  }, [eventsByDay, selectedDate]);
+
+  const navigatePeriod = (dir: -1 | 1) => {
+    if (calendarMode === "month") {
+      const nextMonth = new Date(
+        viewMonth.getFullYear(),
+        viewMonth.getMonth() + dir,
+        1
+      );
+      setViewMonth(nextMonth);
+      setSelectedDate(nextMonth);
+      return;
+    }
+    const deltaDays = calendarMode === "week" ? dir * 7 : dir;
+    const nextDate = addDays(selectedDate, deltaDays);
+    setSelectedDate(nextDate);
+    setViewMonth(new Date(nextDate.getFullYear(), nextDate.getMonth(), 1));
+  };
+
+  const jumpToToday = () => {
+    const fresh = startOfLocalDay(new Date());
+    setTodayDate(fresh);
+    setSelectedDate(fresh);
+    setViewMonth(new Date(fresh.getFullYear(), fresh.getMonth(), 1));
+  };
+
+  const periodHeaderLabel = useMemo(() => {
+    if (calendarMode === "month") {
+      return `Tháng ${viewMonth.getMonth() + 1}, ${viewMonth.getFullYear()}`;
+    }
+    if (calendarMode === "week") {
+      return `Tuần ${formatShortDateVi(weekDays[0])} – ${formatShortDateVi(
+        weekDays[6]
+      )}`;
+    }
+    return `Ngày ${formatDateVi(selectedDate)}`;
+  }, [calendarMode, selectedDate, viewMonth, weekDays]);
+
+  const renderEventRow = (ev: CalendarEventDoc) => {
+    const sourceNoteExists =
+      ev.autoDetected &&
+      ev.sourceNoteId &&
+      notes.some((n) => n.id === ev.sourceNoteId);
+
+    return (
+      <div
+        key={ev.id}
+        className="ui-row-hover flex items-start justify-between gap-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+          <span
+            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+              ev.autoDetected
+                ? "bg-[var(--text-muted)]"
+                : "bg-[var(--text)]"
+            }`}
+            aria-hidden="true"
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="tabular-nums text-xs font-semibold text-[var(--text)]">
+                {ev.allDay
+                  ? "Cả ngày"
+                  : ev.endAt !== null
+                    ? `${formatTimeHHMM(ev.startAt)} – ${formatTimeHHMM(
+                        ev.endAt
+                      )}`
+                    : formatTimeHHMM(ev.startAt)}
+              </span>
+              <span className="truncate text-sm font-medium text-[var(--text)]">
+                {ev.title}
+              </span>
+            </div>
+
+            {ev.description && (
+              <p className="mt-0.5 line-clamp-2 text-xs text-[var(--text-muted)]">
+                {ev.description}
+              </p>
+            )}
+
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+              {ev.autoDetected ? (
+                sourceNoteExists ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = notes.find(
+                        (n) => n.id === ev.sourceNoteId
+                      );
+                      if (target) void handleSelectNote(target);
+                    }}
+                    className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                  >
+                    <FileText className="h-3 w-3" strokeWidth={1.7} />
+                    <span>Từ ghi chú</span>
+                  </button>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                    <FileText className="h-3 w-3" strokeWidth={1.7} />
+                    <span>Từ ghi chú</span>
+                  </span>
+                )
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                  <CalendarIcon className="h-3 w-3" strokeWidth={1.7} />
+                  <span>Sự kiện</span>
+                </span>
+              )}
+
+              {ev.reminderMinutes !== null && (
+                <span className="tabular-nums inline-flex items-center gap-1 rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                  <Bell className="h-3 w-3" strokeWidth={1.7} />
+                  <span>Nhắc {formatReminderLabel(ev.reminderMinutes)}</span>
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => openEditEventModal(ev)}
+            aria-label={`Chỉnh sửa ${ev.title}`}
+            title="Chỉnh sửa"
+            className="ui-btn-ghost h-7 w-7 p-0"
+          >
+            <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void handleDeleteEvent(ev);
+            }}
+            aria-label={
+              ev.autoDetected
+                ? `Bỏ ${ev.title} khỏi lịch`
+                : `Xóa ${ev.title}`
+            }
+            title={ev.autoDetected ? "Bỏ khỏi lịch" : "Xóa sự kiện"}
+            className="ui-btn-ghost h-7 w-7 p-0"
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <section className="space-y-4">
+      {/* In-tab Quiet Reminder Banner (3A) */}
+      {activeReminders.length > 0 && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ui-card border-[var(--border-strong)] bg-[var(--surface-muted)] px-4 py-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
+              <Bell className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+              <span>Nhắc lịch sắp tới</span>
+              <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                {activeReminders.length}
+              </span>
+            </div>
+            {activeReminders.length > 1 && (
+              <button
+                type="button"
+                onClick={() => setActiveReminders([])}
+                className="ui-btn-ghost h-7 px-2 text-xs"
+              >
+                Đóng tất cả
+              </button>
+            )}
+          </div>
+
+          <div className="mt-2 space-y-1.5">
+            {activeReminders.map((rem) => (
+              <div
+                key={rem.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="tabular-nums font-semibold text-[var(--text)]">
+                    {rem.allDay ? "Cả ngày" : formatTimeHHMM(rem.startAt)}
+                  </span>
+                  <span className="truncate font-medium text-[var(--text)]">
+                    {rem.title}
+                  </span>
+                  <span className="text-[11px] text-[var(--text-subtle)]">
+                    · {formatShortDateVi(new Date(rem.startAt))}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveReminders((prev) =>
+                      prev.filter((item) => item.id !== rem.id)
+                    )
+                  }
+                  className="ui-btn-outline h-6 px-2 text-[11px]"
+                >
+                  Đã hiểu
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {[notesLoadError, eventsLoadError, mutationError]
+        .filter((msg): msg is string => Boolean(msg))
+        .map((msg) => (
+          <div
+            key={msg}
+            role="alert"
+            className="rounded-lg border px-4 py-2.5 text-xs"
+            style={{
+              backgroundColor: "var(--status-err-bg)",
+              borderColor: "var(--status-err-border)",
+              color: "var(--status-err)",
+            }}
+          >
+            {msg}
+          </div>
+        ))}
+
+      {notifyHint && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2 text-xs text-[var(--text-muted)]">
+          <span>{notifyHint}</span>
+          <button
+            type="button"
+            onClick={() => setNotifyHint(null)}
+            aria-label="Đóng thông báo"
+            className="ui-btn-ghost h-6 w-6 p-0"
+          >
+            <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="ui-card flex items-center gap-2.5 p-6 text-sm text-[var(--text-muted)]">
+          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+          <span>Đang tải ghi chú và lịch trình...</span>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+          {/* LEFT PANE: Notes List + Editor + Live Schedule Line Extraction */}
+          <div className="space-y-4 xl:col-span-5">
+            {/* Notes Collection Card */}
+            <div className="ui-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-sm font-semibold tracking-tight text-[var(--text)]">
+                    Ghi chú
+                  </h1>
+                  <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    {notes.length}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCreateNote();
+                  }}
+                  className="ui-btn-primary h-8 px-3 text-xs"
+                >
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Ghi chú mới</span>
+                </button>
+              </div>
+
+              <div className="relative mt-3">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-subtle)]"
+                  strokeWidth={1.7}
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Tìm ghi chú hoặc thẻ..."
+                  aria-label="Tìm kiếm ghi chú"
+                  className="ui-input h-8.5 pl-8 pr-3 text-xs"
+                />
+              </div>
+
+              <div className="mt-3 max-h-52 space-y-1 overflow-y-auto pr-0.5">
+                {filteredNotes.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
+                    {notes.length === 0
+                      ? "Chưa có ghi chú nào. Bấm \"Ghi chú mới\" để bắt đầu."
+                      : "Không tìm thấy ghi chú phù hợp."}
+                  </p>
+                ) : (
+                  filteredNotes.map((note) => {
+                    const isSelected = note.id === selectedNoteId;
+                    const linkedCount = events.filter(
+                      (ev) => ev.sourceNoteId === note.id
+                    ).length;
+
+                    return (
+                      <div
+                        key={note.id}
+                        className={`ui-row-hover flex items-center justify-between gap-2 border px-2.5 py-2 ${
+                          isSelected
+                            ? "border-[var(--border-strong)] bg-[var(--surface-muted)]"
+                            : "border-transparent"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleSelectNote(note);
+                          }}
+                          className="min-w-0 flex-1 text-left focus:outline-none"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            {note.pinned && (
+                              <Pin
+                                className="h-3 w-3 shrink-0 text-[var(--text)]"
+                                strokeWidth={1.7}
+                              />
+                            )}
+                            <span className="truncate text-xs font-medium text-[var(--text)]">
+                              {note.title.trim() || "Ghi chú chưa đặt tên"}
+                            </span>
+                            {linkedCount > 0 && (
+                              <span className="tabular-nums inline-flex shrink-0 items-center gap-0.5 rounded border border-[var(--border)] bg-[var(--surface)] px-1 py-0.25 text-[10px] text-[var(--text-muted)]">
+                                <CalendarClock
+                                  className="h-2.5 w-2.5"
+                                  strokeWidth={1.7}
+                                />
+                                {linkedCount}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-0.5 truncate text-[11px] text-[var(--text-subtle)]">
+                            {note.content.trim() || "Ghi chú trống"}
+                          </p>
+                        </button>
+
+                        <div className="flex shrink-0 items-center gap-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleTogglePin(note);
+                            }}
+                            aria-label={
+                              note.pinned ? "Bỏ ghim ghi chú" : "Ghim ghi chú"
+                            }
+                            title={note.pinned ? "Bỏ ghim" : "Ghim lên đầu"}
+                            className="ui-btn-ghost h-7 w-7 p-0"
+                          >
+                            <Pin
+                              className={`h-3.5 w-3.5 ${
+                                note.pinned
+                                  ? "text-[var(--text)]"
+                                  : "text-[var(--text-subtle)]"
+                              }`}
+                              strokeWidth={1.7}
+                            />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleDeleteNote(note.id);
+                            }}
+                            aria-label={`Xóa ghi chú ${note.title || "chưa đặt tên"}`}
+                            title="Xóa ghi chú"
+                            className="ui-btn-ghost h-7 w-7 p-0"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+
+            {/* Note Editor Card */}
+            <div className="ui-card p-4">
+              {selectedNote ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <input
+                      type="text"
+                      value={draftTitle}
+                      maxLength={200}
+                      onChange={(e) => {
+                        setDraftTitle(e.target.value);
+                        setDirtyNote(true);
+                      }}
+                      placeholder="Tiêu đề ghi chú..."
+                      aria-label="Tiêu đề ghi chú"
+                      className="ui-input h-9 min-w-0 flex-1 px-3 text-sm font-semibold"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleSaveCurrentNote();
+                      }}
+                      disabled={savingNote || !dirtyNote}
+                      className="ui-btn-primary h-9 shrink-0 px-3 text-xs"
+                    >
+                      {savingNote ? (
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          strokeWidth={1.7}
+                        />
+                      ) : (
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      )}
+                      <span>
+                        {savingNote
+                          ? "Đang lưu..."
+                          : dirtyNote
+                            ? "Lưu & đồng bộ"
+                            : "Đã đồng bộ"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {/* Tags */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {draftTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
+                      >
+                        <Tag className="h-2.5 w-2.5" strokeWidth={1.7} />
+                        <span>{tag}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveTag(tag)}
+                          aria-label={`Gỡ thẻ ${tag}`}
+                          className="ml-0.5 text-[var(--text-subtle)] hover:text-[var(--text)]"
+                        >
+                          <X className="h-2.5 w-2.5" strokeWidth={1.7} />
+                        </button>
+                      </span>
+                    ))}
+                    <input
+                      type="text"
+                      value={tagInput}
+                      maxLength={40}
+                      onChange={(e) => setTagInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === ",") {
+                          e.preventDefault();
+                          handleAddTag();
+                        }
+                      }}
+                      onBlur={handleAddTag}
+                      placeholder="+ Thêm thẻ"
+                      aria-label="Thêm thẻ ghi chú"
+                      className="ui-input h-6.5 w-28 px-2 text-[11px]"
+                    />
+                  </div>
+
+                  <textarea
+                    value={draftContent}
+                    maxLength={50000}
+                    onChange={(e) => {
+                      setDraftContent(e.target.value);
+                      setDirtyNote(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                        e.preventDefault();
+                        void handleSaveCurrentNote();
+                      }
+                    }}
+                    rows={7}
+                    placeholder={
+                      "Viết ghi chú theo từng dòng, có thể kèm mốc giờ:\n09:00 Họp chốt tiến độ team\n14h30 Nộp báo cáo tuần\nmai 8h sáng Khám răng"
+                    }
+                    aria-label="Nội dung ghi chú"
+                    className="ui-input min-h-[168px] resize-y p-3 text-xs leading-relaxed"
+                  />
+
+                  {/* Live Extracted Schedule Lines */}
+                  <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-medium text-[var(--text)]">
+                        Đã gắn lên lịch
+                      </span>
+                      <span className="tabular-nums text-[var(--text-subtle)]">
+                        {parsedLines.filter((l) => !l.muted).length}/
+                        {parsedLines.length} dòng
+                      </span>
+                    </div>
+
+                    {parsedLines.length === 0 ? (
+                      <p className="rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-xs text-[var(--text-subtle)]">
+                        Chưa phát hiện dòng nào có giờ hợp lệ. Giá tiền hoặc số
+                        lượng như 250k hay 20 cái sẽ được bỏ qua.
+                      </p>
+                    ) : (
+                      <ul className="space-y-1.5">
+                        {parsedLines.map((line) => (
+                          <li
+                            key={line.lineKey}
+                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 text-xs"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                                  {formatRelativeDayPrefix(
+                                    line.startAt,
+                                    todayDate
+                                  )}{" "}
+                                  · {line.timeLabel}
+                                </span>
+                                <span
+                                  className={`truncate ${
+                                    line.muted
+                                      ? "line-through text-[var(--text-subtle)]"
+                                      : "font-medium text-[var(--text)]"
+                                  }`}
+                                >
+                                  {line.title}
+                                </span>
+                              </div>
+                            </div>
+
+                            {line.muted ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleToggleMuteLine(
+                                    line.lineKey,
+                                    false
+                                  );
+                                }}
+                                className="ui-btn-outline h-7 shrink-0 px-2 text-[11px]"
+                              >
+                                <RotateCcw
+                                  className="h-3 w-3"
+                                  strokeWidth={1.7}
+                                />
+                                <span>Gắn lại</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void handleToggleMuteLine(line.lineKey, true);
+                                }}
+                                className="ui-btn-ghost h-7 shrink-0 px-2 text-[11px]"
+                              >
+                                <X className="h-3 w-3" strokeWidth={1.7} />
+                                <span>Bỏ khỏi lịch</span>
+                              </button>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="py-6 text-center">
+                  <p className="text-xs text-[var(--text-muted)]">
+                    Chọn một ghi chú bên trên hoặc tạo ghi chú mới để soạn thảo.
+                  </p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* RIGHT PANE: Calendar (Month / Week / Agenda) + Selected-Day Agenda */}
+          <div className="space-y-4 xl:col-span-7">
+            <div className="ui-card p-4">
+              {/* Calendar Top Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">
+                    {periodHeaderLabel}
+                  </h2>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => navigatePeriod(-1)}
+                      aria-label="Khoảng thời gian trước"
+                      className="ui-btn-outline h-7 w-7 p-0"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={jumpToToday}
+                      className="ui-btn-outline h-7 px-2.5 text-xs"
+                    >
+                      Hôm nay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigatePeriod(1)}
+                      aria-label="Khoảng thời gian sau"
+                      className="ui-btn-outline h-7 w-7 p-0"
+                    >
+                      <ChevronRight
+                        className="h-3.5 w-3.5"
+                        strokeWidth={1.7}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div
+                    role="tablist"
+                    aria-label="Chế độ xem lịch"
+                    className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5"
+                  >
+                    {(
+                      [
+                        { id: "month", label: "Tháng" },
+                        { id: "week", label: "Tuần" },
+                        { id: "agenda", label: "Lịch ngày" },
+                      ] as const
+                    ).map((tab) => {
+                      const active = calendarMode === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setCalendarMode(tab.id)}
+                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                            active
+                              ? "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]"
+                              : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleToggleBrowserNotify();
+                    }}
+                    aria-label={
+                      browserNotifyEnabled
+                        ? "Tắt thông báo trình duyệt"
+                        : "Bật thông báo trình duyệt"
+                    }
+                    title={
+                      browserNotifyEnabled
+                        ? "Đang bật thông báo trình duyệt"
+                        : "Bật nhắc trên trình duyệt"
+                    }
+                    className="ui-btn-outline h-8 px-2.5 text-xs"
+                  >
+                    {browserNotifyEnabled ? (
+                      <Bell className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    ) : (
+                      <BellOff className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    )}
+                    <span className="hidden sm:inline">
+                      {browserNotifyEnabled ? "Thông báo: Bật" : "Thông báo"}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openCreateEventModal(selectedDate)}
+                    className="ui-btn-primary h-8 px-3 text-xs"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Sự kiện</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Calendar Body */}
+              {calendarMode === "month" && (
+                <div className="mt-4">
+                  <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--text-subtle)]">
+                    {WEEKDAY_LABELS.map((label) => (
+                      <div key={label} className="py-1">
+                        {label}
+                      </div>
+                    ))}
+                  </div>
+
+                  <div className="mt-1 grid grid-cols-7 gap-1">
+                    {monthDays.map((day) => {
+                      const key = toDayKey(day);
+                      const inCurrentMonth =
+                        day.getMonth() === viewMonth.getMonth();
+                      const isToday = key === todayKey;
+                      const isSelected = key === selectedDayKey;
+                      const dayEvents = eventsByDay.get(key) ?? [];
+
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          onClick={() => setSelectedDate(day)}
+                          aria-label={`Chọn ngày ${formatDateVi(day)}`}
+                          aria-pressed={isSelected}
+                          className={`flex min-h-[58px] flex-col items-start justify-between rounded-lg border p-1.5 text-left transition-colors ${
+                            isSelected
+                              ? "border-[var(--ring)] bg-[var(--surface-muted)]"
+                              : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]"
+                          }`}
+                        >
+                          <span
+                            className={`tabular-nums inline-flex h-5 min-w-[20px] items-center justify-center rounded px-1 text-xs font-medium ${
+                              isSelected
+                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                : isToday
+                                  ? "border border-[var(--border-strong)] text-[var(--text)]"
+                                  : inCurrentMonth
+                                    ? "text-[var(--text)]"
+                                    : "text-[var(--text-subtle)] opacity-55"
+                            }`}
+                          >
+                            {day.getDate()}
+                          </span>
+
+                          {dayEvents.length > 0 && (
+                            <div className="flex w-full items-center gap-1 pt-1">
+                              {dayEvents.slice(0, 3).map((ev) => (
+                                <span
+                                  key={ev.id}
+                                  className={`h-1.5 w-1.5 rounded-full ${
+                                    ev.autoDetected
+                                      ? "bg-[var(--text-muted)]"
+                                      : "bg-[var(--text)]"
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                              ))}
+                              {dayEvents.length > 3 && (
+                                <span className="tabular-nums text-[10px] text-[var(--text-subtle)]">
+                                  +{dayEvents.length - 3}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {calendarMode === "week" && (
+                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-7">
+                  {weekDays.map((day, idx) => {
+                    const key = toDayKey(day);
+                    const isSelected = key === selectedDayKey;
+                    const isToday = key === todayKey;
+                    const dayEvents = eventsByDay.get(key) ?? [];
+
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setSelectedDate(day)}
+                        className={`flex min-h-[116px] flex-col rounded-lg border p-2 text-left transition-colors ${
+                          isSelected
+                            ? "border-[var(--ring)] bg-[var(--surface-muted)]"
+                            : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]"
+                        }`}
+                      >
+                        <div className="flex w-full items-center justify-between border-b border-[var(--border)] pb-1.5">
+                          <span className="text-[11px] font-semibold text-[var(--text-subtle)]">
+                            {WEEKDAY_LABELS[idx]}
+                          </span>
+                          <span
+                            className={`tabular-nums rounded px-1.5 py-0.5 text-xs font-medium ${
+                              isSelected
+                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                : isToday
+                                  ? "border border-[var(--border-strong)] text-[var(--text)]"
+                                  : "text-[var(--text)]"
+                            }`}
+                          >
+                            {day.getDate()}
+                          </span>
+                        </div>
+                        <div className="mt-2 w-full space-y-1">
+                          {dayEvents.length === 0 ? (
+                            <span className="block text-[11px] text-[var(--text-subtle)]">
+                              Trống
+                            </span>
+                          ) : (
+                            dayEvents.slice(0, 3).map((ev) => (
+                              <div
+                                key={ev.id}
+                                className="truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+                              >
+                                <span className="tabular-nums font-medium">
+                                  {ev.allDay
+                                    ? "Cả ngày"
+                                    : formatTimeHHMM(ev.startAt)}
+                                </span>{" "}
+                                <span>{ev.title}</span>
+                              </div>
+                            ))
+                          )}
+                          {dayEvents.length > 3 && (
+                            <span className="tabular-nums block text-[10px] text-[var(--text-subtle)]">
+                              +{dayEvents.length - 3} mục nữa
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {calendarMode === "agenda" && (
+                <div className="mt-4 space-y-4">
+                  {agendaDayGroups.map((group) => (
+                    <div key={group.key} className="space-y-2">
+                      <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
+                          <span>
+                            {group.key === todayKey
+                              ? `Hôm nay · ${formatDateVi(group.date)}`
+                              : formatDateVi(group.date)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => openCreateEventModal(group.date)}
+                          className="ui-btn-ghost h-6 px-2 text-[11px]"
+                        >
+                          <Plus className="h-3 w-3" strokeWidth={1.7} />
+                          <span>Thêm</span>
+                        </button>
+                      </div>
+
+                      {group.items.length === 0 ? (
+                        <p className="text-xs text-[var(--text-subtle)]">
+                          Không có sự kiện trong ngày này.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {group.items.map(renderEventRow)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Selected-Day Chronological Agenda (shown beneath Month & Week views) */}
+            {calendarMode !== "agenda" && (
+              <div className="ui-card p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold tracking-tight text-[var(--text)]">
+                      Lịch ngày {formatDateVi(selectedDate)}
+                    </h3>
+                    {selectedDayKey === todayKey && (
+                      <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                        Hôm nay
+                      </span>
+                    )}
+                    <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      {selectedDayEvents.length}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openCreateEventModal(selectedDate)}
+                    className="ui-btn-outline h-7 px-2.5 text-xs"
+                  >
+                    <Plus className="h-3 w-3" strokeWidth={1.7} />
+                    <span>Thêm vào ngày này</span>
+                  </button>
+                </div>
+
+                {selectedDayEvents.length === 0 ? (
+                  <p className="mt-3 rounded-lg border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
+                    Chưa có lịch nào trong ngày {formatDateVi(selectedDate)}.
+                    Hãy thêm sự kiện mới hoặc viết dòng có mốc giờ trong ghi
+                    chú.
+                  </p>
+                ) : (
+                  <div className="mt-3 space-y-2">
+                    {selectedDayEvents.map(renderEventRow)}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Standalone / Event Edit Modal */}
+      {eventModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+          <div
+            className="fixed inset-0 bg-black/45"
+            onClick={() => {
+              setEventModal(null);
+              setEventModalError(null);
+            }}
+            aria-hidden="true"
+          />
+
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby={modalTitleId}
+            className="ui-card relative z-10 w-full max-w-md overflow-hidden shadow-lg"
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+                  <CalendarIcon className="h-4 w-4" strokeWidth={1.7} />
+                </div>
+                <h2
+                  id={modalTitleId}
+                  className="text-sm font-semibold tracking-tight text-[var(--text)]"
+                >
+                  {eventModal.editingEvent
+                    ? "Cập nhật sự kiện"
+                    : "Thêm sự kiện mới"}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setEventModal(null);
+                  setEventModalError(null);
+                }}
+                aria-label="Đóng hộp thoại sự kiện"
+                className="ui-btn-ghost h-8 w-8 p-0"
+              >
+                <X className="h-4 w-4" strokeWidth={1.7} />
+              </button>
+            </div>
+
+            <form
+              noValidate
+              onSubmit={(e) => {
+                void handleSaveEventModal(e);
+              }}
+              className="space-y-3.5 p-5"
+            >
+              {eventModal.editingEvent?.autoDetected && (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--text-muted)]">
+                  Sự kiện này được đồng bộ từ ghi chú. Bạn có thể tùy chỉnh
+                  thời gian nhắc nhở và mô tả bên dưới.
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="event-title-input"
+                  className="block text-xs font-medium text-[var(--text-muted)]"
+                >
+                  Tiêu đề
+                </label>
+                <input
+                  ref={modalTitleInputRef}
+                  id="event-title-input"
+                  type="text"
+                  maxLength={200}
+                  disabled={Boolean(eventModal.editingEvent?.autoDetected)}
+                  value={eventModal.title}
+                  onChange={(e) =>
+                    setEventModal((prev) =>
+                      prev ? { ...prev, title: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Ví dụ: Họp tổng kết dự án"
+                  className="ui-input h-9 px-3 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="event-date-input"
+                    className="block text-xs font-medium text-[var(--text-muted)]"
+                  >
+                    Ngày
+                  </label>
+                  <input
+                    id="event-date-input"
+                    type="date"
+                    disabled={Boolean(eventModal.editingEvent?.autoDetected)}
+                    value={eventModal.dateStr}
+                    onChange={(e) =>
+                      setEventModal((prev) =>
+                        prev ? { ...prev, dateStr: e.target.value } : prev
+                      )
+                    }
+                    className="ui-input h-9 px-3 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-end pb-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--text)]">
+                    <input
+                      type="checkbox"
+                      disabled={Boolean(eventModal.editingEvent?.autoDetected)}
+                      checked={eventModal.allDay}
+                      onChange={(e) =>
+                        setEventModal((prev) =>
+                          prev ? { ...prev, allDay: e.target.checked } : prev
+                        )
+                      }
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    <span>Sự kiện cả ngày</span>
+                  </label>
+                </div>
+              </div>
+
+              {!eventModal.allDay && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="event-start-time"
+                      className="block text-xs font-medium text-[var(--text-muted)]"
+                    >
+                      Giờ bắt đầu
+                    </label>
+                    <input
+                      id="event-start-time"
+                      type="time"
+                      disabled={Boolean(eventModal.editingEvent?.autoDetected)}
+                      value={eventModal.startTimeStr}
+                      onChange={(e) =>
+                        setEventModal((prev) =>
+                          prev
+                            ? { ...prev, startTimeStr: e.target.value }
+                            : prev
+                        )
+                      }
+                      className="ui-input h-9 px-3 text-xs"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="event-end-time"
+                      className="block text-xs font-medium text-[var(--text-muted)]"
+                    >
+                      Giờ kết thúc (tùy chọn)
+                    </label>
+                    <input
+                      id="event-end-time"
+                      type="time"
+                      disabled={Boolean(eventModal.editingEvent?.autoDetected)}
+                      value={eventModal.endTimeStr}
+                      onChange={(e) =>
+                        setEventModal((prev) =>
+                          prev ? { ...prev, endTimeStr: e.target.value } : prev
+                        )
+                      }
+                      className="ui-input h-9 px-3 text-xs"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[var(--text-muted)]">
+                  Nhắc trước giờ hẹn
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {REMINDER_OPTIONS.map((opt) => {
+                    const active = eventModal.reminderMinutes === opt.value;
+                    return (
+                      <button
+                        key={String(opt.value)}
+                        type="button"
+                        onClick={() =>
+                          setEventModal((prev) =>
+                            prev ? { ...prev, reminderMinutes: opt.value } : prev
+                          )
+                        }
+                        className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="event-desc-input"
+                  className="block text-xs font-medium text-[var(--text-muted)]"
+                >
+                  Mô tả thêm
+                </label>
+                <textarea
+                  id="event-desc-input"
+                  rows={2}
+                  maxLength={5000}
+                  value={eventModal.description}
+                  onChange={(e) =>
+                    setEventModal((prev) =>
+                      prev ? { ...prev, description: e.target.value } : prev
+                    )
+                  }
+                  placeholder="Địa điểm, liên kết họp hoặc ghi chú ngắn..."
+                  className="ui-input resize-none p-2.5 text-xs"
+                />
+              </div>
+
+              {eventModalError && (
+                <p
+                  role="alert"
+                  className="text-xs"
+                  style={{ color: "var(--status-err)" }}
+                >
+                  {eventModalError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEventModal(null);
+                    setEventModalError(null);
+                  }}
+                  className="ui-btn-outline h-8.5 px-3 text-xs"
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingEvent}
+                  className="ui-btn-primary h-8.5 px-4 text-xs"
+                >
+                  {savingEvent && (
+                    <Loader2
+                      className="h-3.5 w-3.5 animate-spin"
+                      strokeWidth={1.7}
+                    />
+                  )}
+                  <span>
+                    {eventModal.editingEvent ? "Lưu thay đổi" : "Tạo sự kiện"}
+                  </span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

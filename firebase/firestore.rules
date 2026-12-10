@@ -1,0 +1,644 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following Firestore data structures
+// for the `nook` personal workspace & TOEIC study web app:
+//
+// Collection: allowlist
+// Document ID: {emailLower} (lowercase RFC-style email string, e.g. 'minh@gmail.com')
+// Fields:
+//   - email: string (required, immutable via doc path, must equal emailLower)
+//   - enabled: bool (required)
+//   - role: string (required, enum: 'owner' | 'member')
+//   - addedAt: number (required, >= 0, epoch milliseconds)
+//
+// Collection: users
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, must equal {uid})
+//   - email: string (required, immutable, must equal lowercase auth token email)
+//   - displayName: string (optional, <= 120 chars)
+//   - photoURL: string | null (optional, valid http/https URL <= 2048 chars)
+//   - weatherCity: string | null (optional, <= 120 chars)
+//   - weatherLat: number | null (optional, -90..90)
+//   - weatherLon: number | null (optional, -180..180)
+//   - toeicTargetScore: number (optional, 450..990)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
+//
+// Subcollection: users/{uid}/notes
+// Document ID: {noteId}
+// Fields:
+//   - id: string (optional, must equal {noteId} if present)
+//   - title: string (required, <= 200 chars)
+//   - content: string (required, <= 50000 chars)
+//   - tags: list<string> (required, <= 20 items, each string <= 40 chars)
+//   - pinned: bool (required)
+//   - ignoredLineKeys: list<string> (required, <= 50 items, each string <= 128 chars)
+//   - createdAt: number (required, immutable, >= 0)
+//   - updatedAt: number (required, >= 0)
+//
+// Subcollection: users/{uid}/events
+// Document ID: {eventId}
+// Fields:
+//   - id: string (optional, must equal {eventId} if present)
+//   - title: string (required, 1..200 chars)
+//   - description: string | null (optional, <= 5000 chars)
+//   - startAt: number (required, >= 0, epoch milliseconds)
+//   - endAt: number | null (optional, >= startAt if non-null)
+//   - allDay: bool (required)
+//   - color: string | null (optional, <= 32 chars)
+//   - reminderMinutes: number | null (optional, enum: 0 | 5 | 10 | 15 | 30)
+//   - sourceNoteId: string | null (optional, 1..128 chars if non-null)
+//   - sourceLineKey: string | null (optional, 1..128 chars if non-null)
+//   - autoDetected: bool (required)
+//   - createdAt: number (required, immutable, >= 0)
+//   - updatedAt: number (required, >= 0)
+//
+// Subcollection: users/{uid}/vocabProgress
+// Document ID: {wordId}
+// Fields:
+//   - wordId: string (required, immutable, must equal {wordId}, 1..128 chars)
+//   - tier: number (required, enum: 450 | 600 | 750 | 900)
+//   - status: string (required, enum: 'new' | 'learning' | 'mastered')
+//   - correctCount: number (required, 0..100000)
+//   - wrongCount: number (required, 0..100000)
+//   - nextReviewAt: number (required, >= 0)
+//   - lastReviewedAt: number (required, >= 0)
+//
+// Subcollection: users/{uid}/customVocab
+// Document ID: {wordId}
+// Fields:
+//   - id: string (optional, must equal {wordId} if present)
+//   - word: string (required, 1..120 chars)
+//   - ipa: string | null (optional, <= 120 chars)
+//   - pos: string | null (optional, <= 40 chars)
+//   - meaningVi: string (required, 1..300 chars)
+//   - exampleEn: string | null (optional, <= 500 chars)
+//   - exampleVi: string | null (optional, <= 500 chars)
+//   - tier: number (required, enum: 450 | 600 | 750 | 900)
+//   - topic: string | null (optional, <= 80 chars)
+//   - isCustom: bool (optional)
+//   - createdAt: number (required, immutable, >= 0)
+//
+// Subcollection: users/{uid}/listeningSessions
+// Document ID: {sessionId}
+// Fields:
+//   - id: string (optional, must equal {sessionId} if present)
+//   - mode: string (required, immutable, enum: 'drill' | 'mp3_lab')
+//   - title: string (required, 1..200 chars)
+//   - drillId: string | null (optional, 1..128 chars if non-null)
+//   - score: number | null (optional, 0..200)
+//   - total: number | null (optional, 1..200, >= score if both non-null)
+//   - notes: string (required, <= 20000 chars)
+//   - createdAt: number (required, immutable, >= 0)
+//
+// Subcollection: users/{uid}/toeicDiagnostics
+// Document ID: {testId}
+// Fields:
+//   - id: string (optional, must equal {testId} if present)
+//   - targetScore: number (required, immutable, 450..990)
+//   - testSource: string (required, immutable, enum: 'baseline' | 'generated')
+//   - estimatedScore: number (required, 0..990)
+//   - skillScores: map (optional, keys in listening/grammar/vocabulary/reading)
+//   - totalCorrect: number (optional, 0..200)
+//   - totalQuestions: number (optional, 1..200, >= totalCorrect)
+//   - missedItems: list (optional, <= 50 items)
+//   - aiReport: map | null (optional, structured coaching summary)
+//   - aiStatus: string (required, enum: 'pending' | 'ready' | 'failed')
+//   - createdAt: number (required, immutable, >= 0)
+//
+// ===============================================================
+
+service cloud.firestore {
+
+  // ===============================================================
+  // Owner Bootstrap Configuration
+  // ===============================================================
+  // IMPORTANT: Replace 'replace-with-owner@gmail.com' with your
+  // lowercase Gmail address (matching OWNER_EMAIL / NEXT_PUBLIC_OWNER_EMAIL)
+  // before running: firebase deploy --only firestore:rules
+  function ownerEmail() {
+    return 'namkhanhtran10@gmail.com';
+  }
+
+  match /databases/{database}/documents {
+
+    // Default deny-all fallback for any unmatched collection or path
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Authentication & Authorization Helpers
+    // ===============================================================
+
+    function isSignedIn() {
+      return request.auth != null &&
+             request.auth.token.email is string &&
+             request.auth.token.email_verified == true;
+    }
+
+    function isAuthenticated() {
+      return isSignedIn();
+    }
+
+    function authEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isOwner() {
+      return isSignedIn() && authEmail() == ownerEmail();
+    }
+
+    function isAllowedUser() {
+      return isSignedIn() && (
+        isOwner() ||
+        (
+          exists(/databases/$(database)/documents/allowlist/$(authEmail())) &&
+          get(/databases/$(database)/documents/allowlist/$(authEmail())).data.enabled == true
+        )
+      );
+    }
+
+    function isAuthorizedUser(uid) {
+      return isAllowedUser() && request.auth.uid == uid;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) ||
+             request.resource.data.uid == resource.data.uid;
+    }
+
+    // ===============================================================
+    // Generic Schema & Field Validation Helpers
+    // ===============================================================
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+             email.size() >= 3 &&
+             email.size() <= 254 &&
+             email.matches('^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$');
+    }
+
+    function isValidUrl(url) {
+      return url is string &&
+             url.size() <= 2048 &&
+             (url.matches('^https://.*') || url.matches('^http://.*'));
+    }
+
+    function isValidList(listVal, maxSize) {
+      return listVal is list && listVal.size() <= maxSize;
+    }
+
+    function validStrAt(arr, idx, maxLen) {
+      return arr.size() <= idx ||
+             (arr[idx] is string && arr[idx].size() <= maxLen);
+    }
+
+    function validStr10(arr, offset, maxLen) {
+      return validStrAt(arr, offset + 0, maxLen) &&
+             validStrAt(arr, offset + 1, maxLen) &&
+             validStrAt(arr, offset + 2, maxLen) &&
+             validStrAt(arr, offset + 3, maxLen) &&
+             validStrAt(arr, offset + 4, maxLen) &&
+             validStrAt(arr, offset + 5, maxLen) &&
+             validStrAt(arr, offset + 6, maxLen) &&
+             validStrAt(arr, offset + 7, maxLen) &&
+             validStrAt(arr, offset + 8, maxLen) &&
+             validStrAt(arr, offset + 9, maxLen);
+    }
+
+    function isValidStringList20(arr, maxLen) {
+      return arr is list &&
+             arr.size() <= 20 &&
+             validStr10(arr, 0, maxLen) &&
+             validStr10(arr, 10, maxLen);
+    }
+
+    function isValidStringList50(arr, maxLen) {
+      return arr is list &&
+             arr.size() <= 50 &&
+             validStr10(arr, 0, maxLen) &&
+             validStr10(arr, 10, maxLen) &&
+             validStr10(arr, 20, maxLen) &&
+             validStr10(arr, 30, maxLen) &&
+             validStr10(arr, 40, maxLen);
+    }
+
+    function isValidOptionalNullableString(field, minLen, maxLen) {
+      return !(field in request.resource.data) ||
+             request.resource.data[field] == null ||
+             (request.resource.data[field] is string &&
+              request.resource.data[field].size() >= minLen &&
+              request.resource.data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalId(expectedId) {
+      return !('id' in request.resource.data) ||
+             (request.resource.data.id is string &&
+              request.resource.data.id == expectedId);
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    function isValidAllowlistEntry(emailLower) {
+      let data = request.resource.data;
+      return emailLower is string &&
+             emailLower == emailLower.lower() &&
+             isValidEmail(emailLower) &&
+             hasOnlyAllowedFields(['email', 'enabled', 'role', 'addedAt']) &&
+             hasRequiredFields(['email', 'enabled', 'role', 'addedAt']) &&
+             data.email is string &&
+             data.email == emailLower &&
+             data.enabled is bool &&
+             data.role in ['owner', 'member'] &&
+             data.addedAt is number &&
+             data.addedAt >= 0;
+    }
+
+    function isValidUserProfile(uid) {
+      let data = request.resource.data;
+      return uid is string &&
+             uid.size() > 0 &&
+             uid.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'uid', 'email', 'displayName', 'photoURL',
+               'weatherCity', 'weatherLat', 'weatherLon',
+               'toeicTargetScore', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(['uid', 'email', 'createdAt', 'updatedAt']) &&
+             data.uid is string &&
+             data.uid == uid &&
+             data.email is string &&
+             data.email == authEmail() &&
+             (!('displayName' in data) ||
+              (data.displayName is string && data.displayName.size() <= 120)) &&
+             (!('photoURL' in data) ||
+              data.photoURL == null ||
+              isValidUrl(data.photoURL)) &&
+             isValidOptionalNullableString('weatherCity', 0, 120) &&
+             (!('weatherLat' in data) ||
+              data.weatherLat == null ||
+              (data.weatherLat is number && data.weatherLat >= -90 && data.weatherLat <= 90)) &&
+             (!('weatherLon' in data) ||
+              data.weatherLon == null ||
+              (data.weatherLon is number && data.weatherLon >= -180 && data.weatherLon <= 180)) &&
+             (!('toeicTargetScore' in data) ||
+              (data.toeicTargetScore is number &&
+               data.toeicTargetScore >= 450 &&
+               data.toeicTargetScore <= 990)) &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
+    function isValidNote(noteId) {
+      let data = request.resource.data;
+      return noteId is string &&
+             noteId.size() > 0 &&
+             noteId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'title', 'content', 'tags', 'pinned',
+               'ignoredLineKeys', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'title', 'content', 'tags', 'pinned',
+               'ignoredLineKeys', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(noteId) &&
+             data.title is string &&
+             data.title.size() <= 200 &&
+             data.content is string &&
+             data.content.size() <= 50000 &&
+             isValidStringList20(data.tags, 40) &&
+             data.pinned is bool &&
+             isValidStringList50(data.ignoredLineKeys, 128) &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
+    function isValidCalendarEvent(eventId) {
+      let data = request.resource.data;
+      return eventId is string &&
+             eventId.size() > 0 &&
+             eventId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'title', 'description', 'startAt', 'endAt',
+               'allDay', 'color', 'reminderMinutes',
+               'sourceNoteId', 'sourceLineKey', 'autoDetected',
+               'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'title', 'startAt', 'allDay', 'autoDetected',
+               'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(eventId) &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 200 &&
+             isValidOptionalNullableString('description', 0, 5000) &&
+             data.startAt is number &&
+             data.startAt >= 0 &&
+             (!('endAt' in data) ||
+              data.endAt == null ||
+              (data.endAt is number && data.endAt >= data.startAt)) &&
+             data.allDay is bool &&
+             isValidOptionalNullableString('color', 0, 32) &&
+             (!('reminderMinutes' in data) ||
+              data.reminderMinutes == null ||
+              data.reminderMinutes in [0, 5, 10, 15, 30]) &&
+             isValidOptionalNullableString('sourceNoteId', 1, 128) &&
+             isValidOptionalNullableString('sourceLineKey', 1, 128) &&
+             data.autoDetected is bool &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
+    function isValidVocabProgress(wordId) {
+      let data = request.resource.data;
+      return wordId is string &&
+             wordId.size() > 0 &&
+             wordId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'wordId', 'tier', 'status', 'correctCount',
+               'wrongCount', 'nextReviewAt', 'lastReviewedAt'
+             ]) &&
+             hasRequiredFields([
+               'wordId', 'tier', 'status', 'correctCount',
+               'wrongCount', 'nextReviewAt', 'lastReviewedAt'
+             ]) &&
+             data.wordId is string &&
+             data.wordId == wordId &&
+             data.tier in [450, 600, 750, 900] &&
+             data.status in ['new', 'learning', 'mastered'] &&
+             data.correctCount is number &&
+             data.correctCount >= 0 &&
+             data.correctCount <= 100000 &&
+             data.wrongCount is number &&
+             data.wrongCount >= 0 &&
+             data.wrongCount <= 100000 &&
+             data.nextReviewAt is number &&
+             data.nextReviewAt >= 0 &&
+             data.lastReviewedAt is number &&
+             data.lastReviewedAt >= 0;
+    }
+
+    function isValidCustomVocab(wordId) {
+      let data = request.resource.data;
+      return wordId is string &&
+             wordId.size() > 0 &&
+             wordId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'word', 'ipa', 'pos', 'meaningVi',
+               'exampleEn', 'exampleVi', 'tier', 'topic',
+               'isCustom', 'createdAt'
+             ]) &&
+             hasRequiredFields(['word', 'meaningVi', 'tier', 'createdAt']) &&
+             isValidOptionalId(wordId) &&
+             data.word is string &&
+             data.word.size() > 0 &&
+             data.word.size() <= 120 &&
+             isValidOptionalNullableString('ipa', 0, 120) &&
+             isValidOptionalNullableString('pos', 0, 40) &&
+             data.meaningVi is string &&
+             data.meaningVi.size() > 0 &&
+             data.meaningVi.size() <= 300 &&
+             isValidOptionalNullableString('exampleEn', 0, 500) &&
+             isValidOptionalNullableString('exampleVi', 0, 500) &&
+             data.tier in [450, 600, 750, 900] &&
+             isValidOptionalNullableString('topic', 0, 80) &&
+             (!('isCustom' in data) || data.isCustom is bool) &&
+             data.createdAt is number &&
+             data.createdAt >= 0;
+    }
+
+    function isValidListeningSession(sessionId) {
+      let data = request.resource.data;
+      return sessionId is string &&
+             sessionId.size() > 0 &&
+             sessionId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'mode', 'title', 'drillId',
+               'score', 'total', 'notes', 'createdAt'
+             ]) &&
+             hasRequiredFields(['mode', 'title', 'notes', 'createdAt']) &&
+             isValidOptionalId(sessionId) &&
+             data.mode in ['drill', 'mp3_lab'] &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 200 &&
+             isValidOptionalNullableString('drillId', 1, 128) &&
+             (!('score' in data) ||
+              data.score == null ||
+              (data.score is number && data.score >= 0 && data.score <= 200)) &&
+             (!('total' in data) ||
+              data.total == null ||
+              (data.total is number &&
+               data.total > 0 &&
+               data.total <= 200 &&
+               (!('score' in data) || data.score == null || data.score <= data.total))) &&
+             data.notes is string &&
+             data.notes.size() <= 20000 &&
+             data.createdAt is number &&
+             data.createdAt >= 0;
+    }
+
+    function isValidSkillScore(scoreMap) {
+      return scoreMap is map &&
+             scoreMap.keys().hasAll(['correct', 'total']) &&
+             scoreMap.keys().hasOnly(['correct', 'total']) &&
+             scoreMap.correct is number &&
+             scoreMap.correct >= 0 &&
+             scoreMap.correct <= 200 &&
+             scoreMap.total is number &&
+             scoreMap.total >= 0 &&
+             scoreMap.total <= 200 &&
+             scoreMap.correct <= scoreMap.total;
+    }
+
+    function isValidSkillScoresMap(skills) {
+      return skills is map &&
+             skills.keys().hasOnly(['listening', 'grammar', 'vocabulary', 'reading']) &&
+             (!('listening' in skills) || isValidSkillScore(skills.listening)) &&
+             (!('grammar' in skills) || isValidSkillScore(skills.grammar)) &&
+             (!('vocabulary' in skills) || isValidSkillScore(skills.vocabulary)) &&
+             (!('reading' in skills) || isValidSkillScore(skills.reading));
+    }
+
+    function isValidDiagnosticReport(report) {
+      return report is map &&
+             report.keys().hasAll([
+               'estimatedScore', 'overallSummary', 'strengths',
+               'weaknesses', 'studyPlan', 'recommendedTier', 'recommendedFocus'
+             ]) &&
+             report.keys().hasOnly([
+               'estimatedScore', 'overallSummary', 'strengths',
+               'weaknesses', 'studyPlan', 'recommendedTier', 'recommendedFocus'
+             ]) &&
+             report.estimatedScore is number &&
+             report.estimatedScore >= 0 &&
+             report.estimatedScore <= 990 &&
+             report.overallSummary is string &&
+             report.overallSummary.size() <= 5000 &&
+             isValidStringList20(report.strengths, 300) &&
+             isValidStringList20(report.weaknesses, 300) &&
+             isValidList(report.studyPlan, 12) &&
+             report.recommendedTier in [450, 600, 750, 900] &&
+             report.recommendedFocus in ['listening', 'grammar', 'vocabulary', 'reading'];
+    }
+
+    function isValidToeicDiagnostic(testId) {
+      let data = request.resource.data;
+      return testId is string &&
+             testId.size() > 0 &&
+             testId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'targetScore', 'testSource', 'estimatedScore',
+               'skillScores', 'totalCorrect', 'totalQuestions',
+               'missedItems', 'aiReport', 'aiStatus', 'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'targetScore', 'testSource', 'estimatedScore',
+               'aiStatus', 'createdAt'
+             ]) &&
+             isValidOptionalId(testId) &&
+             data.targetScore is number &&
+             data.targetScore >= 450 &&
+             data.targetScore <= 990 &&
+             data.testSource in ['baseline', 'generated'] &&
+             data.estimatedScore is number &&
+             data.estimatedScore >= 0 &&
+             data.estimatedScore <= 990 &&
+             (!('skillScores' in data) || isValidSkillScoresMap(data.skillScores)) &&
+             (!('totalCorrect' in data) ||
+              (data.totalCorrect is number && data.totalCorrect >= 0 && data.totalCorrect <= 200)) &&
+             (!('totalQuestions' in data) ||
+              (data.totalQuestions is number && data.totalQuestions > 0 && data.totalQuestions <= 200)) &&
+             (!('totalCorrect' in data) || !('totalQuestions' in data) ||
+              data.totalCorrect <= data.totalQuestions) &&
+             (!('missedItems' in data) || isValidList(data.missedItems, 50)) &&
+             (!('aiReport' in data) || data.aiReport == null || isValidDiagnosticReport(data.aiReport)) &&
+             data.aiStatus in ['pending', 'ready', 'failed'] &&
+             data.createdAt is number &&
+             data.createdAt >= 0;
+    }
+
+    function isValidDiagnosticStatusTransition() {
+      let prev = resource.data.aiStatus;
+      let next = request.resource.data.aiStatus;
+      return (prev == 'pending' && next in ['pending', 'ready', 'failed']) ||
+             (prev == 'failed' && next in ['pending', 'ready', 'failed']) ||
+             (prev == 'ready' && next in ['ready', 'pending']);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Allowlist: Owner manages all entries; signed-in users may check ONLY their own entry.
+    match /allowlist/{emailLower} {
+      allow get: if isOwner() || (isSignedIn() && authEmail() == emailLower);
+      allow list: if isOwner();
+      allow create: if isOwner() && isValidAllowlistEntry(emailLower);
+      allow update: if isOwner() && isValidAllowlistEntry(emailLower) &&
+                    areImmutableFieldsUnchanged(['email']);
+      allow delete: if isOwner();
+    }
+
+    // User Profiles & Strictly Isolated Per-User Subcollections
+    match /users/{uid} {
+      allow read: if isAuthorizedUser(uid);
+      allow create: if isAuthorizedUser(uid) &&
+                    uidUnchanged() &&
+                    isValidUserProfile(uid);
+      allow update: if isAuthorizedUser(uid) &&
+                    uidNotModified() &&
+                    isValidUserProfile(uid) &&
+                    areImmutableFieldsUnchanged(['uid', 'email', 'createdAt']);
+      allow delete: if false;
+
+      match /notes/{noteId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidNote(noteId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidNote(noteId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /events/{eventId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidCalendarEvent(eventId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidCalendarEvent(eventId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /vocabProgress/{wordId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidVocabProgress(wordId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidVocabProgress(wordId) &&
+                      areImmutableFieldsUnchanged(['wordId']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /customVocab/{wordId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidCustomVocab(wordId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidCustomVocab(wordId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /listeningSessions/{sessionId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidListeningSession(sessionId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidListeningSession(sessionId) &&
+                      areImmutableFieldsUnchanged(['mode', 'createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /toeicDiagnostics/{testId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidToeicDiagnostic(testId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidToeicDiagnostic(testId) &&
+                      areImmutableFieldsUnchanged(['targetScore', 'testSource', 'createdAt']) &&
+                      isValidDiagnosticStatusTransition();
+        allow delete: if isAuthorizedUser(uid);
+      }
+    }
+  }
+}
