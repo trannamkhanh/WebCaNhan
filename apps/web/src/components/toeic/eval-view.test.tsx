@@ -1007,6 +1007,15 @@ describe("EvalView", () => {
       screen.queryByRole("button", { name: /Nộp bài ngay/i })
     ).toBeNull();
 
+    // Open confirm banner again and verify "Câu tiếp theo" dismisses confirmSubmitOpen cleanly
+    fireEvent.click(
+      screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+    );
+    expect(screen.getByRole("button", { name: /Nộp bài ngay/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Câu tiếp theo/i }));
+    expect(screen.queryByRole("button", { name: /Nộp bài ngay/i })).toBeNull();
+    expect(screen.getByText(/Câu 2\/20/i)).toBeTruthy();
+
     // Advance fake timers past 15:00 across multiple ticks -> auto-submit fires EXACTLY ONCE!
     await act(async () => {
       await vi.advanceTimersByTimeAsync(910_000);
@@ -1301,6 +1310,14 @@ describe("EvalView", () => {
       });
       const audioEl = container.querySelector("audio") as HTMLAudioElement | null;
       expect(audioEl?.getAttribute("src")).toBe("blob:nook-eval-audio-1");
+      const q1AudioPauseSpy = vi.spyOn(audioEl as HTMLAudioElement, "pause");
+
+      // Switching to Q2 via "Câu tiếp theo" must pause the outgoing Q1 <audio> element
+      fireEvent.click(screen.getByRole("button", { name: /Câu tiếp theo/i }));
+      expect(q1AudioPauseSpy).toHaveBeenCalled();
+
+      // Switch back to Q1 and verify AU fallback -> Web Speech
+      fireEvent.click(screen.getByRole("button", { name: /Câu trước/i }));
 
       // Switch accent to AU -> /api/toeic/tts returns 429 -> gracefully falls back to Web Speech
       fireEvent.click(screen.getByRole("button", { name: /^AU/i }));
@@ -1315,8 +1332,23 @@ describe("EvalView", () => {
       expect(utt.lang).toBe("en-AU");
       expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
 
-      // Unmount revokes cached Blob URLs & cancels playback
+      // Re-select cached UK audio so <audio> is mounted when unmount runs -> must pause on unmount
+      fireEvent.click(screen.getByRole("button", { name: /^UK/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      });
+      const mountedAudioBeforeUnmount = container.querySelector(
+        "audio"
+      ) as HTMLAudioElement | null;
+      expect(mountedAudioBeforeUnmount).toBeTruthy();
+      const unmountAudioPauseSpy = vi.spyOn(
+        mountedAudioBeforeUnmount as HTMLAudioElement,
+        "pause"
+      );
+
+      // Unmount revokes cached Blob URLs, pauses mounted <audio>, & cancels playback
       unmount();
+      expect(unmountAudioPauseSpy).toHaveBeenCalled();
       expect(URL.revokeObjectURL).toHaveBeenCalledWith(
         "blob:nook-eval-audio-1"
       );
@@ -1380,5 +1412,91 @@ describe("EvalView", () => {
           .SpeechSynthesisUtterance;
       }
     }
+  });
+
+  it("releases submit lock before background /api/toeic/analyze finishes so starting and submitting a second test works immediately", async () => {
+    let resolveFirstAnalyze!: (res: Response) => void;
+    let resolveSecondAnalyze!: (res: Response) => void;
+    let analyzeCalls = 0;
+
+    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/analyze") {
+        analyzeCalls += 1;
+        if (analyzeCalls === 1) {
+          return new Promise<Response>((resolve) => {
+            resolveFirstAnalyze = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          resolveSecondAnalyze = resolve;
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    render(<EvalView />);
+
+    await act(async () => {
+      firestoreMocks.diagnosticsNext?.({ docs: [] });
+      firestoreMocks.mistakesNext?.({ docs: [] });
+    });
+
+    // 1) Start and submit first baseline test -> /api/toeic/analyze stays pending
+    fireEvent.click(
+      screen.getByRole("button", { name: /Làm bài kiểm tra/i })
+    );
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+      );
+    });
+
+    await waitFor(() => {
+      expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+      expect(analyzeCalls).toBe(1);
+    });
+
+    // 2) Immediately start a second test while first /api/toeic/analyze is still pending
+    fireEvent.click(
+      screen.getByRole("button", { name: /Làm bài kiểm tra/i })
+    );
+    const secondSubmitBtn = screen.getByRole("button", {
+      name: /Nộp bài & xem kết quả/i,
+    }) as HTMLButtonElement;
+    expect(secondSubmitBtn.disabled).toBe(false);
+
+    // 3) Resolve first analyze while second test runner is open/submitting -> must NOT lock or clobber second submission
+    await act(async () => {
+      fireEvent.click(secondSubmitBtn);
+      resolveFirstAnalyze(
+        new Response(
+          JSON.stringify({
+            report: makeAiReport({ overallSummary: "Báo cáo lần 1." }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    });
+
+    await waitFor(() => {
+      expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(2);
+      expect(analyzeCalls).toBe(2);
+    });
+
+    await act(async () => {
+      resolveSecondAnalyze(
+        new Response(
+          JSON.stringify({
+            report: makeAiReport({ overallSummary: "Báo cáo lần 2." }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByText("Báo cáo lần 2.")).toBeTruthy();
+    });
   });
 });

@@ -898,6 +898,7 @@ export function EvalView({
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [submittingTest, setSubmittingTest] = useState(false);
   const submittingRef = useRef(false);
+  const submitSeqRef = useRef(0);
   const autoSubmitHandledRef = useRef(false);
 
   // Audio & multi-accent TTS playback inside runner
@@ -912,6 +913,8 @@ export function EvalView({
     Record<string, ToeicAccent>
   >({});
   const [playbackRate, setPlaybackRate] = useState<number>(1.0);
+  const playbackRateRef = useRef<number>(playbackRate);
+  playbackRateRef.current = playbackRate;
   const [synthesizingQuestionId, setSynthesizingQuestionId] = useState<
     string | null
   >(null);
@@ -942,6 +945,26 @@ export function EvalView({
       audioCacheRef.current = createToeicAudioCache();
     }
     return audioCacheRef.current;
+  }, []);
+
+  const runnerAudioRefCallback = useCallback((el: HTMLAudioElement | null) => {
+    const prevEl = runnerAudioRef.current;
+    if (prevEl && prevEl !== el) {
+      try {
+        prevEl.pause();
+        prevEl.currentTime = 0;
+      } catch {
+        // Ignore audio reset errors on detach/teardown.
+      }
+    }
+    runnerAudioRef.current = el;
+    if (el) {
+      try {
+        el.playbackRate = playbackRateRef.current;
+      } catch {
+        // Ignore unsupported rate assignment in test environments.
+      }
+    }
   }, []);
 
   const stopAllPlayback = useCallback((revokeCache = false) => {
@@ -1231,7 +1254,9 @@ export function EvalView({
       options?: StartSessionOptions
     ) => {
       stopAllPlayback(true);
+      submitSeqRef.current += 1;
       submittingRef.current = false;
+      setSubmittingTest(false);
       autoSubmitHandledRef.current = false;
 
       const isTimed = Boolean(options?.timedMode);
@@ -1803,8 +1828,9 @@ export function EvalView({
   const submitTest = useCallback(async () => {
     if (submittingRef.current || activeQuestions.length === 0) return;
 
-      submittingRef.current = true;
-      autoSubmitHandledRef.current = true;
+    const submitSeq = ++submitSeqRef.current;
+    submittingRef.current = true;
+    autoSubmitHandledRef.current = true;
       stopAllPlayback(true);
       setConfirmSubmitOpen(false);
       setSubmittingTest(true);
@@ -2000,6 +2026,14 @@ export function EvalView({
           setRunnerOpen(false);
         }
 
+        // Release runner submit lock immediately after closing the runner, before background analysis.
+        if (submitSeqRef.current === submitSeq) {
+          submittingRef.current = false;
+          if (mountedRef.current) {
+            setSubmittingTest(false);
+          }
+        }
+
         // Non-blocking auto-capture into Sổ lỗi sai right after DiagnosticRecord save succeeds
         void captureDiagnosticMistakes(
           uid,
@@ -2015,9 +2049,11 @@ export function EvalView({
 
         await runRemoteAnalysis(uid, recordId, targetScore, graded, previousScore);
       } finally {
-        submittingRef.current = false;
-        if (mountedRef.current) {
-          setSubmittingTest(false);
+        if (submitSeqRef.current === submitSeq) {
+          submittingRef.current = false;
+          if (mountedRef.current) {
+            setSubmittingTest(false);
+          }
         }
       }
     },
@@ -2111,20 +2147,34 @@ export function EvalView({
     timedMode,
   ]);
 
+  const navigateToQuestion = useCallback(
+    (nextIndex: number) => {
+      stopAllPlayback(false);
+      setCurrentIndex(nextIndex);
+      setRunnerAudioError(false);
+      setShowRunnerScript(false);
+      setSpeechWarning(null);
+      setTtsNotice(null);
+      setConfirmSubmitOpen(false);
+    },
+    [stopAllPlayback]
+  );
+
   const handleReviewRemainingQuestions = useCallback(() => {
-    setConfirmSubmitOpen(false);
     const firstFlagIdx = activeQuestions.findIndex((q) => flaggedIds.has(q.id));
     if (firstFlagIdx >= 0) {
-      setCurrentIndex(firstFlagIdx);
+      navigateToQuestion(firstFlagIdx);
       return;
     }
     const firstUnansweredIdx = activeQuestions.findIndex(
       (q) => typeof answers[q.id] !== "number"
     );
     if (firstUnansweredIdx >= 0) {
-      setCurrentIndex(firstUnansweredIdx);
+      navigateToQuestion(firstUnansweredIdx);
+      return;
     }
-  }, [activeQuestions, answers, flaggedIds]);
+    setConfirmSubmitOpen(false);
+  }, [activeQuestions, answers, flaggedIds, navigateToQuestion]);
 
   const toggleFlagQuestion = useCallback((questionId: string) => {
     setFlaggedIds((prev) => {
@@ -2554,14 +2604,7 @@ export function EvalView({
           currentIndex={currentIndex}
           answers={answers}
           flaggedIds={flaggedIds}
-          onSelectIndex={(idx) => {
-            setCurrentIndex(idx);
-            setRunnerAudioError(false);
-            setShowRunnerScript(false);
-            setSpeechWarning(null);
-            setTtsNotice(null);
-            setConfirmSubmitOpen(false);
-          }}
+          onSelectIndex={navigateToQuestion}
         />
 
         {/* Active Question Card */}
@@ -2606,7 +2649,7 @@ export function EvalView({
                     <span>Nghe đoạn hội thoại / câu hỏi mẫu</span>
                   </div>
                   <audio
-                    ref={runnerAudioRef}
+                    ref={runnerAudioRefCallback}
                     key={question.id}
                     controls
                     preload="metadata"
@@ -2728,7 +2771,7 @@ export function EvalView({
 
                   {activeSynthUrl && (
                     <audio
-                      ref={runnerAudioRef}
+                      ref={runnerAudioRefCallback}
                       key={`${question.id}:${activeSynthUrl}`}
                       controls
                       src={activeSynthUrl}
@@ -2862,13 +2905,7 @@ export function EvalView({
               <button
                 type="button"
                 disabled={currentIndex === 0}
-                onClick={() => {
-                  setCurrentIndex((prev) => Math.max(0, prev - 1));
-                  setRunnerAudioError(false);
-                  setShowRunnerScript(false);
-                  setSpeechWarning(null);
-                  setTtsNotice(null);
-                }}
+                onClick={() => navigateToQuestion(Math.max(0, currentIndex - 1))}
                 className="ui-btn-outline h-9 px-3 text-xs"
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={1.7} />
@@ -2877,15 +2914,11 @@ export function EvalView({
               <button
                 type="button"
                 disabled={isLastQuestion}
-                onClick={() => {
-                  setCurrentIndex((prev) =>
-                    Math.min(activeQuestions.length - 1, prev + 1)
-                  );
-                  setRunnerAudioError(false);
-                  setShowRunnerScript(false);
-                  setSpeechWarning(null);
-                  setTtsNotice(null);
-                }}
+                onClick={() =>
+                  navigateToQuestion(
+                    Math.min(activeQuestions.length - 1, currentIndex + 1)
+                  )
+                }
                 className="ui-btn-outline h-9 px-3 text-xs"
               >
                 <span>Câu tiếp theo</span>
