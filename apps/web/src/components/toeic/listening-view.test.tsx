@@ -1,6 +1,15 @@
 import React from "react";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { buildMistakeId } from "@/lib/toeic/mistakes";
+import type { ToeicMistakeDoc } from "@/types/domain";
 import { ListeningView } from "./listening-view";
 
 const authState = vi.hoisted(() => ({
@@ -16,6 +25,20 @@ const firestoreMocks = vi.hoisted(() => ({
   unsub: vi.fn(),
   setDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   deleteDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  getDoc: vi.fn<
+    (ref: { path: string; id: string }) => Promise<{
+      exists: () => boolean;
+      data: () => Record<string, unknown> | undefined;
+    }>
+  >(async () => ({
+    exists: () => false,
+    data: () => undefined,
+  })),
+  batches: [] as Array<{
+    writes: Array<{ path: string; payload: Record<string, unknown> }>;
+    committed: boolean;
+  }>,
+  batchCommitError: null as Error | null,
 }));
 
 vi.mock("@/components/auth/auth-provider", () => ({
@@ -67,6 +90,25 @@ vi.mock("firebase/firestore", () => ({
   },
   setDoc: (...args: unknown[]) => firestoreMocks.setDoc(...args),
   deleteDoc: (...args: unknown[]) => firestoreMocks.deleteDoc(...args),
+  getDoc: (ref: { path: string; id: string }) => firestoreMocks.getDoc(ref),
+  writeBatch: () => {
+    const batchRecord = {
+      writes: [] as Array<{ path: string; payload: Record<string, unknown> }>,
+      committed: false,
+    };
+    firestoreMocks.batches.push(batchRecord);
+    return {
+      set: vi.fn((ref: { path: string }, payload: Record<string, unknown>) => {
+        batchRecord.writes.push({ path: ref.path, payload });
+      }),
+      commit: vi.fn(async () => {
+        if (firestoreMocks.batchCommitError) {
+          throw firestoreMocks.batchCommitError;
+        }
+        batchRecord.committed = true;
+      }),
+    };
+  },
 }));
 
 describe("ListeningView", () => {
@@ -81,6 +123,13 @@ describe("ListeningView", () => {
     firestoreMocks.unsub.mockClear();
     firestoreMocks.setDoc.mockClear();
     firestoreMocks.deleteDoc.mockClear();
+    firestoreMocks.getDoc.mockReset();
+    firestoreMocks.getDoc.mockImplementation(async () => ({
+      exists: () => false,
+      data: () => undefined,
+    }));
+    firestoreMocks.batches.length = 0;
+    firestoreMocks.batchCommitError = null;
 
     let urlCounter = 0;
     URL.createObjectURL = vi.fn(() => `blob:mock-audio-${++urlCounter}`);
@@ -389,5 +438,268 @@ describe("ListeningView", () => {
     });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByText(/Lưu kết quả thất bại/i)).toBeNull();
+  });
+
+  it("Mode A dictation grades input against hidden drill transcript without leaking it beforehand and resets cleanly", async () => {
+    render(<ListeningView />);
+    await act(async () => {
+      firestoreMocks.sessionsNext?.({ docs: [] });
+    });
+
+    // Hidden transcript invariant: spoken text is NOT in DOM before grading or opening transcript
+    expect(
+      screen.queryByText(/Where should I leave the signed delivery forms\?/i)
+    ).toBeNull();
+
+    // Expand Mode A dictation card
+    const dictationToggle = screen.getByRole("button", {
+      name: /Chép chính tả & chấm từng từ/i,
+    });
+    expect(dictationToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(dictationToggle);
+    expect(dictationToggle.getAttribute("aria-expanded")).toBe("true");
+
+    // Still MUST NOT reveal transcript before clicking "Chấm chính tả"
+    expect(
+      screen.queryByText(/Where should I leave the signed delivery forms\?/i)
+    ).toBeNull();
+
+    const dictationInput = screen.getByLabelText(
+      /Nội dung bạn nghe được/i
+    ) as HTMLTextAreaElement;
+    // Type transcript text WITHOUT "Speaker A:" / "Speaker B:" prefixes, with 1 substitution and 1 missing word
+    fireEvent.change(dictationInput, {
+      target: {
+        value:
+          "Question one. Where should I put the delivery forms? Question two. When does the new marketing intern start? Question three. Would you like me to reserve the corner conference room?",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Chấm chính tả$/i }));
+
+    expect(screen.getByText(/Đúng 29\/31 từ · 94%/i)).toBeTruthy();
+    expect(screen.getByText(/Từ cần nghe lại:/i)).toBeTruthy();
+    expect(screen.getAllByText("leave").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("signed").length).toBeGreaterThanOrEqual(1);
+
+    // Retry dictation ("Thử lại") clears input, diff, and hides transcript again
+    fireEvent.click(screen.getByRole("button", { name: /Thử lại/i }));
+    expect(dictationInput.value).toBe("");
+    expect(screen.queryByText(/Đúng 29\/31 từ/i)).toBeNull();
+    expect(screen.queryByText(/signed/i)).toBeNull();
+
+    // Grade again, then switch drills -> cleanly resets dictation input & result
+    fireEvent.change(dictationInput, {
+      target: {
+        value:
+          "Question one. Where should I leave the signed delivery forms? Question two. When does the new marketing intern start? Question three. Would you like me to reserve the corner conference room?",
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /^Chấm chính tả$/i }));
+    expect(screen.getByText(/Đúng 31\/31 từ · 100%/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Hỏi đáp gián tiếp/i }));
+    expect(dictationInput.value).toBe("");
+    expect(screen.queryByText(/Đúng 31\/31 từ/i)).toBeNull();
+    expect(
+      screen.queryByText(/Who is picking up our visitor/i)
+    ).toBeNull();
+  });
+
+  it("Mode A captures missed questions into toeicMistakes preserving createdAt and never blocking score save", async () => {
+    const existingCreatedAt = 1_700_000_000_000;
+    const expectedMistakeId = buildMistakeId(
+      "listening",
+      "d1-q1",
+      "Câu hỏi 1: Chọn câu phản hồi tự nhiên và chính xác nhất cho câu vừa nghe."
+    );
+
+    firestoreMocks.getDoc.mockImplementationOnce(async () => ({
+      exists: () => true,
+      data: () => ({
+        id: expectedMistakeId,
+        source: "listening",
+        skill: "listening",
+        subtopic: "Part 2 — Hỏi đáp nhanh: Lịch họp & Lễ tân",
+        prompt:
+          "Câu hỏi 1: Chọn câu phản hồi tự nhiên và chính xác nhất cho câu vừa nghe.",
+        passage: null,
+        audioUrl: "/audio/drill-1.mp3",
+        audioScript: "Speaker A: ...",
+        accent: "US",
+        options: [
+          "Please place them in the blue tray at reception.",
+          "Yes, we deliver office supplies every Tuesday.",
+          "Sign up before four o'clock this afternoon.",
+          "No, I haven't read the meeting form yet.",
+        ],
+        correctIndex: 0,
+        lastChosenIndex: 2,
+        explanationVi: "Explanation",
+        status: "mastered",
+        correctStreak: 3,
+        wrongCount: 2,
+        nextReviewAt: existingCreatedAt + 10_000,
+        lastReviewedAt: existingCreatedAt,
+        createdAt: existingCreatedAt,
+        updatedAt: existingCreatedAt,
+      }),
+    }));
+
+    render(<ListeningView />);
+    await act(async () => {
+      firestoreMocks.sessionsNext?.({ docs: [] });
+    });
+
+    // Miss question 1 (pick index 1), get questions 2 & 3 right
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Yes, we deliver office supplies every Tuesday\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+
+    expect(screen.getByText(/Đã lưu điểm 2\/3 vào lịch sử\./i)).toBeTruthy();
+
+    await waitFor(() => {
+      expect(firestoreMocks.batches).toHaveLength(1);
+    });
+
+    expect(firestoreMocks.getDoc).toHaveBeenCalledTimes(1);
+    expect(firestoreMocks.batches[0].committed).toBe(true);
+    expect(firestoreMocks.batches[0].writes).toHaveLength(1);
+    expect(firestoreMocks.batches[0].writes[0].path).toBe(
+      `users/user-1/toeicMistakes/${expectedMistakeId}`
+    );
+    expect(firestoreMocks.batches[0].writes[0].payload).toMatchObject({
+      id: expectedMistakeId,
+      source: "listening",
+      skill: "listening",
+      audioUrl: "/audio/drill-1.mp3",
+      lastChosenIndex: 1,
+      wrongCount: 3,
+      correctStreak: 0,
+      status: "learning",
+      createdAt: existingCreatedAt,
+    });
+
+    // Non-blocking failure check: even if getDoc & writeBatch fail on retry, score save still succeeds
+    firestoreMocks.getDoc.mockRejectedValueOnce(new Error("permission-denied"));
+    firestoreMocks.batchCommitError = new Error("network-down");
+
+    fireEvent.click(screen.getByRole("button", { name: /Làm lại/i }));
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Yes, we deliver office supplies every Tuesday\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+
+    expect(screen.getByText(/Đã lưu điểm 2\/3 vào lịch sử\./i)).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("Mode A invokes onRecordDemoMistakes in Demo Mode without touching Firestore", async () => {
+    authState.isDemoMode = true;
+    const onRecordDemoMistakes = vi.fn<(mistakes: ToeicMistakeDoc[]) => void>();
+    render(<ListeningView onRecordDemoMistakes={onRecordDemoMistakes} />);
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Yes, we deliver office supplies every Tuesday\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+
+    expect(firestoreMocks.setDoc).not.toHaveBeenCalled();
+    expect(firestoreMocks.batches).toHaveLength(0);
+    expect(onRecordDemoMistakes).toHaveBeenCalledTimes(1);
+    const [recorded] = onRecordDemoMistakes.mock.calls[0];
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]).toMatchObject({
+      source: "listening",
+      skill: "listening",
+      lastChosenIndex: 1,
+      wrongCount: 1,
+      audioUrl: "/audio/drill-1.mp3",
+    });
+  });
+
+  it("Mode B MP3 Lab grades against pasted reference transcript and appends concise summary into notes within MAX_NOTES_LENGTH", async () => {
+    authState.isDemoMode = true;
+    render(<ListeningView />);
+
+    fireEvent.click(screen.getByRole("tab", { name: /Tự nạp MP3/i }));
+
+    const noteBody = screen.getByLabelText(
+      "Nội dung ghi chép"
+    ) as HTMLTextAreaElement;
+    fireEvent.change(noteBody, {
+      target: { value: "We need to relocate to Room 304." },
+    });
+
+    const labToggle = screen.getByRole("button", {
+      name: /Chấm chính tả với bản chép mẫu/i,
+    });
+    expect(labToggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(labToggle);
+    expect(labToggle.getAttribute("aria-expanded")).toBe("true");
+
+    const refTextarea = screen.getByLabelText(
+      /Bản chép mẫu tiếng Anh/i
+    ) as HTMLTextAreaElement;
+    fireEvent.change(refTextarea, {
+      target: { value: "We need to relocate to Conference Room 304." },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Chấm chính tả$/i }));
+    expect(screen.getByText(/Đúng 7\/8 từ · 88%/i)).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Chèn kết quả vào ghi chú/i })
+    );
+    expect(noteBody.value).toContain("We need to relocate to Room 304.");
+    expect(noteBody.value).toContain("Kết quả chép chính tả: 88%");
+    expect(noteBody.value).toContain("Conference");
+
+    // Verify MAX_NOTES_LENGTH (20,000) clamping when notes are near limit
+    fireEvent.change(noteBody, { target: { value: "x".repeat(19_990) } });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Chèn kết quả vào ghi chú/i })
+    );
+    expect(noteBody.value.length).toBeLessThanOrEqual(20_000);
   });
 });

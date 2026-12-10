@@ -19,7 +19,9 @@ import {
   History,
   Loader2,
   Pause,
+  PenLine,
   Play,
+  Plus,
   Repeat,
   RotateCcw,
   RotateCw,
@@ -33,6 +35,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   onSnapshot,
   orderBy,
   query,
@@ -46,7 +49,26 @@ import {
   formatAudioTime,
   validateLoopRange,
 } from "@/lib/toeic/ab-loop";
-import type { ListeningDrill, ListeningSessionDoc } from "@/types/domain";
+import {
+  MAX_DICTATION_TOKENS,
+  gradeDictation,
+  type DictationGradeResult,
+} from "@/lib/toeic/dictation";
+import {
+  buildMistakeFromListeningQuestion,
+  buildMistakeId,
+  upsertMistakesToFirestore,
+} from "@/lib/toeic/mistakes";
+import type {
+  ListeningDrill,
+  ListeningQuestion,
+  ListeningSessionDoc,
+  ToeicMistakeDoc,
+} from "@/types/domain";
+
+export interface ListeningViewProps {
+  onRecordDemoMistakes?: (mistakes: ToeicMistakeDoc[]) => void;
+}
 
 type ListeningMode = "drill" | "mp3_lab";
 type PartFilter = "all" | 2 | 3 | 4;
@@ -145,9 +167,229 @@ function normalizeSessionSnapshot(
   };
 }
 
-export function ListeningView() {
+function joinDrillTranscriptSpeech(drill: ListeningDrill): string {
+  return drill.transcript
+    .map((line) => line.text.trim())
+    .filter(Boolean)
+    .join(" ");
+}
+
+function formatLabDictationNoteSummary(result: DictationGradeResult): string {
+  const base = `Kết quả chép chính tả: ${result.accuracyPercent}% (${result.correctCount}/${result.totalExpected} từ`;
+  if (result.missedWords.length === 0) {
+    return `${base})`;
+  }
+  const preview = result.missedWords.slice(0, 10).join(", ");
+  const overflow = result.missedWords.length > 10 ? ", ..." : "";
+  return `${base}, thiếu: ${preview}${overflow})`;
+}
+
+function appendSummaryToNotes(currentNotes: string, summary: string): string {
+  const trimmedSummary = summary.trim();
+  if (!trimmedSummary) {
+    return currentNotes.slice(0, MAX_NOTES_LENGTH);
+  }
+  if (!currentNotes.trim()) {
+    return trimmedSummary.slice(0, MAX_NOTES_LENGTH);
+  }
+  const separator = currentNotes.endsWith("\n") ? "\n" : "\n\n";
+  return `${currentNotes}${separator}${trimmedSummary}`.slice(
+    0,
+    MAX_NOTES_LENGTH
+  );
+}
+
+function DictationResultPanel({
+  result,
+  action,
+}: {
+  result: DictationGradeResult;
+  action?: React.ReactNode;
+}) {
+  const visibleMissedWords = result.missedWords.slice(0, 24);
+  const hiddenMissedCount = Math.max(
+    0,
+    result.missedWords.length - visibleMissedWords.length
+  );
+
+  return (
+    <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/35 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className="tabular-nums rounded-md border px-2.5 py-1 text-xs font-semibold"
+            style={
+              result.accuracyPercent >= 80
+                ? {
+                    color: "var(--status-ok)",
+                    backgroundColor: "var(--status-ok-bg)",
+                    borderColor: "var(--status-ok-border)",
+                  }
+                : result.accuracyPercent >= 50
+                  ? {
+                      color: "var(--status-warn)",
+                      backgroundColor: "var(--status-warn-bg)",
+                      borderColor: "var(--status-warn-border)",
+                    }
+                  : {
+                      color: "var(--status-err)",
+                      backgroundColor: "var(--status-err-bg)",
+                      borderColor: "var(--status-err-border)",
+                    }
+            }
+          >
+            Đúng {result.correctCount}/{result.totalExpected} từ ·{" "}
+            {result.accuracyPercent}%
+          </span>
+
+          <span className="tabular-nums text-[11px] text-[var(--text-muted)]">
+            Sai: {result.wrongCount} · Thiếu: {result.missingCount} · Dư:{" "}
+            {result.extraCount}
+          </span>
+        </div>
+
+        {action}
+      </div>
+
+      {result.truncated && (
+        <p className="text-[11px] text-[var(--status-warn)]">
+          Đã giới hạn chấm {MAX_DICTATION_TOKENS} từ đầu tiên để giữ tốc độ ổn định.
+        </p>
+      )}
+
+      {result.tokens.length === 0 ? (
+        <p className="text-xs text-[var(--text-muted)]">
+          Chưa có từ tiếng Anh nào để đối chiếu.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3">
+          {result.tokens.map((token, idx) => {
+            if (token.status === "correct") {
+              return (
+                <span
+                  key={idx}
+                  data-status="correct"
+                  className="inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-medium"
+                  style={{
+                    color: "var(--status-ok)",
+                    backgroundColor: "var(--status-ok-bg)",
+                    borderColor: "var(--status-ok-border)",
+                  }}
+                >
+                  {token.expected}
+                </span>
+              );
+            }
+
+            if (token.status === "wrong") {
+              return (
+                <span
+                  key={idx}
+                  data-status="wrong"
+                  className="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-xs"
+                  style={{
+                    color: "var(--status-err)",
+                    backgroundColor: "var(--status-err-bg)",
+                    borderColor: "var(--status-err-border)",
+                  }}
+                >
+                  <span className="line-through opacity-80">{token.actual}</span>
+                  <span aria-hidden="true">→</span>
+                  <span className="font-semibold">{token.expected}</span>
+                </span>
+              );
+            }
+
+            if (token.status === "missing") {
+              return (
+                <span
+                  key={idx}
+                  data-status="missing"
+                  className="inline-flex items-center rounded border px-1.5 py-0.5 text-xs font-medium underline decoration-dotted underline-offset-2"
+                  style={{
+                    color: "var(--status-warn)",
+                    backgroundColor: "var(--status-warn-bg)",
+                    borderColor: "var(--status-warn-border)",
+                  }}
+                >
+                  {token.expected}
+                </span>
+              );
+            }
+
+            return (
+              <span
+                key={idx}
+                data-status="extra"
+                className="inline-flex items-center rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-xs text-[var(--text-subtle)] line-through"
+              >
+                {token.actual}
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--text-subtle)]">
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: "var(--status-ok)" }}
+          />
+          Đúng
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: "var(--status-err)" }}
+          />
+          Sai (gõ → chuẩn)
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: "var(--status-warn)" }}
+          />
+          Thiếu
+        </span>
+        <span className="inline-flex items-center gap-1">
+          <span className="h-2 w-2 rounded-full bg-[var(--text-subtle)]" />
+          Dư
+        </span>
+      </div>
+
+      {visibleMissedWords.length > 0 && (
+        <div className="space-y-1.5">
+          <p className="text-[11px] font-medium text-[var(--text-muted)]">
+            Từ cần nghe lại:
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {visibleMissedWords.map((word, index) => (
+              <span
+                key={`${word}-${index}`}
+                className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]"
+              >
+                {word}
+              </span>
+            ))}
+            {hiddenMissedCount > 0 && (
+              <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                +{hiddenMissedCount} từ khác
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function ListeningView({
+  onRecordDemoMistakes,
+}: ListeningViewProps = {}) {
   const { user, isDemoMode } = useAuth();
   const mountedRef = useRef(true);
+  const demoMistakesRef = useRef<Map<string, ToeicMistakeDoc>>(new Map());
 
   const [activeMode, setActiveMode] = useState<ListeningMode>("drill");
   const [sessions, setSessions] = useState<ListeningSessionDoc[]>([]);
@@ -186,6 +428,11 @@ export function ListeningView() {
   const [drillSaveNotice, setDrillSaveNotice] = useState<string | null>(null);
   const [drillSaveFailed, setDrillSaveFailed] = useState(false);
 
+  const [showModeADictation, setShowModeADictation] = useState(false);
+  const [modeADictationInput, setModeADictationInput] = useState("");
+  const [modeADictationResult, setModeADictationResult] =
+    useState<DictationGradeResult | null>(null);
+
   // Mode B: Local MP3 Lab state
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const labAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -213,6 +460,11 @@ export function ListeningView() {
   const [savingNote, setSavingNote] = useState(false);
   const [noteSavedNotice, setNoteSavedNotice] = useState<string | null>(null);
 
+  const [showLabDictation, setShowLabDictation] = useState(false);
+  const [labReferenceText, setLabReferenceText] = useState("");
+  const [labDictationResult, setLabDictationResult] =
+    useState<DictationGradeResult | null>(null);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -226,6 +478,8 @@ export function ListeningView() {
 
   // Subscribe to user's listeningSessions collection
   useEffect(() => {
+    demoMistakesRef.current.clear();
+
     if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
       setLoadingSessions(false);
       setSessionsError(null);
@@ -347,6 +601,8 @@ export function ListeningView() {
     setSavingDrillScore(false);
     setDrillSaveNotice(null);
     setDrillSaveFailed(false);
+    setModeADictationInput("");
+    setModeADictationResult(null);
   }, [selectedDrill.id]);
 
   const handleChangePartFilter = (nextPart: PartFilter) => {
@@ -412,8 +668,124 @@ export function ListeningView() {
     [selectedAnswers, selectedDrill.questions]
   );
 
+  const captureDrillMistakes = useCallback(
+    async (
+      drill: ListeningDrill,
+      answersSnapshot: Record<string, number>,
+      attemptKey: string,
+      opId: number
+    ) => {
+      const missedQuestions: Array<{
+        question: ListeningQuestion;
+        chosenIndex: number;
+      }> = [];
+
+      for (const question of drill.questions) {
+        const chosenIndex = answersSnapshot[question.id];
+        if (
+          typeof chosenIndex === "number" &&
+          chosenIndex !== question.correctIndex
+        ) {
+          missedQuestions.push({ question, chosenIndex });
+        }
+      }
+
+      if (missedQuestions.length === 0) {
+        return;
+      }
+
+      const nowMs = Date.now();
+
+      if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+        const built = missedQuestions.map(({ question, chosenIndex }) => {
+          const mistakeId = buildMistakeId(
+            "listening",
+            question.id,
+            question.prompt
+          );
+          const existing = demoMistakesRef.current.get(mistakeId);
+          const nextDoc = buildMistakeFromListeningQuestion(
+            drill,
+            question,
+            chosenIndex,
+            existing,
+            nowMs
+          );
+          demoMistakesRef.current.set(mistakeId, nextDoc);
+          return nextDoc;
+        });
+
+        try {
+          onRecordDemoMistakes?.(built);
+        } catch {
+          // Mistake capture is strictly non-blocking
+        }
+        return;
+      }
+
+      try {
+        const db = getFirestoreDb();
+        const uid = user.uid;
+        const existingDocs = await Promise.all(
+          missedQuestions.map(async ({ question }) => {
+            const mistakeId = buildMistakeId(
+              "listening",
+              question.id,
+              question.prompt
+            );
+            try {
+              const snap = await getDoc(
+                doc(db, "users", uid, "toeicMistakes", mistakeId)
+              );
+              if (snap.exists()) {
+                const data = snap.data() as
+                  | Partial<ToeicMistakeDoc>
+                  | undefined;
+                if (data && typeof data.createdAt === "number") {
+                  return { ...data, id: mistakeId } as ToeicMistakeDoc;
+                }
+              }
+            } catch {
+              return undefined;
+            }
+            return undefined;
+          })
+        );
+
+        if (
+          !mountedRef.current ||
+          activeAttemptKeyRef.current !== attemptKey ||
+          persistOpIdRef.current !== opId
+        ) {
+          return;
+        }
+
+        const built = missedQuestions.map(
+          ({ question, chosenIndex }, index) =>
+            buildMistakeFromListeningQuestion(
+              drill,
+              question,
+              chosenIndex,
+              existingDocs[index],
+              nowMs
+            )
+        );
+        await upsertMistakesToFirestore(uid, built);
+      } catch {
+        // Mistake capture is strictly non-blocking and must never break score save
+      }
+    },
+    [isDemoMode, onRecordDemoMistakes, user?.uid]
+  );
+
   const persistDrillScore = useCallback(
-    async (drill: ListeningDrill, score: number, total: number, attemptKey: string) => {
+    async (
+      drill: ListeningDrill,
+      score: number,
+      total: number,
+      attemptKey: string,
+      answersSnapshot: Record<string, number>
+    ) => {
       if (activeAttemptKeyRef.current !== attemptKey) {
         return;
       }
@@ -440,7 +812,10 @@ export function ListeningView() {
 
       if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
         setSessions((prev) => [newSession, ...prev]);
-        setDrillSaveNotice(`Đã ghi nhận ${score}/${total} điểm trong phiên xem thử.`);
+        setDrillSaveNotice(
+          `Đã ghi nhận ${score}/${total} điểm trong phiên xem thử.`
+        );
+        void captureDrillMistakes(drill, answersSnapshot, attemptKey, opId);
         return;
       }
 
@@ -460,6 +835,7 @@ export function ListeningView() {
           return;
         }
         setDrillSaveNotice(`Đã lưu điểm ${score}/${total} vào lịch sử.`);
+        void captureDrillMistakes(drill, answersSnapshot, attemptKey, opId);
       } catch {
         if (
           !mountedRef.current ||
@@ -470,7 +846,9 @@ export function ListeningView() {
         }
         setDrillSaveFailed(true);
         setDrillSaveNotice(null);
-        setMutationError("Chưa thể lưu điểm bài nghe lúc này. Bạn có thể thử lưu lại.");
+        setMutationError(
+          "Chưa thể lưu điểm bài nghe lúc này. Bạn có thể thử lưu lại."
+        );
       } finally {
         if (
           mountedRef.current &&
@@ -481,7 +859,7 @@ export function ListeningView() {
         }
       }
     },
-    [isDemoMode, user?.uid]
+    [captureDrillMistakes, isDemoMode, user?.uid]
   );
 
   const handleChooseOption = (questionId: string, optionIndex: number) => {
@@ -503,7 +881,13 @@ export function ListeningView() {
         (acc, q) => (nextAnswers[q.id] === q.correctIndex ? acc + 1 : acc),
         0
       );
-      void persistDrillScore(selectedDrill, score, total, attemptKey);
+      void persistDrillScore(
+        selectedDrill,
+        score,
+        total,
+        attemptKey,
+        nextAnswers
+      );
     }
   };
 
@@ -521,10 +905,25 @@ export function ListeningView() {
     setDrillSaveNotice(null);
     setDrillSaveFailed(false);
     setMutationError(null);
+    setModeADictationInput("");
+    setModeADictationResult(null);
     if (drillAudioRef.current) {
       drillAudioRef.current.currentTime = 0;
       setDrillCurrentTime(0);
     }
+  };
+
+  const handleGradeModeADictation = () => {
+    if (!modeADictationInput.trim()) {
+      return;
+    }
+    const referenceText = joinDrillTranscriptSpeech(selectedDrill);
+    setModeADictationResult(gradeDictation(referenceText, modeADictationInput));
+  };
+
+  const handleResetModeADictation = () => {
+    setModeADictationInput("");
+    setModeADictationResult(null);
   };
 
   // Mode B: local file selection with strict URL.revokeObjectURL cleanup
@@ -803,6 +1202,7 @@ export function ListeningView() {
     setNoteBody(session.notes);
     setNoteFormError(null);
     setNoteSavedNotice(null);
+    setLabDictationResult(null);
   };
 
   const handleStartNewDictationNote = () => {
@@ -812,6 +1212,29 @@ export function ListeningView() {
     setNoteBody("");
     setNoteFormError(null);
     setNoteSavedNotice(null);
+    setLabDictationResult(null);
+  };
+
+  const handleGradeLabDictation = () => {
+    if (!labReferenceText.trim()) {
+      return;
+    }
+    setLabDictationResult(gradeDictation(labReferenceText, noteBody));
+  };
+
+  const handleResetLabDictation = () => {
+    setLabReferenceText("");
+    setLabDictationResult(null);
+  };
+
+  const handleInsertLabDictationIntoNotes = () => {
+    if (!labDictationResult) {
+      return;
+    }
+    const summary = formatLabDictationNoteSummary(labDictationResult);
+    setNoteBody((prev) => appendSummaryToNotes(prev, summary));
+    setNoteSavedNotice(null);
+    setNoteFormError(null);
   };
 
   const handleDeleteSession = async (sessionId: string) => {
@@ -1234,6 +1657,94 @@ export function ListeningView() {
               </div>
             </div>
 
+            {/* Mode A: Collapsible Word-Level Dictation Card */}
+            <div className="ui-card p-5">
+              <button
+                type="button"
+                aria-expanded={showModeADictation}
+                onClick={() => setShowModeADictation((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+                    <PenLine className="h-4 w-4" strokeWidth={1.7} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--text)]">
+                      Chép chính tả &amp; chấm từng từ
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                      Tự gõ lại lời thoại nghe được để kiểm tra độ chính xác từng từ mà không lộ đáp án trước.
+                    </p>
+                  </div>
+                </div>
+                {showModeADictation ? (
+                  <ChevronUp
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.7}
+                  />
+                ) : (
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.7}
+                  />
+                )}
+              </button>
+
+              {showModeADictation && (
+                <div className="mt-4 space-y-3 border-t border-[var(--border)] pt-4">
+                  <div>
+                    <label
+                      htmlFor="drill-dictation-input"
+                      className="mb-1.5 block text-xs font-medium text-[var(--text)]"
+                    >
+                      Nội dung bạn nghe được
+                    </label>
+                    <textarea
+                      id="drill-dictation-input"
+                      rows={4}
+                      value={modeADictationInput}
+                      onChange={(e) => setModeADictationInput(e.target.value)}
+                      placeholder="Nghe đoạn băng phía trên rồi gõ lại toàn bộ câu tiếng Anh bạn nghe được..."
+                      className="ui-input min-h-[104px] resize-y px-3 py-2.5 text-xs leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] text-[var(--text-subtle)]">
+                      Không cần gõ tên người nói; bỏ qua khác biệt hoa/thường và dấu câu cuối câu.
+                    </span>
+                    <div className="flex items-center gap-2">
+                      {(modeADictationResult !== null ||
+                        modeADictationInput.length > 0) && (
+                        <button
+                          type="button"
+                          onClick={handleResetModeADictation}
+                          className="ui-btn-outline h-8 px-3 text-xs"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          <span>Thử lại</span>
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={!modeADictationInput.trim()}
+                        onClick={handleGradeModeADictation}
+                        className="ui-btn-primary h-8 px-3.5 text-xs"
+                      >
+                        <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>Chấm chính tả</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {modeADictationResult && (
+                    <DictationResultPanel result={modeADictationResult} />
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Interactive MCQ Questions with Instant Grading */}
             <div className="ui-card p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1395,7 +1906,8 @@ export function ListeningView() {
                             selectedDrill,
                             drillCorrectCount,
                             selectedDrill.questions.length,
-                            `${selectedDrill.id}:${attemptCounter}`
+                            `${selectedDrill.id}:${attemptCounter}`,
+                            selectedAnswersRef.current
                           )
                         }
                         className="ui-btn-outline h-7 px-2.5 text-xs"
@@ -1803,6 +2315,101 @@ export function ListeningView() {
                 </button>
               </div>
             </form>
+
+            {/* Mode B: Collapsible Reference Dictation Grader */}
+            <div className="ui-card p-5">
+              <button
+                type="button"
+                aria-expanded={showLabDictation}
+                onClick={() => setShowLabDictation((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-3 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+                    <PenLine className="h-4 w-4" strokeWidth={1.7} />
+                  </div>
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--text)]">
+                      Chấm chính tả với bản chép mẫu
+                    </h3>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+                      Dán lời thoại chuẩn để đối chiếu từng từ với phần bạn đã chép ở trên.
+                    </p>
+                  </div>
+                </div>
+                {showLabDictation ? (
+                  <ChevronUp
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.7}
+                  />
+                ) : (
+                  <ChevronDown
+                    className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.7}
+                  />
+                )}
+              </button>
+
+              {showLabDictation && (
+                <div className="mt-4 space-y-3 border-t border-[var(--border)] pt-4">
+                  <div>
+                    <label
+                      htmlFor="mp3-dictation-reference"
+                      className="mb-1 block text-xs font-medium text-[var(--text)]"
+                    >
+                      Bản chép mẫu tiếng Anh
+                    </label>
+                    <textarea
+                      id="mp3-dictation-reference"
+                      rows={4}
+                      value={labReferenceText}
+                      onChange={(e) => setLabReferenceText(e.target.value)}
+                      placeholder="Dán đoạn lời thoại tiếng Anh chuẩn để đối chiếu với ghi chú của bạn..."
+                      className="ui-input min-h-[104px] resize-y px-3 py-2.5 text-xs leading-relaxed"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {(labDictationResult !== null ||
+                      labReferenceText.length > 0) && (
+                      <button
+                        type="button"
+                        onClick={handleResetLabDictation}
+                        className="ui-btn-outline h-8 px-3 text-xs"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                        <span>Xóa bản mẫu</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!labReferenceText.trim()}
+                      onClick={handleGradeLabDictation}
+                      className="ui-btn-primary h-8 px-3.5 text-xs"
+                    >
+                      <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Chấm chính tả</span>
+                    </button>
+                  </div>
+
+                  {labDictationResult && (
+                    <DictationResultPanel
+                      result={labDictationResult}
+                      action={
+                        <button
+                          type="button"
+                          onClick={handleInsertLabDictationIntoNotes}
+                          className="ui-btn-outline h-7 px-2.5 text-[11px]"
+                        >
+                          <Plus className="h-3 w-3" strokeWidth={1.7} />
+                          <span>Chèn kết quả vào ghi chú</span>
+                        </button>
+                      }
+                    />
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Saved Dictation Sessions */}
             <div className="ui-card p-5">
