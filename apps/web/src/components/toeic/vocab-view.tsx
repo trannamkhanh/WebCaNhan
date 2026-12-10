@@ -10,6 +10,7 @@ import React, {
 } from "react";
 import {
   AlertCircle,
+  ArrowUpDown,
   BookOpen,
   Check,
   CheckCircle2,
@@ -36,6 +37,7 @@ import {
 } from "firebase/firestore";
 import { useAuth } from "@/components/auth/auth-provider";
 import { TOEIC_STARTER_VOCAB } from "@/data/toeic-vocab";
+import { VocabIoModal } from "@/components/toeic/vocab-io-modal";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import { normalizeSearchText } from "@/lib/search/command-search";
 import {
@@ -47,6 +49,7 @@ import {
   type QuickQuizQuestion,
   type SrsRating,
 } from "@/lib/toeic/srs";
+import type { ParsedCustomVocabDraft } from "@/lib/toeic/vocab-io";
 import type { VocabProgress, VocabTier, VocabWord } from "@/types/domain";
 
 export interface VocabViewProps {
@@ -73,6 +76,8 @@ interface CustomVocabFormState {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const CUSTOM_VOCAB_BATCH_SIZE = 100;
+const STARTER_WORD_STRINGS = TOEIC_STARTER_VOCAB.map((w) => w.word);
 
 const TIER_TABS: Array<{ id: VocabTabId; label: string }> = [
   { id: 450, label: "450" },
@@ -126,12 +131,14 @@ function findWordMatchInPool(
   return findWordMatchWithRank(pool, normQuery)?.word ?? null;
 }
 
-function makeCustomWordId(): string {
+function makeCustomWordId(suffix?: number): string {
   const rand =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
       ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
       : Math.random().toString(36).slice(2, 12);
-  return `cv_${Date.now()}_${rand}`;
+  return suffix !== undefined
+    ? `cv_${Date.now()}_${suffix}_${rand}`
+    : `cv_${Date.now()}_${rand}`;
 }
 
 function normalizeProgressSnapshot(
@@ -312,8 +319,9 @@ export function VocabView({
     VocabProgress[] | null
   >(null);
 
-  // Add Custom Word modal state
+  // Add Custom Word & Import/Export modal state
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [ioModalOpen, setIoModalOpen] = useState(false);
   const [formState, setFormState] = useState<CustomVocabFormState>(() =>
     createInitialFormState(defaultTier)
   );
@@ -1047,6 +1055,7 @@ export function VocabView({
       activeTab === "custom" ? defaultTier : activeTab;
     setFormState(createInitialFormState(initialFormTier));
     setFormError(null);
+    setIoModalOpen(false);
     setAddModalOpen(true);
   };
 
@@ -1185,6 +1194,86 @@ export function VocabView({
     }
   };
 
+  const handleImportCustomWords = useCallback(
+    async (items: ParsedCustomVocabDraft[]) => {
+      if (items.length === 0) return;
+      setMutationError(null);
+
+      const baseMs = Date.now();
+      const prepared = items.map((item, idx) => {
+        const newId = makeCustomWordId(idx);
+        const word = item.word.trim().slice(0, 120);
+        const meaningVi = item.meaningVi.trim().slice(0, 300);
+        const ipa = item.ipa.trim().slice(0, 120);
+        const pos = item.pos.trim().slice(0, 40);
+        const topic = item.topic.trim().slice(0, 80);
+        const exampleEn = item.exampleEn.trim().slice(0, 500);
+        const exampleVi = item.exampleVi.trim().slice(0, 500);
+        const createdAt = baseMs + (items.length - 1 - idx);
+
+        const localWord: VocabWord = {
+          id: newId,
+          word,
+          ipa,
+          pos,
+          meaningVi,
+          exampleEn,
+          exampleVi,
+          tier: item.tier,
+          topic: topic || "Cá nhân",
+          isCustom: true,
+        };
+
+        const firestorePayload = {
+          id: newId,
+          word,
+          ipa: ipa || null,
+          pos: pos || null,
+          meaningVi,
+          exampleEn: exampleEn || null,
+          exampleVi: exampleVi || null,
+          tier: item.tier,
+          topic: topic || null,
+          isCustom: true,
+          createdAt,
+        };
+
+        return { id: newId, localWord, firestorePayload };
+      });
+
+      if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+        setCustomWords((prev) => [
+          ...prepared.map((entry) => entry.localWord),
+          ...prev,
+        ]);
+        hasManualTabSwitchRef.current = true;
+        setActiveTab("custom");
+        return;
+      }
+
+      const db = getFirestoreDb();
+      try {
+        for (let i = 0; i < prepared.length; i += CUSTOM_VOCAB_BATCH_SIZE) {
+          const chunk = prepared.slice(i, i + CUSTOM_VOCAB_BATCH_SIZE);
+          const batch = writeBatch(db);
+          for (const entry of chunk) {
+            const ref = doc(db, "users", user.uid, "customVocab", entry.id);
+            batch.set(ref, entry.firestorePayload);
+          }
+          await batch.commit();
+        }
+        if (!mountedRef.current) return;
+        hasManualTabSwitchRef.current = true;
+        setActiveTab("custom");
+      } catch {
+        throw new Error(
+          "Không thể lưu danh sách từ đã nhập lúc này. Vui lòng thử lại."
+        );
+      }
+    },
+    [isDemoMode, user?.uid]
+  );
+
   // Next-interval previews for current flashcard
   const intervalLabels = useMemo(() => {
     if (!currentWord) {
@@ -1251,6 +1340,17 @@ export function VocabView({
             <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
               Đã thuộc: {activeStats.mastered}/{activeStats.total}
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                setAddModalOpen(false);
+                setIoModalOpen(true);
+              }}
+              className="ui-btn-outline h-8 px-3 text-xs"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span>Nhập / Xuất</span>
+            </button>
             <button
               type="button"
               onClick={handleOpenAddModal}
@@ -2354,6 +2454,17 @@ export function VocabView({
           </div>
         </div>
       )}
+
+      <VocabIoModal
+        open={ioModalOpen}
+        onClose={() => setIoModalOpen(false)}
+        defaultTier={activeTab === "custom" ? defaultTier : activeTab}
+        customWords={customWords}
+        activePoolWords={activePool}
+        allWords={allWords}
+        existingStarterWords={STARTER_WORD_STRINGS}
+        onImportWords={handleImportCustomWords}
+      />
     </section>
   );
 }

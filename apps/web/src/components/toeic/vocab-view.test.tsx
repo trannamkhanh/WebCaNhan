@@ -759,4 +759,158 @@ describe("VocabView", () => {
       screen.getByRole("button", { name: "Lật thẻ từ vựng subquorum" })
     ).toBeTruthy();
   });
+
+  it("imports CSV rows via 'Nhập / Xuất' into Firestore writeBatch with exact isValidCustomVocab schema and chunking", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-import-auth";
+
+    render(<VocabView initialTier={600} />);
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({ docs: [] });
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Nhập \/ Xuất/i }));
+    const dialog = screen.getByRole("dialog");
+
+    const textarea = within(dialog).getByLabelText(/Hoặc dán danh sách từ/i);
+    fireEvent.change(textarea, {
+      target: {
+        value: [
+          "word,meaningVi,ipa,pos,tier,topic,exampleEn,exampleVi",
+          'reconcile,"đối chiếu, hòa giải",/ˈrek.ən.saɪl/,v.,750,Tài chính,Reconcile the ledger.,Đối chiếu sổ cái.',
+          "benchmark,chuẩn mực đánh giá,,,,,,",
+        ].join("\n"),
+      },
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", {
+          name: /Nhập 2 từ vào Từ của tôi/i,
+        })
+      );
+    });
+
+    expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(1);
+    expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(2);
+
+    const [firstRef, firstPayload] = firestoreMocks.batchSet.mock.calls[0] as [
+      { path: string; id: string },
+      Record<string, unknown>,
+    ];
+    expect(firstRef.path).toMatch(/^users\/user-import-auth\/customVocab\/cv_/);
+    expect(Object.keys(firstPayload).sort()).toEqual([
+      "createdAt",
+      "exampleEn",
+      "exampleVi",
+      "id",
+      "ipa",
+      "isCustom",
+      "meaningVi",
+      "pos",
+      "tier",
+      "topic",
+      "word",
+    ]);
+    expect(firstPayload).toMatchObject({
+      id: firstRef.id,
+      word: "reconcile",
+      meaningVi: "đối chiếu, hòa giải",
+      ipa: "/ˈrek.ən.saɪl/",
+      pos: "v.",
+      tier: 750,
+      topic: "Tài chính",
+      exampleEn: "Reconcile the ledger.",
+      exampleVi: "Đối chiếu sổ cái.",
+      isCustom: true,
+    });
+    expect(typeof firstPayload.createdAt).toBe("number");
+
+    const [, secondPayload] = firestoreMocks.batchSet.mock.calls[1] as [
+      { path: string; id: string },
+      Record<string, unknown>,
+    ];
+    expect(secondPayload).toMatchObject({
+      word: "benchmark",
+      meaningVi: "chuẩn mực đánh giá",
+      ipa: null,
+      pos: null,
+      tier: 600,
+      topic: null,
+      exampleEn: null,
+      exampleVi: null,
+      isCustom: true,
+    });
+
+    // Modal closes and switches to "Từ của tôi"
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen
+        .getByRole("tab", { name: /Từ của tôi/i })
+        .getAttribute("aria-selected")
+    ).toBe("true");
+
+    // Verify chunking <= 100 docs per writeBatch commit (125 rows => 2 commits)
+    firestoreMocks.batchSet.mockClear();
+    firestoreMocks.batchCommit.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: /Nhập \/ Xuất/i }));
+    const bulkDialog = screen.getByRole("dialog");
+    const bulkLines = ["word,meaningVi"];
+    for (let i = 1; i <= 125; i += 1) {
+      bulkLines.push(`bulkword_${i},nghĩa ${i}`);
+    }
+    fireEvent.change(
+      within(bulkDialog).getByLabelText(/Hoặc dán danh sách từ/i),
+      { target: { value: bulkLines.join("\n") } }
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        within(bulkDialog).getByRole("button", {
+          name: /Nhập 125 từ vào Từ của tôi/i,
+        })
+      );
+    });
+
+    expect(firestoreMocks.batchCommit).toHaveBeenCalledTimes(2);
+    expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(125);
+  });
+
+  it("imports CSV rows locally in Demo Mode via 'Nhập / Xuất' without Firestore writes", async () => {
+    authState.isDemoMode = true;
+    render(<VocabView initialTier={450} />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Nhập \/ Xuất/i }));
+    const dialog = screen.getByRole("dialog");
+
+    fireEvent.change(
+      within(dialog).getByLabelText(/Hoặc dán danh sách từ/i),
+      {
+        target: {
+          value: "audit\tkiểm toán\t/ˈɔː.dɪt/\nvendor\tnhà cung cấp",
+        },
+      }
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        within(dialog).getByRole("button", {
+          name: /Nhập 2 từ vào Từ của tôi/i,
+        })
+      );
+    });
+
+    expect(firestoreMocks.batchCommit).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(
+      screen
+        .getByRole("tab", { name: /Từ của tôi/i })
+        .getAttribute("aria-selected")
+    ).toBe("true");
+    expect(screen.getAllByText("audit").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("vendor").length).toBeGreaterThan(0);
+  });
 });
