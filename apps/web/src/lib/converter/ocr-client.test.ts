@@ -20,6 +20,7 @@ const TINY_JPEG_BYTES = Uint8Array.from(
 const pdfjsMockState = vi.hoisted(() => ({
   numPages: 3,
   failPassword: false,
+  failInvalid: false,
   pageWidth: 595,
   pageHeight: 842,
   requestedPages: [] as number[],
@@ -43,7 +44,13 @@ vi.mock("pdfjs-dist", () => ({
               name: "PasswordException",
             })
           )
-        : Promise.resolve({
+        : pdfjsMockState.failInvalid
+          ? Promise.reject(
+              Object.assign(new Error("Invalid PDF structure."), {
+                name: "InvalidPDFException",
+              })
+            )
+          : Promise.resolve({
             numPages: pdfjsMockState.numPages,
             getPage: vi.fn(async (pageNum: number) => {
               pdfjsMockState.requestedPages.push(pageNum);
@@ -165,6 +172,7 @@ describe("preparePdfPagesForOcr", () => {
   beforeEach(() => {
     pdfjsMockState.numPages = 3;
     pdfjsMockState.failPassword = false;
+    pdfjsMockState.failInvalid = false;
     pdfjsMockState.pageWidth = 595;
     pdfjsMockState.pageHeight = 842;
     pdfjsMockState.requestedPages = [];
@@ -269,6 +277,18 @@ describe("preparePdfPagesForOcr", () => {
 
     expect(pdfjsMockState.pageCleanupSpy).toHaveBeenCalledTimes(1);
     expect(pdfjsMockState.docCleanupSpy).toHaveBeenCalledTimes(1);
+    expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps InvalidPDFException to a clean Vietnamese error without leaking English pdfjs messages", async () => {
+    pdfjsMockState.failInvalid = true;
+    const pdfFile = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "broken.pdf", {
+      type: "application/pdf",
+    });
+
+    await expect(preparePdfPagesForOcr(pdfFile)).rejects.toThrow(
+      "Không thể đọc file PDF. Vui lòng kiểm tra lại định dạng file."
+    );
     expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
   });
 });
@@ -520,6 +540,41 @@ describe("buildOcrBatches & runBatchedOcr (CRITICAL Review Focus #3)", () => {
       totalPages: 6,
       partialError: null,
       cancelled: true,
+    });
+  });
+
+  it("maps raw getIdToken() auth errors and empty tokens to Vietnamese session error without calling fetch", async () => {
+    const pages = makePreparedPages(2, 64);
+    const fetchMock = vi.fn();
+
+    const failingTokenRes = await runBatchedOcr(
+      pages,
+      vi.fn().mockRejectedValue(new Error("auth/network-request-failed")),
+      { fetchImpl: fetchMock as unknown as typeof fetch }
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(failingTokenRes).toEqual({
+      text: "",
+      completedPages: 0,
+      totalPages: 2,
+      partialError:
+        "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.",
+      cancelled: false,
+    });
+
+    const blankTokenRes = await runBatchedOcr(
+      pages,
+      vi.fn().mockResolvedValue("   "),
+      { fetchImpl: fetchMock as unknown as typeof fetch }
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(blankTokenRes).toEqual({
+      text: "",
+      completedPages: 0,
+      totalPages: 2,
+      partialError:
+        "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.",
+      cancelled: false,
     });
   });
 });

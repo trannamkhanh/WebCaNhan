@@ -284,10 +284,23 @@ export function CommandPalette({
   const [events, setEvents] = useState<IndexedEvent[]>([]);
   const [customVocab, setCustomVocab] = useState<IndexedVocab[]>([]);
 
-  // Global Ctrl+K / Cmd+K listener (ignores IME composition)
+  // Unmount guard: invalidate any pending getDocs fetches
+  useEffect(() => {
+    return () => {
+      fetchSeqRef.current += 1;
+    };
+  }, []);
+
+  // Global Ctrl+K / Cmd+K (and Escape while open) listener (ignores IME composition)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.isComposing || e.keyCode === 229) {
+        return;
+      }
+      if (open && e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
         return;
       }
       if (
@@ -680,6 +693,16 @@ export function CommandPalette({
         role="dialog"
         aria-modal="true"
         aria-label="Tìm kiếm nhanh"
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) {
+            return;
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            onClose();
+          }
+        }}
         className="ui-card relative z-10 flex max-h-[72vh] w-full max-w-xl flex-col overflow-hidden shadow-xl"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-3.5 py-2.5">

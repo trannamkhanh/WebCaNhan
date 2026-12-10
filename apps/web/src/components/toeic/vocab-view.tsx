@@ -51,6 +51,7 @@ import type { VocabProgress, VocabTier, VocabWord } from "@/types/domain";
 
 export interface VocabViewProps {
   initialTier?: VocabTier | null;
+  initialTab?: VocabTier | "custom" | null;
   initialSearchQuery?: string | null;
   searchToken?: number;
   onDueCountChange?: (count: number) => void;
@@ -87,21 +88,42 @@ function isValidVocabTier(value: unknown): value is VocabTier {
   return value === 450 || value === 600 || value === 750 || value === 900;
 }
 
+function isValidVocabTab(value: unknown): value is VocabTabId {
+  return value === "custom" || isValidVocabTier(value);
+}
+
+function findWordMatchWithRank(
+  pool: VocabWord[],
+  normQuery: string
+): { word: VocabWord; rank: 0 | 1 | 2 | 3 } | null {
+  if (!normQuery || pool.length === 0) return null;
+
+  const exact = pool.find((w) => normalizeSearchText(w.word) === normQuery);
+  if (exact) return { word: exact, rank: 0 };
+
+  const prefix = pool.find((w) =>
+    normalizeSearchText(w.word).startsWith(normQuery)
+  );
+  if (prefix) return { word: prefix, rank: 1 };
+
+  const wordSub = pool.find((w) =>
+    normalizeSearchText(w.word).includes(normQuery)
+  );
+  if (wordSub) return { word: wordSub, rank: 2 };
+
+  const meaningSub = pool.find((w) =>
+    normalizeSearchText(w.meaningVi).includes(normQuery)
+  );
+  if (meaningSub) return { word: meaningSub, rank: 3 };
+
+  return null;
+}
+
 function findWordMatchInPool(
   pool: VocabWord[],
   normQuery: string
 ): VocabWord | null {
-  if (!normQuery || pool.length === 0) return null;
-  return (
-    pool.find((w) => normalizeSearchText(w.word) === normQuery) ??
-    pool.find((w) => normalizeSearchText(w.word).startsWith(normQuery)) ??
-    pool.find(
-      (w) =>
-        normalizeSearchText(w.word).includes(normQuery) ||
-        normalizeSearchText(w.meaningVi).includes(normQuery)
-    ) ??
-    null
-  );
+  return findWordMatchWithRank(pool, normQuery)?.word ?? null;
 }
 
 function makeCustomWordId(): string {
@@ -227,6 +249,7 @@ function createInitialFormState(tier: VocabTier): CustomVocabFormState {
 
 export function VocabView({
   initialTier = null,
+  initialTab = null,
   initialSearchQuery = null,
   searchToken,
   onDueCountChange,
@@ -249,7 +272,9 @@ export function VocabView({
     [initialTier, profile?.toeicTargetScore]
   );
 
-  const [activeTab, setActiveTab] = useState<VocabTabId>(defaultTier);
+  const [activeTab, setActiveTab] = useState<VocabTabId>(() =>
+    isValidVocabTab(initialTab) ? initialTab : defaultTier
+  );
   const [studyMode, setStudyMode] = useState<StudyMode>("flashcard");
   const [accent, setAccent] = useState<SpeechAccent>("en-US");
 
@@ -316,6 +341,7 @@ export function VocabView({
   const initialProgressSyncedRef = useRef(false);
   const handledSearchTokenRef = useRef<number>(0);
   const pendingSearchQueryRef = useRef<string | null>(null);
+  const pendingSearchTabRef = useRef<VocabTabId | null>(null);
 
   // Detect reduced motion preference
   useEffect(() => {
@@ -356,11 +382,17 @@ export function VocabView({
 
   // Sync profile's target score tier if loaded asynchronously and user hasn't switched tabs manually
   useEffect(() => {
-    if (initialTier !== null || hasManualTabSwitchRef.current) return;
+    if (
+      initialTier !== null ||
+      isValidVocabTab(initialTab) ||
+      hasManualTabSwitchRef.current
+    ) {
+      return;
+    }
     if (typeof profile?.toeicTargetScore === "number") {
       setActiveTab(resolveNearestVocabTier(profile.toeicTargetScore));
     }
-  }, [initialTier, profile?.toeicTargetScore]);
+  }, [initialTab, initialTier, profile?.toeicTargetScore]);
 
   // Subscribe to Firestore progress & custom vocab (or run locally in demo mode)
   useEffect(() => {
@@ -531,6 +563,12 @@ export function VocabView({
       handledSearchTokenRef.current = searchToken;
       const trimmed = (initialSearchQuery ?? "").trim();
       pendingSearchQueryRef.current = trimmed || null;
+      pendingSearchTabRef.current = isValidVocabTab(initialTab)
+        ? initialTab
+        : null;
+      if (pendingSearchTabRef.current !== null) {
+        hasManualTabSwitchRef.current = true;
+      }
     }
 
     const pendingQuery = pendingSearchQueryRef.current;
@@ -541,12 +579,74 @@ export function VocabView({
     const normQuery = normalizeSearchText(pendingQuery);
     if (!normQuery) {
       pendingSearchQueryRef.current = null;
+      pendingSearchTabRef.current = null;
       return;
     }
 
-    const inActive = findWordMatchInPool(activePool, normQuery);
-    if (inActive && activePoolById.has(inActive.id)) {
-      const idx = sessionQueueIds.indexOf(inActive.id);
+    const requestedTab = pendingSearchTabRef.current;
+    if (requestedTab !== null && activeTab !== requestedTab) {
+      hasManualTabSwitchRef.current = true;
+      setActiveTab(requestedTab);
+      return;
+    }
+
+    if (requestedTab !== null) {
+      const inRequested = findWordMatchInPool(activePool, normQuery);
+      if (inRequested && activePoolById.has(inRequested.id)) {
+        const idx = sessionQueueIds.indexOf(inRequested.id);
+        if (idx >= 0) {
+          pendingSearchQueryRef.current = null;
+          pendingSearchTabRef.current = null;
+          setStudyMode("flashcard");
+          setSessionComplete(false);
+          setFlipped(false);
+          setTilt({ rx: 0, ry: 0 });
+          setCardIndex(idx);
+        }
+        return;
+      }
+      pendingSearchQueryRef.current = null;
+      pendingSearchTabRef.current = null;
+      return;
+    }
+
+    const activeMatch = findWordMatchWithRank(activePool, normQuery);
+    const starterMatch = findWordMatchWithRank(TOEIC_STARTER_VOCAB, normQuery);
+    const customMatch = findWordMatchWithRank(customWords, normQuery);
+
+    const bestCrossPool =
+      starterMatch && customMatch
+        ? starterMatch.rank <= customMatch.rank
+          ? {
+              word: starterMatch.word,
+              rank: starterMatch.rank,
+              tab: starterMatch.word.tier as VocabTabId,
+            }
+          : {
+              word: customMatch.word,
+              rank: customMatch.rank,
+              tab: "custom" as VocabTabId,
+            }
+        : starterMatch
+          ? {
+              word: starterMatch.word,
+              rank: starterMatch.rank,
+              tab: starterMatch.word.tier as VocabTabId,
+            }
+          : customMatch
+            ? {
+                word: customMatch.word,
+                rank: customMatch.rank,
+                tab: "custom" as VocabTabId,
+              }
+            : null;
+
+    if (
+      activeMatch &&
+      (!bestCrossPool || activeMatch.rank <= bestCrossPool.rank) &&
+      activePoolById.has(activeMatch.word.id)
+    ) {
+      const idx = sessionQueueIds.indexOf(activeMatch.word.id);
       if (idx >= 0) {
         pendingSearchQueryRef.current = null;
         setStudyMode("flashcard");
@@ -558,17 +658,9 @@ export function VocabView({
       return;
     }
 
-    const inStarter = findWordMatchInPool(TOEIC_STARTER_VOCAB, normQuery);
-    if (inStarter && activeTab !== inStarter.tier) {
+    if (bestCrossPool && activeTab !== bestCrossPool.tab) {
       hasManualTabSwitchRef.current = true;
-      setActiveTab(inStarter.tier);
-      return;
-    }
-
-    const inCustom = findWordMatchInPool(customWords, normQuery);
-    if (inCustom && activeTab !== "custom") {
-      hasManualTabSwitchRef.current = true;
-      setActiveTab("custom");
+      setActiveTab(bestCrossPool.tab);
       return;
     }
 
@@ -579,6 +671,7 @@ export function VocabView({
     activeTab,
     customWords,
     initialSearchQuery,
+    initialTab,
     loading,
     searchToken,
     sessionQueueIds,

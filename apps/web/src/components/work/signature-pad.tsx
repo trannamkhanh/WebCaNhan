@@ -248,6 +248,14 @@ export function SignaturePad({
     onChange(null);
   }, [clearDrawingSurface, onChange, revokePreviewUrl]);
 
+  const handlePreviewError = useCallback(() => {
+    exportSeqRef.current += 1;
+    revokePreviewUrl();
+    setUploadedSignature(null);
+    setErrorMessage("Không thể hiển thị ảnh chữ ký PNG này.");
+    onChange(null);
+  }, [onChange, revokePreviewUrl]);
+
   const handleUploadPng = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
@@ -275,10 +283,12 @@ export function SignaturePad({
         return;
       }
 
+      const seq = ++exportSeqRef.current;
+
       try {
         const buffer = await file.arrayBuffer();
         const bytes = new Uint8Array(buffer);
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || seq !== exportSeqRef.current) return;
 
         if (!hasPngSignatureHeader(bytes)) {
           setErrorMessage(
@@ -287,7 +297,6 @@ export function SignaturePad({
           return;
         }
 
-        exportSeqRef.current += 1;
         clearDrawingSurface();
         setHasDrawnStroke(false);
         revokePreviewUrl();
@@ -305,7 +314,7 @@ export function SignaturePad({
         });
         onChange(bytes);
       } catch {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || seq !== exportSeqRef.current) return;
         setErrorMessage("Không thể đọc file ảnh chữ ký.");
       }
     },
@@ -426,6 +435,7 @@ export function SignaturePad({
               <img
                 src={uploadedSignature.previewUrl}
                 alt="Xem trước chữ ký"
+                onError={handlePreviewError}
                 className="max-h-24 max-w-full object-contain"
               />
             ) : (

@@ -50,6 +50,13 @@ const COMPRESS_PRESETS: Record<
   sharp: { scale: 2.0, quality: 0.86 },
 };
 
+export class PdfToolError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PdfToolError";
+  }
+}
+
 function createAbortError(message = "Đã hủy thao tác."): Error {
   const err = new Error(message);
   err.name = "AbortError";
@@ -125,7 +132,7 @@ async function canvasToBlob(
         if (result) {
           resolve(result);
         } else {
-          reject(new Error(errorMessage));
+          reject(new PdfToolError(errorMessage));
         }
       },
       mimeType,
@@ -320,47 +327,53 @@ export async function compressPdfFile(
   signal?: AbortSignal
 ): Promise<PdfCompressResult> {
   if (typeof window === "undefined" || typeof document === "undefined") {
-    throw new Error("Tính năng nén PDF chỉ hoạt động trên trình duyệt.");
+    throw new PdfToolError("Tính năng nén PDF chỉ hoạt động trên trình duyệt.");
   }
 
   const presetConfig = COMPRESS_PRESETS[preset];
   if (!presetConfig) {
-    throw new Error("Chế độ nén PDF không hợp lệ.");
+    throw new PdfToolError("Chế độ nén PDF không hợp lệ.");
   }
 
   throwIfAborted(signal, "Đã hủy nén file PDF.");
 
-  const buffer = await file.arrayBuffer();
-  // Capture before pdfjs-dist getDocument() transfers and detaches the ArrayBuffer
-  const originalBytes = buffer.byteLength;
-  if (originalBytes === 0) {
-    throw new Error("File PDF đang rỗng.");
-  }
-
-  throwIfAborted(signal, "Đã hủy nén file PDF.");
-
-  const pdfjsLib = await import("pdfjs-dist");
-  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/build/pdf.worker.min.mjs",
-      import.meta.url
-    ).toString();
-  }
-
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
-  let pdfDoc: Awaited<typeof loadingTask.promise> | null = null;
+  let loadingTask: ReturnType<
+    (typeof import("pdfjs-dist"))["getDocument"]
+  > | null = null;
+  let pdfDoc: Awaited<
+    ReturnType<(typeof import("pdfjs-dist"))["getDocument"]>["promise"]
+  > | null = null;
 
   try {
-    pdfDoc = await loadingTask.promise;
+    const buffer = await file.arrayBuffer();
+    // Capture before pdfjs-dist getDocument() transfers and detaches the ArrayBuffer
+    const originalBytes = buffer.byteLength;
+    if (originalBytes === 0) {
+      throw new PdfToolError("File PDF đang rỗng.");
+    }
+
+    throwIfAborted(signal, "Đã hủy nén file PDF.");
+
+    const pdfjsLib = await import("pdfjs-dist");
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+        "pdfjs-dist/build/pdf.worker.min.mjs",
+        import.meta.url
+      ).toString();
+    }
+
+    const task = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    loadingTask = task;
+    pdfDoc = await task.promise;
     throwIfAborted(signal, "Đã hủy nén file PDF.");
 
     const totalPages = pdfDoc.numPages;
     if (!Number.isInteger(totalPages) || totalPages < 1) {
-      throw new Error("File PDF không có trang nào.");
+      throw new PdfToolError("File PDF không có trang nào.");
     }
 
     if (totalPages > MAX_COMPRESS_PDF_PAGES) {
-      throw new Error(
+      throw new PdfToolError(
         `File PDF có ${totalPages} trang, vượt quá giới hạn tối đa ${MAX_COMPRESS_PDF_PAGES} trang khi nén. Vui lòng tách nhỏ tài liệu ở tab Gộp / Tách PDF trước khi nén.`
       );
     }
@@ -439,26 +452,33 @@ export async function compressPdfFile(
       alreadyOptimal,
     };
   } catch (err) {
-    if (err instanceof Error && err.name === "AbortError") {
+    if (
+      (err instanceof DOMException && err.name === "AbortError") ||
+      (err instanceof Error && err.name === "AbortError")
+    ) {
+      throw err;
+    }
+    if (err instanceof PdfToolError) {
       throw err;
     }
     if (
       err instanceof Error &&
       (err.name === "PasswordException" || /password|encrypt/i.test(err.message))
     ) {
-      throw new Error(
+      throw new PdfToolError(
         "File PDF đang được đặt mật khẩu hoặc mã hóa nên chưa thể nén."
       );
     }
-    if (err instanceof Error && err.message) {
-      throw err;
-    }
-    throw new Error("Không thể nén file PDF. Vui lòng kiểm tra lại định dạng file.");
+    throw new PdfToolError(
+      "Không thể nén file PDF. Vui lòng kiểm tra lại định dạng file."
+    );
   } finally {
     if (pdfDoc) {
       await pdfDoc.cleanup().catch(() => {});
     }
-    await loadingTask.destroy().catch(() => {});
+    if (loadingTask) {
+      await loadingTask.destroy().catch(() => {});
+    }
   }
 }
 
@@ -685,7 +705,11 @@ export async function applySignatureToPdf(
 }
 
 function escapeXml(raw: string): string {
-  const sanitized = raw.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, "");
+  const sanitized = raw
+    .replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]|[\uD800-\uDFFF]/g, (ch) =>
+      ch.length === 2 ? ch : ""
+    )
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFE\uFFFF]/g, "");
   return sanitized
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")

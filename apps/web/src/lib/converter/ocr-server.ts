@@ -319,7 +319,10 @@ function formatValidationErrorVi(issue: z.ZodIssue | undefined): string {
   if (pathJoined.endsWith("dataBase64")) {
     return "Dữ liệu ảnh không hợp lệ hoặc vượt quá dung lượng cho phép.";
   }
-  if (issue.message) {
+  if (pathJoined.endsWith("pageLabel")) {
+    return "Nhãn trang không hợp lệ hoặc quá dài.";
+  }
+  if (issue.code === "custom" && issue.message) {
     return issue.message;
   }
   return "Dữ liệu ảnh gửi lên không hợp lệ.";

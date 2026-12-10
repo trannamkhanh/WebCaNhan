@@ -339,4 +339,69 @@ describe("CommandPalette", () => {
     expect(callbacks.onSelectVocab).toHaveBeenCalledWith("custom", "onboarding");
     expect(firestoreMocks.onSnapshot).not.toHaveBeenCalled();
   });
+
+  it("closes on dialog-wide Escape when focus moves off input and invalidates pending fetches on unmount", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-cmd-unmount";
+
+    let resolvePendingNotes!: (val: {
+      docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+    }) => void;
+
+    firestoreMocks.getDocs.mockImplementation((q) => {
+      if (q.path.endsWith("/notes")) {
+        return new Promise((resolve) => {
+          resolvePendingNotes = resolve;
+        });
+      }
+      return Promise.resolve({ docs: [] });
+    });
+
+    const callbacks = makeCallbacks();
+    const onCloseSpy = vi.fn();
+    const { unmount } = render(
+      <div>
+        <button type="button">Ngoài hộp thoại</button>
+        <CommandPalette
+          open={true}
+          onOpen={vi.fn()}
+          onClose={onCloseSpy}
+          theme="light"
+          {...callbacks}
+        />
+      </div>
+    );
+
+    // Move focus off <input> onto the Esc button inside the dialog
+    const closeBtn = screen.getByRole("button", { name: "Đóng tìm kiếm nhanh" });
+    closeBtn.focus();
+    expect(document.activeElement).toBe(closeBtn);
+
+    fireEvent.keyDown(closeBtn, { key: "Escape" });
+    expect(onCloseSpy).toHaveBeenCalledTimes(1);
+
+    // Also test Escape at window level when focus is outside dialog
+    const outsideBtn = screen.getByRole("button", { name: "Ngoài hộp thoại" });
+    outsideBtn.focus();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseSpy).toHaveBeenCalledTimes(2);
+
+    // Unmount while notes getDocs is still pending -> resolving afterwards must not warn or throw
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    unmount();
+
+    await act(async () => {
+      resolvePendingNotes({
+        docs: [
+          {
+            id: "late-note",
+            data: () => ({ title: "Late", content: "", tags: [] }),
+          },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
 });

@@ -453,6 +453,11 @@ export function ConverterView() {
   const splitRequestIdRef = useRef(0);
   const stampRequestIdRef = useRef(0);
   const ocrFileRequestIdRef = useRef(0);
+  const ocrImagesRef = useRef<QueuedOcrImageItem[]>(ocrImages);
+
+  useEffect(() => {
+    ocrImagesRef.current = ocrImages;
+  }, [ocrImages]);
 
   const clearColdStartTimer = useCallback(() => {
     if (coldStartTimerRef.current !== null) {
@@ -1266,6 +1271,7 @@ export function ConverterView() {
           if (!mountedRef.current || requestId !== ocrFileRequestIdRef.current) {
             return;
           }
+          ocrImagesRef.current = [];
           setOcrImages([]);
           setOcrPdfFile({ file: pdfFile, pageCount });
           setOcrRangeExpr(pageCount > MAX_OCR_PAGES ? `1-${MAX_OCR_PAGES}` : "");
@@ -1297,21 +1303,23 @@ export function ConverterView() {
       setOcrPdfFile(null);
       setOcrRangeExpr("");
 
-      setOcrImages((prev) => {
-        const combined = [...prev, ...nextAdded];
-        if (combined.length > MAX_OCR_PAGES) {
-          setErrorMessage(
-            `Mỗi lần chỉ hỗ trợ tối đa ${MAX_OCR_PAGES} ảnh. Các ảnh vượt quá đã được bỏ qua.`
-          );
-          return combined.slice(0, MAX_OCR_PAGES);
-        }
-        if (unsupportedCount > 0) {
-          setErrorMessage(
-            "Một số file không phải ảnh PNG, JPG hoặc WEBP nên đã được bỏ qua."
-          );
-        }
-        return combined;
-      });
+      const combined = [...ocrImagesRef.current, ...nextAdded];
+      const capped =
+        combined.length > MAX_OCR_PAGES
+          ? combined.slice(0, MAX_OCR_PAGES)
+          : combined;
+      ocrImagesRef.current = capped;
+      setOcrImages(capped);
+
+      if (combined.length > MAX_OCR_PAGES) {
+        setErrorMessage(
+          `Mỗi lần chỉ hỗ trợ tối đa ${MAX_OCR_PAGES} ảnh. Các ảnh vượt quá đã được bỏ qua.`
+        );
+      } else if (unsupportedCount > 0) {
+        setErrorMessage(
+          "Một số file không phải ảnh PNG, JPG hoặc WEBP nên đã được bỏ qua."
+        );
+      }
     },
     [resetMessages]
   );
@@ -1392,11 +1400,13 @@ export function ConverterView() {
 
       if (!mountedRef.current) return;
 
-      setOcrText(result.text);
-      setOcrSummary({
-        completedPages: result.completedPages,
-        totalPages: result.totalPages,
-      });
+      if (result.completedPages > 0 || result.text.trim().length > 0) {
+        setOcrText(result.text);
+        setOcrSummary({
+          completedPages: result.completedPages,
+          totalPages: result.totalPages,
+        });
+      }
 
       if (result.cancelled) {
         if (result.completedPages > 0) {
@@ -2950,6 +2960,7 @@ export function ConverterView() {
                     type="button"
                     disabled={isProcessing}
                     onClick={() => {
+                      ocrImagesRef.current = [];
                       setOcrImages([]);
                       resetMessages();
                     }}
@@ -2982,11 +2993,13 @@ export function ConverterView() {
                       <button
                         type="button"
                         disabled={isProcessing}
-                        onClick={() =>
-                          setOcrImages((prev) =>
-                            prev.filter((entry) => entry.id !== item.id)
-                          )
-                        }
+                        onClick={() => {
+                          const nextImages = ocrImagesRef.current.filter(
+                            (entry) => entry.id !== item.id
+                          );
+                          ocrImagesRef.current = nextImages;
+                          setOcrImages(nextImages);
+                        }}
                         aria-label={`Xóa ${item.file.name}`}
                         className="ui-btn-ghost h-7 w-7 p-0"
                       >

@@ -25,6 +25,7 @@ interface NotesDeepLinkState {
 }
 
 interface VocabDeepLinkState {
+  tab: VocabTier | "custom" | null;
   query: string | null;
   token: number;
 }
@@ -37,6 +38,7 @@ const INITIAL_NOTES_DEEP_LINK: NotesDeepLinkState = {
 };
 
 const INITIAL_VOCAB_DEEP_LINK: VocabDeepLinkState = {
+  tab: null,
   query: null,
   token: 0,
 };
@@ -91,6 +93,7 @@ function renderView(
     return (
       <VocabView
         initialTier={preferredVocabTier}
+        initialTab={vocabDeepLink.tab}
         initialSearchQuery={vocabDeepLink.query}
         searchToken={vocabDeepLink.token}
         onDueCountChange={onVocabDueCountChange}
@@ -226,6 +229,7 @@ export default function HomePage() {
       setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
       setPreferredVocabTier(tier === "custom" ? null : tier);
       setVocabDeepLink({
+        tab: tier,
         query: wordQuery,
         token: ++vocabSeqRef.current,
       });

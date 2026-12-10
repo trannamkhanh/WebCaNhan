@@ -876,4 +876,93 @@ describe("ConverterView", () => {
     expect(textarea.value).toBe("Ảnh 1\n\nẢnh 2");
     expect(screen.getByText(/2\/2 trang · 4 từ/i)).toBeTruthy();
   });
+
+  it("shows error banner without rendering empty 'Nội dung đã trích xuất' card when OCR batch 1 fails with 0 pages", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const { container } = render(<ConverterView />);
+    fireEvent.click(screen.getByRole("tab", { name: /Trích chữ \(OCR\)/i }));
+
+    const img1 = new File(["img1"], "trang-1.png", { type: "image/png" });
+    const ocrInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+
+    await act(async () => {
+      fireEvent.change(ocrInput, { target: { files: [img1] } });
+    });
+
+    vi.mocked(ocrClient.prepareImagesForOcr).mockResolvedValueOnce([
+      { mimeType: "image/jpeg", dataBase64: "A".repeat(32), pageLabel: "trang-1.png" },
+    ]);
+    vi.mocked(ocrClient.runBatchedOcr).mockResolvedValueOnce({
+      text: "",
+      completedPages: 0,
+      totalPages: 1,
+      partialError: "Hệ thống trích xuất chữ đang chạm giới hạn tần suất.",
+      cancelled: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Trích xuất chữ/i }));
+    });
+
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Hệ thống trích xuất chữ đang chạm giới hạn tần suất."
+    );
+    expect(screen.queryByText(/Nội dung đã trích xuất/i)).toBeNull();
+    expect(screen.queryByLabelText(/Kết quả trích xuất chữ/i)).toBeNull();
+
+    // Selecting > 10 OCR images caps cleanly at 10 and displays Vietnamese limit error
+    const twelveImages = Array.from({ length: 12 }, (_, idx) =>
+      new File([`img-${idx}`], `extra-${idx + 1}.png`, { type: "image/png" })
+    );
+    await act(async () => {
+      fireEvent.change(ocrInput, { target: { files: twelveImages } });
+    });
+    expect(screen.getByText(/10 \/ 10 ảnh đã chọn/i)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toMatch(/tối đa 10 ảnh/i);
+
+    // If a run succeeds first, then a later batch-1 failure preserves the prior extracted text
+    vi.mocked(ocrClient.prepareImagesForOcr).mockResolvedValue([
+      { mimeType: "image/jpeg", dataBase64: "A".repeat(32), pageLabel: "extra-1.png" },
+    ]);
+    vi.mocked(ocrClient.runBatchedOcr).mockResolvedValueOnce({
+      text: "Văn bản đã trích trước đó",
+      completedPages: 1,
+      totalPages: 1,
+      partialError: null,
+      cancelled: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Trích xuất chữ/i }));
+    });
+    expect(
+      (screen.getByLabelText(/Kết quả trích xuất chữ/i) as HTMLTextAreaElement)
+        .value
+    ).toBe("Văn bản đã trích trước đó");
+
+    vi.mocked(ocrClient.runBatchedOcr).mockResolvedValueOnce({
+      text: "",
+      completedPages: 0,
+      totalPages: 1,
+      partialError: "Dịch vụ trích xuất văn bản đang tạm quá tải.",
+      cancelled: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Trích xuất chữ/i }));
+    });
+    expect(
+      (screen.getByLabelText(/Kết quả trích xuất chữ/i) as HTMLTextAreaElement)
+        .value
+    ).toBe("Văn bản đã trích trước đó");
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Dịch vụ trích xuất văn bản đang tạm quá tải."
+    );
+  });
 });

@@ -415,7 +415,11 @@ export const PomodoroWidget = forwardRef<
 
   useEffect(() => {
     const next = toggleSignal ?? 0;
-    if (next > 0 && next !== prevToggleSignalRef.current) {
+    if (next <= 0) {
+      prevToggleSignalRef.current = next;
+      return;
+    }
+    if (next !== prevToggleSignalRef.current) {
       prevToggleSignalRef.current = next;
       toggleRunningRef.current();
     }
@@ -534,7 +538,7 @@ export const PomodoroWidget = forwardRef<
       </button>
 
       {!open && completionBanner && (
-        <div className="absolute right-0 top-full z-40 mt-2 w-72 shadow-lg">
+        <div className="fixed right-4 left-4 top-14 z-40 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
           {renderCompletionBanner()}
         </div>
       )}
@@ -544,7 +548,7 @@ export const PomodoroWidget = forwardRef<
           role="dialog"
           aria-modal="false"
           aria-label="Đồng hồ Pomodoro"
-          className="ui-card absolute right-0 top-full z-40 mt-2 w-80 space-y-3.5 p-4 shadow-lg sm:w-[340px]"
+          className="ui-card fixed right-4 left-4 top-14 z-40 space-y-3.5 p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">

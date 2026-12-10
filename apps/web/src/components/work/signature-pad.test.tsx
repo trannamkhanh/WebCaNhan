@@ -197,4 +197,82 @@ describe("SignaturePad", () => {
     unmount();
     expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:sig-preview-2");
   });
+
+  it("ignores a stale file.arrayBuffer() resolving after 'Xóa vẽ lại' without calling onChange or leaking a preview URL", async () => {
+    const onChange = vi.fn();
+    const { container } = render(<SignaturePad onChange={onChange} />);
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+
+    // Upload initial PNG so 'Xóa vẽ lại' is enabled
+    const initialPng = new File([VALID_PNG_BYTES], "first.png", {
+      type: "image/png",
+    });
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [initialPng] } });
+    });
+    expect(onChange).toHaveBeenCalledTimes(1);
+    (URL.createObjectURL as ReturnType<typeof vi.fn>).mockClear();
+    onChange.mockClear();
+
+    // Start slow second PNG upload whose arrayBuffer() hangs
+    let resolveSlowBuffer!: (buf: ArrayBuffer) => void;
+    const slowPng = new File([VALID_PNG_BYTES], "slow.png", {
+      type: "image/png",
+    });
+    Object.defineProperty(slowPng, "arrayBuffer", {
+      value: () =>
+        new Promise<ArrayBuffer>((resolve) => {
+          resolveSlowBuffer = resolve;
+        }),
+    });
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [slowPng] } });
+    });
+
+    // Click 'Xóa vẽ lại' before slow.png finishes reading
+    fireEvent.click(screen.getByRole("button", { name: /Xóa vẽ lại/i }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    onChange.mockClear();
+
+    // Resolve the stale slow arrayBuffer -> must be completely ignored!
+    await act(async () => {
+      resolveSlowBuffer(VALID_PNG_BYTES.slice().buffer);
+      await Promise.resolve();
+    });
+
+    expect(onChange).not.toHaveBeenCalled();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(screen.queryByAltText("Xem trước chữ ký")).toBeNull();
+  });
+
+  it("handles preview <img> onError by revoking Blob URL, clearing preview, notifying onChange(null), and showing Vietnamese alert", async () => {
+    const onChange = vi.fn();
+    const { container } = render(<SignaturePad onChange={onChange} />);
+
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    const validPngFile = new File([VALID_PNG_BYTES], "broken-render.png", {
+      type: "image/png",
+    });
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [validPngFile] } });
+    });
+
+    const previewImg = screen.getByAltText("Xem trước chữ ký");
+    fireEvent.error(previewImg);
+
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:sig-preview-1");
+    expect(screen.queryByAltText("Xem trước chữ ký")).toBeNull();
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Không thể hiển thị ảnh chữ ký PNG này."
+    );
+  });
 });

@@ -35,6 +35,13 @@ interface DecodedImageSource {
   cleanup: () => void;
 }
 
+export class OcrClientError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "OcrClientError";
+  }
+}
+
 function createAbortError(message = "Đã hủy trích xuất chữ."): Error {
   const err = new Error(message);
   err.name = "AbortError";
@@ -90,7 +97,7 @@ async function canvasToJpegBase64(
         if (result) {
           resolve(result);
         } else {
-          reject(new Error(errorMessage));
+          reject(new OcrClientError(errorMessage));
         }
       },
       "image/jpeg",
@@ -103,24 +110,31 @@ async function canvasToJpegBase64(
 
 async function decodeImageFile(file: File): Promise<DecodedImageSource> {
   if (typeof createImageBitmap === "function") {
-    const bitmap = await createImageBitmap(file);
-    return {
-      source: bitmap,
-      width: bitmap.width,
-      height: bitmap.height,
-      cleanup: () => {
-        if (typeof bitmap.close === "function") {
-          bitmap.close();
-        }
-      },
-    };
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        source: bitmap,
+        width: bitmap.width,
+        height: bitmap.height,
+        cleanup: () => {
+          if (typeof bitmap.close === "function") {
+            bitmap.close();
+          }
+        },
+      };
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new OcrClientError(`Không thể đọc file ảnh "${file.name}".`);
+    }
   }
 
   if (
     typeof Image === "undefined" ||
     typeof URL.createObjectURL !== "function"
   ) {
-    throw new Error("Trình duyệt hiện tại không hỗ trợ đọc file ảnh.");
+    throw new OcrClientError("Trình duyệt hiện tại không hỗ trợ đọc file ảnh.");
   }
 
   const objectUrl = URL.createObjectURL(file);
@@ -129,7 +143,7 @@ async function decodeImageFile(file: File): Promise<DecodedImageSource> {
       const el = new Image();
       el.onload = () => resolve(el);
       el.onerror = () =>
-        reject(new Error(`Không thể đọc file ảnh "${file.name}".`));
+        reject(new OcrClientError(`Không thể đọc file ảnh "${file.name}".`));
       el.src = objectUrl;
     });
 
@@ -159,29 +173,29 @@ export async function prepareImagesForOcr(
   signal?: AbortSignal
 ): Promise<OcrPreparedPage[]> {
   if (typeof window === "undefined" || typeof document === "undefined") {
-    throw new Error("Tính năng chuẩn bị ảnh chỉ hoạt động trên trình duyệt.");
+    throw new OcrClientError("Tính năng chuẩn bị ảnh chỉ hoạt động trên trình duyệt.");
   }
 
   throwIfAborted(signal);
 
   if (!Array.isArray(files) || files.length === 0) {
-    throw new Error("Vui lòng chọn ít nhất 1 ảnh để trích xuất chữ.");
+    throw new OcrClientError("Vui lòng chọn ít nhất 1 ảnh để trích xuất chữ.");
   }
 
   if (files.length > MAX_OCR_PAGES) {
-    throw new Error(
+    throw new OcrClientError(
       `Mỗi lần chỉ hỗ trợ tối đa ${MAX_OCR_PAGES} ảnh. Vui lòng chia nhỏ danh sách ảnh.`
     );
   }
 
   for (const file of files) {
     if (!isSupportedOcrImageFile(file)) {
-      throw new Error(
+      throw new OcrClientError(
         `File "${file.name}" không đúng định dạng. Chỉ hỗ trợ ảnh PNG, JPG hoặc WEBP.`
       );
     }
     if (file.size <= 0) {
-      throw new Error(`File ảnh "${file.name}" đang rỗng.`);
+      throw new OcrClientError(`File ảnh "${file.name}" đang rỗng.`);
     }
   }
 
@@ -217,7 +231,7 @@ export async function prepareImagesForOcr(
 
       const ctx = canvas.getContext("2d");
       if (!ctx) {
-        throw new Error("Trình duyệt không hỗ trợ xử lý khung hình ảnh.");
+        throw new OcrClientError("Trình duyệt không hỗ trợ xử lý khung hình ảnh.");
       }
 
       ctx.fillStyle = "#ffffff";
@@ -257,36 +271,44 @@ export async function preparePdfPagesForOcr(
   signal?: AbortSignal
 ): Promise<OcrPreparedPage[]> {
   if (typeof window === "undefined" || typeof document === "undefined") {
-    throw new Error("Tính năng đọc PDF để trích xuất chữ chỉ hoạt động trên trình duyệt.");
+    throw new OcrClientError(
+      "Tính năng đọc PDF để trích xuất chữ chỉ hoạt động trên trình duyệt."
+    );
   }
 
   throwIfAborted(signal);
 
-  const buffer = await file.arrayBuffer();
-  if (buffer.byteLength === 0) {
-    throw new Error("File PDF đang rỗng.");
-  }
-
-  throwIfAborted(signal);
-
-  const pdfjsLib = await import("pdfjs-dist");
-  if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
-    pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
-      "pdfjs-dist/build/pdf.worker.min.mjs",
-      import.meta.url
-    ).toString();
-  }
-
-  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
-  let pdfDoc: Awaited<typeof loadingTask.promise> | null = null;
+  let loadingTask: ReturnType<
+    (typeof import("pdfjs-dist"))["getDocument"]
+  > | null = null;
+  let pdfDoc: Awaited<
+    ReturnType<(typeof import("pdfjs-dist"))["getDocument"]>["promise"]
+  > | null = null;
 
   try {
-    pdfDoc = await loadingTask.promise;
+    const buffer = await file.arrayBuffer();
+    if (buffer.byteLength === 0) {
+      throw new OcrClientError("File PDF đang rỗng.");
+    }
+
+    throwIfAborted(signal);
+
+    const pdfjsLib = await import("pdfjs-dist");
+    if (!pdfjsLib.GlobalWorkerOptions.workerSrc) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+        "pdfjs-dist/build/pdf.worker.min.mjs",
+        import.meta.url
+      ).toString();
+    }
+
+    const task = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
+    loadingTask = task;
+    pdfDoc = await task.promise;
     throwIfAborted(signal);
 
     const totalPages = pdfDoc.numPages;
     if (!Number.isInteger(totalPages) || totalPages < 1) {
-      throw new Error("File PDF không có trang nào.");
+      throw new OcrClientError("File PDF không có trang nào.");
     }
 
     let targetPages: number[];
@@ -295,12 +317,14 @@ export async function preparePdfPagesForOcr(
       targetPages = Array.from({ length: count }, (_, idx) => idx + 1);
     } else {
       if (!Array.isArray(pageNumbers1Based) || pageNumbers1Based.length === 0) {
-        throw new Error("Vui lòng chọn ít nhất 1 trang PDF để trích xuất chữ.");
+        throw new OcrClientError(
+          "Vui lòng chọn ít nhất 1 trang PDF để trích xuất chữ."
+        );
       }
       const unique = new Set<number>();
       for (const pageNum of pageNumbers1Based) {
         if (!Number.isInteger(pageNum) || pageNum < 1 || pageNum > totalPages) {
-          throw new Error(
+          throw new OcrClientError(
             `Trang ${pageNum} nằm ngoài phạm vi hợp lệ (1–${totalPages}).`
           );
         }
@@ -308,7 +332,7 @@ export async function preparePdfPagesForOcr(
       }
       targetPages = Array.from(unique).sort((a, b) => a - b);
       if (targetPages.length > MAX_OCR_PAGES) {
-        throw new Error(
+        throw new OcrClientError(
           `Mỗi lần chỉ hỗ trợ tối đa ${MAX_OCR_PAGES} trang PDF. Vui lòng chọn khoảng trang nhỏ hơn.`
         );
       }
@@ -369,23 +393,27 @@ export async function preparePdfPagesForOcr(
     if (isAbortError(err)) {
       throw err;
     }
+    if (err instanceof OcrClientError) {
+      throw err;
+    }
     if (
       err instanceof Error &&
       (err.name === "PasswordException" || /password|encrypt/i.test(err.message))
     ) {
-      throw new Error(
+      throw new OcrClientError(
         "File PDF đang được đặt mật khẩu hoặc mã hóa nên chưa thể trích xuất chữ."
       );
     }
-    if (err instanceof Error && err.message) {
-      throw err;
-    }
-    throw new Error("Không thể đọc file PDF để trích xuất chữ.");
+    throw new OcrClientError(
+      "Không thể đọc file PDF. Vui lòng kiểm tra lại định dạng file."
+    );
   } finally {
     if (pdfDoc) {
       await pdfDoc.cleanup().catch(() => {});
     }
-    await loadingTask.destroy().catch(() => {});
+    if (loadingTask) {
+      await loadingTask.destroy().catch(() => {});
+    }
   }
 }
 
@@ -519,9 +547,7 @@ export async function runBatchedOcr(
         completedPages,
         totalPages,
         partialError:
-          err instanceof Error && err.message
-            ? err.message
-            : "Không thể xác thực phiên đăng nhập.",
+          "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.",
         cancelled: false,
       };
     }
@@ -533,6 +559,17 @@ export async function runBatchedOcr(
         totalPages,
         partialError: null,
         cancelled: true,
+      };
+    }
+
+    if (!idToken || !idToken.trim()) {
+      return {
+        text: chunks.join("\n\n"),
+        completedPages,
+        totalPages,
+        partialError:
+          "Phiên đăng nhập đã hết hạn hoặc không hợp lệ. Vui lòng đăng nhập lại.",
+        cancelled: false,
       };
     }
 

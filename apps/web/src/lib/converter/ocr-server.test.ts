@@ -306,6 +306,42 @@ describe("handleOcrRequest", () => {
     expect(oversizedTotalRes.status).toBe(400);
     const oversizedBody = (await oversizedTotalRes.json()) as { error: string };
     expect(oversizedBody.error).not.toMatch(FORBIDDEN_TERMS_RE);
+
+    // pageLabel > 60 chars returns clean Vietnamese 400
+    const longLabelReq = new Request("http://localhost/api/converter/ocr", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        pages: [
+          {
+            mimeType: "image/jpeg",
+            dataBase64: SAMPLE_BASE64,
+            pageLabel: "Trang ".repeat(15),
+          },
+        ],
+      }),
+    });
+    const longLabelRes = await handleOcrRequest(longLabelReq, {
+      verifyRequest: allowUser,
+    });
+    expect(longLabelRes.status).toBe(400);
+    const longLabelBody = (await longLabelRes.json()) as { error: string };
+    expect(longLabelBody.error).toBe("Nhãn trang không hợp lệ hoặc quá dài.");
+
+    // Non-object JSON body and missing/wrong-type pages return Vietnamese 400 without English Zod text
+    for (const invalidBody of ["\"plain-string\"", "null", "[]", "{}"]) {
+      const nonObjectReq = new Request("http://localhost/api/converter/ocr", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: invalidBody,
+      });
+      const nonObjectRes = await handleOcrRequest(nonObjectReq, {
+        verifyRequest: allowUser,
+      });
+      expect(nonObjectRes.status).toBe(400);
+      const nonObjectBody = (await nonObjectRes.json()) as { error: string };
+      expect(nonObjectBody.error).toBe("Dữ liệu ảnh gửi lên không hợp lệ.");
+    }
   });
 
   it("returns 200 with { text, pageCount } and Cache-Control: no-store on valid request", async () => {

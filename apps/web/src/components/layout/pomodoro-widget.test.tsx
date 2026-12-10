@@ -415,4 +415,41 @@ describe("PomodoroWidget", () => {
     const dialog = screen.getByRole("dialog", { name: /Pomodoro/i });
     expect(within(dialog).getByText(/0 phiên · 0 phút hôm nay/i)).toBeTruthy();
   });
+
+  it("uses viewport-safe fixed mobile positioning for popover & completion banner and resets prevToggleSignalRef on <= 0", async () => {
+    const { rerender } = render(<PomodoroWidget toggleSignal={1} />);
+    const pill = screen.getByRole("button", { name: /Đồng hồ Pomodoro/i });
+
+    // Open popover and verify responsive mobile classes
+    fireEvent.click(pill);
+    const dialog = screen.getByRole("dialog", { name: /Pomodoro/i });
+    expect(dialog.className).toContain("fixed");
+    expect(dialog.className).toContain("left-4");
+    expect(dialog.className).toContain("right-4");
+    expect(dialog.className).toContain("sm:absolute");
+    expect(dialog.className).toContain("sm:w-80");
+
+    // Start, finish focus session, close popover -> closed banner also uses fixed mobile positioning
+    fireEvent.click(within(dialog).getByRole("button", { name: "Bắt đầu" }));
+    await act(async () => {
+      vi.advanceTimersByTime(25 * 60 * 1000 + 1_000);
+    });
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Đóng đồng hồ Pomodoro" })
+    );
+    const closedBannerWrapper = screen.getByRole("status").parentElement;
+    expect(closedBannerWrapper?.className).toContain("fixed");
+    expect(closedBannerWrapper?.className).toContain("left-4");
+    expect(closedBannerWrapper?.className).toContain("right-4");
+    expect(closedBannerWrapper?.className).toContain("sm:absolute");
+    expect(closedBannerWrapper?.className).toContain("sm:w-72");
+
+    // Resetting toggleSignal to 0 and re-incrementing to 1 triggers toggleRunning again
+    rerender(<PomodoroWidget toggleSignal={0} />);
+    rerender(<PomodoroWidget toggleSignal={1} />);
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(pill.textContent).toContain("04:58");
+  });
 });

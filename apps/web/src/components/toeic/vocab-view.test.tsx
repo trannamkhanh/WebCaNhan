@@ -600,4 +600,163 @@ describe("VocabView", () => {
       screen.getByRole("button", { name: "Lật thẻ từ vựng onboarding" })
     ).toBeTruthy();
   });
+
+  it("jumps to 'Từ của tôi' and shows custom homonym when initialTab='custom' matches a starter word spelling", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-homonym";
+
+    render(
+      <VocabView
+        initialTier={null}
+        initialTab="custom"
+        initialSearchQuery="schedule"
+        searchToken={1}
+      />
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({
+        docs: [
+          {
+            id: "cv-custom-match",
+            data: () => ({
+              word: "reschedule",
+              meaningVi: "lên lịch lại cho schedule",
+              tier: 600,
+              topic: "Cá nhân",
+            }),
+          },
+          {
+            id: "cv-schedule",
+            data: () => ({
+              word: "schedule",
+              meaningVi: "lịch trình cá nhân riêng",
+              tier: 450,
+              topic: "Cá nhân",
+            }),
+          },
+        ],
+      });
+    });
+
+    expect(
+      screen
+        .getByRole("tab", { name: /Từ của tôi/i })
+        .getAttribute("aria-selected")
+    ).toBe("true");
+    const flipBtn = screen.getByRole("button", {
+      name: "Lật thẻ từ vựng schedule",
+    });
+    expect(flipBtn).toBeTruthy();
+
+    // Flip card to verify it displays the custom meaning, not the starter word's meaning
+    fireEvent.click(flipBtn);
+    expect(screen.getAllByText("lịch trình cá nhân riêng").length).toBeGreaterThan(0);
+    expect(screen.queryByText("lịch trình, thời gian biểu")).toBeNull();
+  });
+
+  it("prefers exact word match over word substring and meaningVi substring across tiers", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-rank-match";
+
+    const { rerender } = render(
+      <VocabView
+        initialTier={450}
+        initialSearchQuery="schedule"
+        searchToken={1}
+      />
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({
+        docs: [
+          {
+            id: "cv-meaning-hit",
+            data: () => ({
+              word: "bylaw",
+              meaningVi: "quy định ubquor và quorum",
+              tier: 600,
+              topic: "Pháp lý",
+            }),
+          },
+          {
+            id: "cv-sub-hit",
+            data: () => ({
+              word: "subquorum",
+              meaningVi: "túc số phụ",
+              tier: 600,
+              topic: "Pháp lý",
+            }),
+          },
+          {
+            id: "cv-exact-hit",
+            data: () => ({
+              word: "quorum",
+              meaningVi: "số đại biểu tối thiểu",
+              tier: 600,
+              topic: "Pháp lý",
+            }),
+          },
+          {
+            id: "cv-prefix-hit",
+            data: () => ({
+              word: "quorums",
+              meaningVi: "các mức túc số",
+              tier: 600,
+              topic: "Pháp lý",
+            }),
+          },
+        ],
+      });
+    });
+
+    // Cross-tier without initialTab: exact match in customWords beats meaningVi & substring matches appearing earlier
+    rerender(
+      <VocabView
+        initialTier={450}
+        initialSearchQuery="quorum"
+        searchToken={2}
+      />
+    );
+    expect(
+      screen
+        .getByRole("tab", { name: /Từ của tôi/i })
+        .getAttribute("aria-selected")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng quorum" })
+    ).toBeTruthy();
+
+    // Prefix/substring match on word beats earlier meaningVi match inside the same pool
+    rerender(
+      <VocabView
+        initialTier={null}
+        initialTab="custom"
+        initialSearchQuery="quor"
+        searchToken={3}
+      />
+    );
+    expect(
+      screen.queryByRole("button", { name: "Lật thẻ từ vựng subquorum" })
+    ).toBeNull();
+    // "quorum" starts with "quor", so prefix match wins ahead of "subquorum" and "bylaw"
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng quorum" })
+    ).toBeTruthy();
+
+    // Substring in word ("subquorum") beats earlier meaningVi match ("quy định túc số quorum")
+    rerender(
+      <VocabView
+        initialTier={null}
+        initialTab="custom"
+        initialSearchQuery="ubquor"
+        searchToken={4}
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng subquorum" })
+    ).toBeTruthy();
+  });
 });

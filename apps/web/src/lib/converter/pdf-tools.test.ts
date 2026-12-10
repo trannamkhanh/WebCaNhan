@@ -45,6 +45,7 @@ const TINY_JPEG_BYTES = Uint8Array.from(
 const pdfjsMockState = vi.hoisted(() => ({
   numPages: 2,
   failPassword: false,
+  failInvalid: false,
   onPageRendered: null as ((pageNum: number) => void) | null,
   viewportScales: [] as number[],
   pageCleanupSpy: vi.fn(),
@@ -66,7 +67,13 @@ vi.mock("pdfjs-dist", () => ({
               name: "PasswordException",
             })
           )
-        : Promise.resolve({
+        : pdfjsMockState.failInvalid
+          ? Promise.reject(
+              Object.assign(new Error("Invalid PDF structure."), {
+                name: "InvalidPDFException",
+              })
+            )
+          : Promise.resolve({
             numPages: pdfjsMockState.numPages,
             getPage: vi.fn(async (pageNum: number) => ({
               getViewport: vi.fn(({ scale }: { scale: number }) => {
@@ -610,11 +617,16 @@ describe("buildMinimalDocxBlob", () => {
       )
     ).toBeNull();
 
-    const dirtyBlob = await buildMinimalDocxBlob("Dòng\x00 sạch\x0B\r\nDòng hai");
+    const dirtyBlob = await buildMinimalDocxBlob(
+      "Dòng\x00 sạch\x0B\uD800\uFFFE\uDC00\uFFFF\uD83D\uDCC4\r\nDòng hai"
+    );
     const dirtyZip = await JSZip.loadAsync(await dirtyBlob.arrayBuffer());
     const dirtyXml = await dirtyZip.file("word/document.xml")!.async("string");
-    expect(dirtyXml).toContain("Dòng sạch");
+    expect(dirtyXml).toContain("Dòng sạch\uD83D\uDCC4");
     expect(dirtyXml).toContain("Dòng hai");
+    expect(dirtyXml).not.toContain("\uFFFE");
+    expect(dirtyXml).not.toContain("\uFFFF");
+    expect(dirtyXml).not.toContain("\uD800\uFFFE");
     expect(
       new DOMParser().parseFromString(dirtyXml, "application/xml").querySelector(
         "parsererror"
@@ -630,6 +642,7 @@ describe("compressPdfFile", () => {
   beforeEach(() => {
     pdfjsMockState.numPages = 2;
     pdfjsMockState.failPassword = false;
+    pdfjsMockState.failInvalid = false;
     pdfjsMockState.onPageRendered = null;
     pdfjsMockState.viewportScales = [];
     pdfjsMockState.pageCleanupSpy.mockClear();
@@ -788,6 +801,18 @@ describe("compressPdfFile", () => {
     expect(onProgress).not.toHaveBeenCalled();
     expect(pdfjsMockState.pageCleanupSpy).toHaveBeenCalledTimes(1);
     expect(pdfjsMockState.docCleanupSpy).toHaveBeenCalledTimes(1);
+    expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("maps InvalidPDFException to a clean Vietnamese error without leaking English pdfjs messages", async () => {
+    pdfjsMockState.failInvalid = true;
+    const file = new File([new Uint8Array([0x25, 0x50, 0x44, 0x46])], "broken.pdf", {
+      type: "application/pdf",
+    });
+
+    await expect(compressPdfFile(file, "balanced")).rejects.toThrow(
+      "Không thể nén file PDF. Vui lòng kiểm tra lại định dạng file."
+    );
     expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
   });
 });
