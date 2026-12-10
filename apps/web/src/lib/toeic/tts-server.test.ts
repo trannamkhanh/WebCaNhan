@@ -149,7 +149,7 @@ describe("parseScriptToSpeechTurns", () => {
     ]);
   });
 
-  it("handles single-narrator scripts with one Narrator turn and zero prompt instructions inside text", () => {
+  it("handles single-narrator scripts without multi-speaker keys and with zero prompt instructions inside text", () => {
     const plain =
       "Good morning, everyone. The shuttle bus leaves at 3:30 PM from Gate B.";
     const parsedPlain = parseScriptToSpeechTurns(plain, "AU");
@@ -161,13 +161,12 @@ describe("parseScriptToSpeechTurns", () => {
       annotations: [
         {
           type: "speech_metadata",
-          speaker: "Narrator",
           style: expect.stringContaining("Australian"),
         },
       ],
     });
     expect(parsedPlain.speakers).toHaveLength(1);
-    expect(parsedPlain.speakers[0].speaker).toBe("Narrator");
+    expect(parsedPlain.speakers[0].speaker).toBeUndefined();
     expect(parsedPlain.speakers[0].language).toBe("en-AU");
 
     const singleLabel =
@@ -177,7 +176,8 @@ describe("parseScriptToSpeechTurns", () => {
     expect(parsedLabeled.input[0].text).toBe(
       "Has the quarterly sales report been sent to the regional director yet?"
     );
-    expect(parsedLabeled.input[0].annotations[0]?.speaker).toBe("Narrator");
+    expect(parsedLabeled.input[0].annotations[0]?.speaker).toBeUndefined();
+    expect(parsedLabeled.speakers[0].speaker).toBeUndefined();
     expect(parsedLabeled.speakers[0].language).toBe("en-CA");
   });
 });

@@ -11,7 +11,7 @@ export const DEFAULT_GEMINI_TTS_MODEL = "gemini-3.8-flash-lite-tts";
 
 export interface SpeechMetadataAnnotation {
   type: "speech_metadata";
-  speaker: string;
+  speaker?: string;
   style: string;
 }
 
@@ -22,7 +22,7 @@ export interface SpeechTurnTextContent {
 }
 
 export interface SpeechSpeakerConfig {
-  speaker: string;
+  speaker?: string;
   voice: string;
   language: string;
 }
@@ -284,7 +284,6 @@ export function parseScriptToSpeechTurns(
         annotations: [
           {
             type: "speech_metadata",
-            speaker: "Narrator",
             style: profile.style,
           },
         ],
@@ -292,7 +291,6 @@ export function parseScriptToSpeechTurns(
     ],
     speakers: [
       {
-        speaker: "Narrator",
         voice: profile.primaryVoice,
         language: profile.language,
       },
@@ -347,7 +345,7 @@ function getCreateTtsInteraction(deps?: TtsServerDeps): CreateTtsInteractionFn {
       "TTS_NOT_CONFIGURED"
     );
   }
-  const client = new GoogleGenAI({ apiKey });
+  const client = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
   return (params) => client.interactions.create(params);
 }
 
