@@ -13,6 +13,14 @@ import {
   parseGeminiReportJson,
   parseGeneratedTestJson,
 } from "./gemini";
+import {
+  maxDuration as analyzeMaxDuration,
+  runtime as analyzeRuntime,
+} from "@/app/api/toeic/analyze/route";
+import {
+  maxDuration as generateTestMaxDuration,
+  runtime as generateTestRuntime,
+} from "@/app/api/toeic/generate-test/route";
 import { AuthError } from "../firebase/admin";
 
 interface ManifestDiagnosticItem {
@@ -524,5 +532,192 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
       },
     });
     expect(forbiddenGenRes.status).toBe(403);
+  });
+
+  it("supports weakness_10 and mock_batch_20 generation modes, accent auto-rotation, Cache-Control: no-store, and 60s route maxDuration", async () => {
+    expect(analyzeRuntime).toBe("nodejs");
+    expect(analyzeMaxDuration).toBe(60);
+    expect(generateTestRuntime).toBe("nodejs");
+    expect(generateTestMaxDuration).toBe(60);
+
+    const makeQuestionsForSkill = (
+      skill: DiagnosticQuestion["skill"],
+      count: number,
+      prefix: string,
+      withAccent = false
+    ): DiagnosticQuestion[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        id: `${prefix}-${skill}-${idx + 1}`,
+        skill,
+        subtopic: `Chủ điểm ${skill} ${idx + 1}`,
+        prompt: `Sample ${skill} prompt ${idx + 1}?`,
+        ...(skill === "listening"
+          ? {
+              audioScript: `Speaker: Sample generated audio script ${idx + 1}.`,
+              ...(withAccent && idx === 0 ? { accent: "CA" as const } : {}),
+            }
+          : {}),
+        ...(skill === "reading"
+          ? { passage: `Memo ${idx + 1}: Internal schedule notice for staff.` }
+          : {}),
+        options: [
+          `Option A ${skill} ${idx + 1}`,
+          `Option B ${skill} ${idx + 1}`,
+          `Option C ${skill} ${idx + 1}`,
+          `Option D ${skill} ${idx + 1}`,
+        ],
+        correctIndex: idx % 4,
+        explanationVi: `Giải thích tiếng Việt cho câu ${skill} ${idx + 1}.`,
+      }));
+
+    // 1. weakness_10 requires focusSkill and 10 items of that exact skill
+    const weaknessListening = makeQuestionsForSkill("listening", 10, "wk", true);
+    const parsedWeakness = parseGeneratedTestJson(
+      JSON.stringify({ questions: weaknessListening }),
+      "weakness_10",
+      "listening"
+    );
+    expect(parsedWeakness).toHaveLength(10);
+    expect(parsedWeakness.every((q) => q.skill === "listening")).toBe(true);
+    // Preserves explicit CA on item 0, rotates US/UK/AU/CA for items without accent
+    expect(parsedWeakness[0].accent).toBe("CA");
+    expect(parsedWeakness[1].accent).toBe("UK");
+    expect(parsedWeakness[2].accent).toBe("AU");
+    expect(parsedWeakness[3].accent).toBe("CA");
+    expect(parsedWeakness[4].accent).toBe("US");
+
+    // Rejects wrong skill mix or wrong count in weakness_10
+    const mixedWrongWeakness = [
+      ...makeQuestionsForSkill("grammar", 9, "wk"),
+      ...makeQuestionsForSkill("reading", 1, "wk"),
+    ];
+    expect(() =>
+      parseGeneratedTestJson(
+        JSON.stringify({ questions: mixedWrongWeakness }),
+        "weakness_10",
+        "grammar"
+      )
+    ).toThrow();
+    expect(() =>
+      parseGeneratedTestJson(
+        JSON.stringify({ questions: weaknessListening.slice(0, 9) }),
+        "weakness_10",
+        "listening"
+      )
+    ).toThrow();
+
+    // 2. mock_batch_20 enforces 20 items = 5 per skill and auto-rotates listening accents
+    const mockBatch20: DiagnosticQuestion[] = [
+      ...makeQuestionsForSkill("listening", 5, "b1"),
+      ...makeQuestionsForSkill("grammar", 5, "b1"),
+      ...makeQuestionsForSkill("vocabulary", 5, "b1"),
+      ...makeQuestionsForSkill("reading", 5, "b1"),
+    ];
+    const parsedMock = parseGeneratedTestJson(
+      JSON.stringify({ questions: mockBatch20 }),
+      "mock_batch_20"
+    );
+    expect(parsedMock).toHaveLength(20);
+    expect(
+      parsedMock.filter((q) => q.skill === "listening").map((q) => q.accent)
+    ).toEqual(["US", "UK", "AU", "CA", "US"]);
+
+    // Rejects imbalanced 20-question set (6 grammar / 4 reading)
+    const imbalancedMock = [
+      ...makeQuestionsForSkill("listening", 5, "bad"),
+      ...makeQuestionsForSkill("grammar", 6, "bad"),
+      ...makeQuestionsForSkill("vocabulary", 5, "bad"),
+      ...makeQuestionsForSkill("reading", 4, "bad"),
+    ];
+    expect(() =>
+      parseGeneratedTestJson(
+        JSON.stringify({ questions: imbalancedMock }),
+        "mock_batch_20"
+      )
+    ).toThrow();
+
+    // 3. generateMiniTestWithGemini forwards weakness_10 & mock_batch_20 options
+    const weaknessCreate = vi.fn(async () => ({
+      output_text: JSON.stringify({
+        questions: makeQuestionsForSkill("grammar", 10, "wg"),
+      }),
+    }));
+    const weaknessQs = await generateMiniTestWithGemini(
+      750,
+      { createInteraction: weaknessCreate },
+      {
+        mode: "weakness_10",
+        focusSkill: "grammar",
+        focusSubtopic: "Part 5 — Từ loại",
+      }
+    );
+    expect(weaknessQs).toHaveLength(10);
+    expect(weaknessCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        store: false,
+        input: expect.stringContaining("Part 5 — Từ loại"),
+      })
+    );
+
+    // 4. handleGenerateTestRequest validates focusSkill on weakness_10 and returns Cache-Control: no-store
+    const authUser = { uid: "u1", email: "minh@gmail.com", isOwner: true };
+    const missingFocusRes = await handleGenerateTestRequest(
+      new Request("http://localhost/api/toeic/generate-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ targetScore: 750, mode: "weakness_10" }),
+      }),
+      { verifyRequest: async () => authUser }
+    );
+    expect(missingFocusRes.status).toBe(400);
+
+    const okWeaknessRes = await handleGenerateTestRequest(
+      new Request("http://localhost/api/toeic/generate-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetScore: 750,
+          mode: "weakness_10",
+          focusSkill: "grammar",
+          focusSubtopic: "Part 5 — Từ loại",
+        }),
+      }),
+      {
+        verifyRequest: async () => authUser,
+        createInteraction: weaknessCreate,
+      }
+    );
+    expect(okWeaknessRes.status).toBe(200);
+    expect(okWeaknessRes.headers.get("Cache-Control")).toBe("no-store");
+    const okWeaknessBody = (await okWeaknessRes.json()) as {
+      questions: DiagnosticQuestion[];
+    };
+    expect(okWeaknessBody.questions).toHaveLength(10);
+
+    const mockCreate = vi.fn(async () => ({
+      output_text: JSON.stringify({ questions: mockBatch20 }),
+    }));
+    const okMockRes = await handleGenerateTestRequest(
+      new Request("http://localhost/api/toeic/generate-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetScore: 800,
+          mode: "mock_batch_20",
+          batchIndex: 2,
+        }),
+      }),
+      {
+        verifyRequest: async () => authUser,
+        createInteraction: mockCreate,
+      }
+    );
+    expect(okMockRes.status).toBe(200);
+    expect(okMockRes.headers.get("Cache-Control")).toBe("no-store");
+    const okMockBody = (await okMockRes.json()) as {
+      questions: DiagnosticQuestion[];
+    };
+    expect(okMockBody.questions).toHaveLength(20);
   });
 });

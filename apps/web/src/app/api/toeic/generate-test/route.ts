@@ -1,9 +1,10 @@
 import { handleGenerateTestRequest } from "@/lib/toeic/gemini";
 
 export const runtime = "nodejs";
+export const maxDuration = 60;
 
 /**
- * Generates a fresh 16-question TOEIC diagnostic mini-test for authenticated allowlisted users.
+ * Generates TOEIC diagnostic, weakness drill, or mock test question sets for authenticated allowlisted users.
  */
 export async function POST(req: Request): Promise<Response> {
   return handleGenerateTestRequest(req);

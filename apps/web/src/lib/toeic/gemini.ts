@@ -14,10 +14,22 @@ import type {
   DiagnosticQuestion,
   DiagnosticReport,
   DiagnosticSkill,
+  ToeicAccent,
   VocabTier,
 } from "@/types/domain";
 
 export const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
+
+export type GenerateTestMode = "diagnostic_16" | "weakness_10" | "mock_batch_20";
+
+export interface GenerateTestOptions {
+  mode?: GenerateTestMode;
+  focusSkill?: DiagnosticSkill;
+  focusSubtopic?: string;
+  batchIndex?: 1 | 2;
+}
+
+const ACCENT_ROTATION: readonly ToeicAccent[] = ["US", "UK", "AU", "CA"];
 
 export type CreateModelInteractionParams =
   Interactions.InteractionCreateParams.CreateModelInteractionParamsNonStreaming;
@@ -74,6 +86,7 @@ const tierSchema = z
   );
 
 const skillSchema = z.enum(["listening", "grammar", "vocabulary", "reading"]);
+const accentSchema = z.enum(["US", "UK", "AU", "CA"]);
 
 const reportSchema = z.object({
   estimatedScore: z.number().finite().min(0).max(990),
@@ -113,6 +126,14 @@ const generatedQuestionSchema = z.object({
     .max(3000)
     .nullish()
     .transform((val) => val ?? undefined),
+  accent: z
+    .union([accentSchema, z.literal(""), z.null()])
+    .optional()
+    .transform((val) =>
+      val === "US" || val === "UK" || val === "AU" || val === "CA"
+        ? val
+        : undefined
+    ),
   options: z
     .tuple([
       z.string().trim().min(1).max(400),
@@ -196,6 +217,7 @@ const GENERATED_TEST_JSON_SCHEMA = {
           prompt: { type: "string" },
           passage: { type: "string" },
           audioScript: { type: "string" },
+          accent: { type: "string", enum: ["US", "UK", "AU", "CA"] },
           options: { type: "array", items: { type: "string" } },
           correctIndex: { type: "integer" },
           explanationVi: { type: "string" },
@@ -261,9 +283,34 @@ const analyzeRequestSchema = z.object({
     .refine((g) => g.totalCorrect <= g.totalQuestions),
 });
 
-const generateRequestSchema = z.object({
-  targetScore: z.number().finite().min(450).max(990),
-});
+const generateModeSchema = z.enum([
+  "diagnostic_16",
+  "weakness_10",
+  "mock_batch_20",
+]);
+
+const generateRequestSchema = z
+  .object({
+    targetScore: z.number().finite().min(450).max(990),
+    mode: generateModeSchema.optional().default("diagnostic_16"),
+    focusSkill: skillSchema.optional(),
+    focusSubtopic: z
+      .string()
+      .trim()
+      .max(160)
+      .nullish()
+      .transform((val) => (val && val.length > 0 ? val : undefined)),
+    batchIndex: z.union([z.literal(1), z.literal(2)]).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.mode === "weakness_10" && !val.focusSkill) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["focusSkill"],
+        message: "Vui lòng chọn kỹ năng trọng tâm khi tạo bài luyện điểm yếu.",
+      });
+    }
+  });
 
 /**
  * Resolves the configured Gemini Interactions API model (defaulting to gemini-4-hydrogen).
@@ -411,9 +458,22 @@ export function parseGeminiReportJson(rawText: string): DiagnosticReport {
 }
 
 /**
- * Validates and parses a JSON string into exactly 16 balanced TOEIC diagnostic questions.
+ * Validates and parses a JSON string into balanced TOEIC questions for diagnostic_16,
+ * weakness_10, or mock_batch_20 test modes.
  */
-export function parseGeneratedTestJson(rawText: string): DiagnosticQuestion[] {
+export function parseGeneratedTestJson(
+  rawText: string,
+  mode: GenerateTestMode = "diagnostic_16",
+  expectedFocusSkill?: DiagnosticSkill
+): DiagnosticQuestion[] {
+  if (mode === "weakness_10" && !expectedFocusSkill) {
+    throw new GeminiServiceError(
+      "Vui lòng chọn kỹ năng trọng tâm cho bài luyện điểm yếu.",
+      400,
+      "INVALID_REQUEST"
+    );
+  }
+
   const cleaned = stripMarkdownFences(rawText);
   if (!cleaned) {
     throw new GeminiServiceError(
@@ -451,14 +511,17 @@ export function parseGeneratedTestJson(rawText: string): DiagnosticQuestion[] {
     );
   }
 
+  const expectedTotal =
+    mode === "weakness_10" ? 10 : mode === "mock_batch_20" ? 20 : 16;
+
   const validated = z
     .array(generatedQuestionSchema)
-    .length(16)
+    .length(expectedTotal)
     .safeParse(candidateArray);
 
   if (!validated.success) {
     throw new GeminiServiceError(
-      "Đề kiểm tra không đủ 16 câu hoặc sai cấu trúc đáp án.",
+      `Đề kiểm tra không đủ ${expectedTotal} câu hoặc sai cấu trúc đáp án.`,
       500,
       "INVALID_AI_OUTPUT"
     );
@@ -471,6 +534,7 @@ export function parseGeneratedTestJson(rawText: string): DiagnosticQuestion[] {
     reading: 0,
   };
   const seenIds = new Set<string>();
+  let listeningIdx = 0;
 
   const normalized: DiagnosticQuestion[] = [];
   for (const item of validated.data) {
@@ -482,14 +546,29 @@ export function parseGeneratedTestJson(rawText: string): DiagnosticQuestion[] {
       );
     }
     seenIds.add(item.id);
-    skillCounts[item.skill] += 1;
 
-    if (item.skill === "listening" && !item.audioScript?.trim()) {
+    if (mode === "weakness_10" && expectedFocusSkill && item.skill !== expectedFocusSkill) {
       throw new GeminiServiceError(
-        "Câu nghe tạo mới thiếu nội dung lời thoại để phát âm thanh.",
+        `Bài luyện điểm yếu phải gồm đủ 10 câu thuộc kỹ năng ${SKILL_LABELS_VI[expectedFocusSkill]}.`,
         500,
         "INVALID_AI_OUTPUT"
       );
+    }
+
+    skillCounts[item.skill] += 1;
+
+    let resolvedAccent: ToeicAccent | undefined;
+    if (item.skill === "listening") {
+      if (!item.audioScript?.trim()) {
+        throw new GeminiServiceError(
+          "Câu nghe tạo mới thiếu nội dung lời thoại để phát âm thanh.",
+          500,
+          "INVALID_AI_OUTPUT"
+        );
+      }
+      resolvedAccent =
+        item.accent ?? ACCENT_ROTATION[listeningIdx % ACCENT_ROTATION.length];
+      listeningIdx += 1;
     }
 
     normalized.push({
@@ -501,19 +580,23 @@ export function parseGeneratedTestJson(rawText: string): DiagnosticQuestion[] {
       ...(item.audioScript?.trim()
         ? { audioScript: item.audioScript.trim() }
         : {}),
+      ...(resolvedAccent ? { accent: resolvedAccent } : {}),
       options: item.options,
       correctIndex: item.correctIndex,
       explanationVi: item.explanationVi,
     });
   }
 
-  for (const skill of DIAGNOSTIC_SKILLS) {
-    if (skillCounts[skill] !== 4) {
-      throw new GeminiServiceError(
-        `Đề kiểm tra phải có đúng 4 câu cho mỗi kỹ năng (thiếu/thừa ở ${SKILL_LABELS_VI[skill]}).`,
-        500,
-        "INVALID_AI_OUTPUT"
-      );
+  if (mode === "diagnostic_16" || mode === "mock_batch_20") {
+    const perSkillTarget = mode === "mock_batch_20" ? 5 : 4;
+    for (const skill of DIAGNOSTIC_SKILLS) {
+      if (skillCounts[skill] !== perSkillTarget) {
+        throw new GeminiServiceError(
+          `Đề kiểm tra phải có đúng ${perSkillTarget} câu cho mỗi kỹ năng (thiếu/thừa ở ${SKILL_LABELS_VI[skill]}).`,
+          500,
+          "INVALID_AI_OUTPUT"
+        );
+      }
     }
   }
 
@@ -574,38 +657,117 @@ export async function analyzeWithGemini(
   return parseGeminiReportJson(rawText);
 }
 
+function buildTestGenerationPrompts(
+  safeTarget: number,
+  options?: GenerateTestOptions
+): { systemInstruction: string; input: string; maxOutputTokens: number } {
+  const mode: GenerateTestMode = options?.mode ?? "diagnostic_16";
+  const sharedRules = [
+    "Bạn là biên soạn viên đề luyện thi TOEIC nguyên bản.",
+    "Mỗi câu có mã id duy nhất, subtopic tiếng Việt ngắn gọn, 4 lựa chọn khác nhau hoàn toàn trong options, correctIndex từ 0 đến 3, và explanationVi giải thích rõ bằng tiếng Việt.",
+    "Không sao chép đề thi có bản quyền và không trả thêm văn bản ngoài JSON theo schema { questions: [...] }.",
+  ];
+  const listeningGuideline =
+    "Với câu listening: bắt buộc điền audioScript tiếng Anh tự nhiên (Part 2 một người nói hoặc Part 3/4 hội thoại theo định dạng từng dòng 'Sophie: ...\\nDaniel: ...' / thông báo công sở) và gán accent luân phiên trong ['US', 'UK', 'AU', 'CA']; prompt và đáp án viết tiếng Việt (Part 3/4) hoặc tiếng Anh (Part 2).";
+  const readingGuideline =
+    "Với câu reading: bắt buộc điền passage là email, memo hoặc thông báo công sở tiếng Anh ngắn gọn (60-110 từ), câu hỏi và đáp án tiếng Việt hoặc tiếng Anh tự nhiên.";
+
+  if (mode === "weakness_10") {
+    const focusSkill = options?.focusSkill as DiagnosticSkill;
+    const focusLabel = SKILL_LABELS_VI[focusSkill];
+    const subtopicHint = options?.focusSubtopic?.trim();
+    const skillRequirement =
+      focusSkill === "listening"
+        ? listeningGuideline
+        : focusSkill === "reading"
+          ? readingGuideline
+          : `Tập trung hoàn toàn vào dạng bài ${focusLabel} chuẩn TOEIC Part 5/6.`;
+
+    return {
+      systemInstruction: [
+        ...sharedRules,
+        `Tạo đúng 10 câu hỏi TOEIC gốc, TẤT CẢ đều có skill là "${focusSkill}" (${focusLabel}).`,
+        subtopicHint
+          ? `Ưu tiên xoáy sâu chủ điểm trọng tâm: "${subtopicHint}" cùng các biến thể liên quan hay ra thi.`
+          : `Bao quát các bẫy hay gặp ở kỹ năng ${focusLabel}.`,
+        skillRequirement,
+      ].join(" "),
+      input: `Hãy biên soạn bộ luyện điểm yếu gồm đúng 10 câu thuộc kỹ năng "${focusSkill}" (${focusLabel})${
+        subtopicHint ? `, trọng tâm "${subtopicHint}"` : ""
+      } cho người học mục tiêu ${safeTarget} điểm TOEIC.`,
+      maxOutputTokens: 8192,
+    };
+  }
+
+  if (mode === "mock_batch_20") {
+    const batchIndex = options?.batchIndex ?? 1;
+    const idPrefix = `b${batchIndex}-`;
+    return {
+      systemInstruction: [
+        ...sharedRules,
+        `Tạo đúng 20 câu hỏi TOEIC gốc (Phần ${batchIndex}), chia chính xác 4 kỹ năng: 5 câu listening, 5 câu grammar, 5 câu vocabulary, 5 câu reading.`,
+        `Đặt mã id bắt đầu bằng "${idPrefix}" (ví dụ ${idPrefix}l1..${idPrefix}r5) để phân biệt giữa các phần thi.`,
+        batchIndex === 2
+          ? "Ưu tiên các tình huống đa dạng khác với phần 1 (vận hành, nhân sự, tài chính, hội nghị, bảo trì)."
+          : "Bao quát bối cảnh văn phòng, giao nhận, lịch họp và thông báo khách hàng.",
+        listeningGuideline,
+        readingGuideline,
+      ].join(" "),
+      input: `Hãy biên soạn Phần ${batchIndex} của đề thi thử TOEIC gồm 20 câu (5 listening, 5 grammar, 5 vocabulary, 5 reading) phù hợp người học đặt mục tiêu ${safeTarget} điểm TOEIC.`,
+      maxOutputTokens: 12288,
+    };
+  }
+
+  return {
+    systemInstruction: [
+      ...sharedRules,
+      "Tạo đúng 16 câu hỏi TOEIC gốc, chia chính xác 4 kỹ năng: 4 câu listening, 4 câu grammar, 4 câu vocabulary, 4 câu reading.",
+      listeningGuideline,
+      readingGuideline,
+    ].join(" "),
+    input: `Hãy biên soạn một đề kiểm tra TOEIC mới gồm 16 câu (4 listening, 4 grammar, 4 vocabulary, 4 reading) phù hợp người học đặt mục tiêu ${safeTarget} điểm TOEIC.`,
+    maxOutputTokens: 8192,
+  };
+}
+
 /**
- * Generates a fresh 16-question TOEIC mini-test tailored to the user's target score.
+ * Generates a fresh TOEIC question set (16-Q diagnostic, 10-Q weakness drill, or 20-Q mock batch)
+ * tailored to the user's target score and optional focus area.
  */
 export async function generateMiniTestWithGemini(
   targetScore: number,
-  deps?: GeminiDeps
+  deps?: GeminiDeps,
+  options?: GenerateTestOptions
 ): Promise<DiagnosticQuestion[]> {
+  const mode: GenerateTestMode = options?.mode ?? "diagnostic_16";
+  if (mode === "weakness_10" && !options?.focusSkill) {
+    throw new GeminiServiceError(
+      "Vui lòng chọn kỹ năng trọng tâm khi tạo bài luyện điểm yếu.",
+      400,
+      "INVALID_REQUEST"
+    );
+  }
+
   const createInteraction = getCreateInteraction(deps);
   const model = deps?.model?.trim() || resolveGeminiModel();
   const safeTarget = Math.max(450, Math.min(990, Math.round(targetScore)));
+  const { systemInstruction, input, maxOutputTokens } =
+    buildTestGenerationPrompts(safeTarget, options);
 
   let response: InteractionOutputLike;
   try {
     response = await createInteraction({
       model,
       store: false,
-      system_instruction: [
-        "Bạn là biên soạn viên đề luyện thi TOEIC nguyên bản.",
-        "Tạo đúng 16 câu hỏi TOEIC gốc (không sao chép đề thi có bản quyền), chia chính xác 4 kỹ năng: 4 câu listening, 4 câu grammar, 4 câu vocabulary, 4 câu reading.",
-        "Mỗi câu có mã id duy nhất, subtopic tiếng Việt ngắn gọn, 4 lựa chọn khác nhau hoàn toàn trong options, correctIndex từ 0 đến 3, và explanationVi giải thích rõ bằng tiếng Việt.",
-        "Với 4 câu listening: bắt buộc điền audioScript tiếng Anh tự nhiên (Part 2/3/4 văn phòng, logistics, họp) để trình duyệt đọc thành tiếng; prompt và đáp án có thể viết tiếng Việt (Part 3/4) hoặc tiếng Anh (Part 2).",
-        "Với 4 câu reading: bắt buộc điền passage là email, memo hoặc thông báo công sở tiếng Anh ngắn gọn (60-110 từ), câu hỏi và đáp án tiếng Việt hoặc tiếng Anh tự nhiên.",
-        "Trả về duy nhất JSON theo schema { questions: [...] }.",
-      ].join(" "),
-      input: `Hãy biên soạn một đề kiểm tra TOEIC mới gồm 16 câu (4 listening, 4 grammar, 4 vocabulary, 4 reading) phù hợp người học đặt mục tiêu ${safeTarget} điểm TOEIC.`,
+      system_instruction: systemInstruction,
+      input,
       response_format: {
         type: "text",
         mime_type: "application/json",
         schema: GENERATED_TEST_JSON_SCHEMA as unknown as Record<string, unknown>,
       },
       generation_config: {
-        max_output_tokens: 8192,
+        max_output_tokens: maxOutputTokens,
       },
     });
   } catch (err) {
@@ -613,13 +775,16 @@ export async function generateMiniTestWithGemini(
   }
 
   const rawText = extractInteractionText(response);
-  return parseGeneratedTestJson(rawText);
+  return parseGeneratedTestJson(rawText, mode, options?.focusSkill);
 }
 
 function jsonResponse(body: unknown, status: number): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -728,9 +893,18 @@ export async function handleGenerateTestRequest(
 
   const parsed = generateRequestSchema.safeParse(rawBody);
   if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    const isFocusSkillIssue = firstIssue?.path.includes("focusSkill");
+    const isTargetScoreIssue = firstIssue?.path.includes("targetScore");
+    const errorMessage = isFocusSkillIssue
+      ? "Vui lòng chọn kỹ năng trọng tâm khi tạo bài luyện điểm yếu."
+      : isTargetScoreIssue
+        ? "Điểm mục tiêu TOEIC phải nằm trong khoảng 450 đến 990."
+        : "Tham số tạo đề luyện tập chưa hợp lệ.";
+
     return jsonResponse(
       {
-        error: "Điểm mục tiêu TOEIC phải nằm trong khoảng 450 đến 990.",
+        error: errorMessage,
         code: "INVALID_REQUEST",
       },
       400
@@ -740,7 +914,13 @@ export async function handleGenerateTestRequest(
   try {
     const questions = await generateMiniTestWithGemini(
       parsed.data.targetScore,
-      deps
+      deps,
+      {
+        mode: parsed.data.mode,
+        focusSkill: parsed.data.focusSkill,
+        focusSubtopic: parsed.data.focusSubtopic,
+        batchIndex: parsed.data.batchIndex,
+      }
     );
     return jsonResponse({ questions }, 200);
   } catch (err) {
