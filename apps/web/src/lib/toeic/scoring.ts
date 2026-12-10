@@ -129,7 +129,12 @@ export function gradeDiagnosticTest(
 function rankSkillsByAccuracy(
   skillScores: Record<DiagnosticSkill, DiagnosticSkillScore>
 ): DiagnosticSkill[] {
-  return [...DIAGNOSTIC_SKILLS].sort((a, b) => {
+  const testedSkills = DIAGNOSTIC_SKILLS.filter(
+    (skill) => (skillScores[skill]?.total ?? 0) > 0
+  );
+  const pool = testedSkills.length > 0 ? testedSkills : [...DIAGNOSTIC_SKILLS];
+
+  return pool.sort((a, b) => {
     const accA =
       skillScores[a].total > 0
         ? skillScores[a].correct / skillScores[a].total
@@ -220,13 +225,17 @@ export function buildFallbackReport(
 ): DiagnosticReport {
   const safeTarget = Math.max(450, Math.min(990, Math.round(targetScore)));
   const orderedWeakToStrong = rankSkillsByAccuracy(graded.skillScores);
-  const weakestSkill = orderedWeakToStrong[0];
-  const secondWeakestSkill = orderedWeakToStrong[1];
-  const thirdWeakestSkill = orderedWeakToStrong[2];
-  const strongestSkill = orderedWeakToStrong[orderedWeakToStrong.length - 1];
+  const testedSkills = orderedWeakToStrong.filter(
+    (skill) => (graded.skillScores[skill]?.total ?? 0) > 0
+  );
+  const activeSkills =
+    testedSkills.length > 0 ? testedSkills : orderedWeakToStrong;
+  const weakestSkill = activeSkills[0];
+  const strongestSkill = activeSkills[activeSkills.length - 1];
+  const isSingleSkill = testedSkills.length === 1;
 
   const strengths: string[] = [];
-  for (const skill of [...orderedWeakToStrong].reverse()) {
+  for (const skill of [...testedSkills].reverse()) {
     const score = graded.skillScores[skill];
     const pct = getSkillAccuracyPercent(score);
     if (pct >= 50) {
@@ -236,13 +245,22 @@ export function buildFallbackReport(
     }
   }
   if (strengths.length === 0) {
-    strengths.push(
-      "Đã hoàn thành đủ 16 câu kiểm tra 4 kỹ năng để xác định chính xác điểm xuất phát."
-    );
+    if (isSingleSkill) {
+      strengths.push(
+        `Đã hoàn thành đủ ${graded.totalQuestions} câu luyện ${SKILL_LABELS_VI[weakestSkill]} để khoanh vùng điểm cần cải thiện.`
+      );
+    } else {
+      const skillCount = testedSkills.length > 0 ? testedSkills.length : 4;
+      const questionCount =
+        graded.totalQuestions > 0 ? graded.totalQuestions : 16;
+      strengths.push(
+        `Đã hoàn thành đủ ${questionCount} câu kiểm tra ${skillCount} kỹ năng để xác định chính xác điểm xuất phát.`
+      );
+    }
   }
 
   const weaknesses: string[] = [];
-  for (const skill of orderedWeakToStrong) {
+  for (const skill of testedSkills) {
     const score = graded.skillScores[skill];
     const pct = getSkillAccuracyPercent(score);
     if (pct < 100) {
@@ -278,23 +296,70 @@ export function buildFallbackReport(
       ? `Còn khoảng ${gap} điểm để chạm mục tiêu ${targetLabel}.`
       : `Bạn đang tiệm cận hoặc vượt mục tiêu ${targetLabel}.`;
 
-  const overallSummary = `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu đúng (ước lượng khoảng ${graded.estimatedScore} điểm). ${gapText} Điểm sáng nhất là ${SKILL_LABELS_VI[strongestSkill]}; hai tuần đầu nên ưu tiên ${SKILL_LABELS_VI[weakestSkill]} và ${SKILL_LABELS_VI[secondWeakestSkill]} kết hợp bộ từ vựng mốc ${tierLabel}.`;
+  const overallSummary = isSingleSkill
+    ? `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu đúng ở phần ${SKILL_LABELS_VI[weakestSkill]} (ước lượng khoảng ${graded.estimatedScore} điểm). ${gapText} Hai tuần đầu nên tập trung củng cố ${SKILL_LABELS_VI[weakestSkill]} kết hợp bộ từ vựng mốc ${tierLabel}.`
+    : `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu đúng (ước lượng khoảng ${graded.estimatedScore} điểm). ${gapText} Điểm sáng nhất là ${SKILL_LABELS_VI[strongestSkill]}; hai tuần đầu nên ưu tiên ${SKILL_LABELS_VI[weakestSkill]} và ${SKILL_LABELS_VI[activeSkills[1]]} kết hợp bộ từ vựng mốc ${tierLabel}.`;
 
-  const studyPlan: DiagnosticReport["studyPlan"] = [
-    buildWeeklyAction(weakestSkill, tierLabel, 1),
-    buildWeeklyAction(secondWeakestSkill, tierLabel, 2),
-    buildWeeklyAction(thirdWeakestSkill, tierLabel, 3),
-    {
-      week: 4,
-      title: "Tuần 4: Tổng ôn 4 kỹ năng & kiểm tra lại tiến độ",
-      focus: "Tổng hợp",
-      dailyMinutes: 40,
-      actions: [
-        `Làm 1 lượt bài tập tổng hợp giữ tốc độ 12–15 phút cho 16 câu`,
-        `Làm lại bài đánh giá năng lực để đối chiếu mức tăng từ mốc ${graded.estimatedScore}`,
-      ],
-    },
-  ];
+  let studyPlan: DiagnosticReport["studyPlan"];
+  if (isSingleSkill) {
+    const focusLabel = SKILL_LABELS_VI[weakestSkill];
+    studyPlan = [
+      buildWeeklyAction(weakestSkill, tierLabel, 1),
+      {
+        week: 2,
+        title: `Tuần 2: Ôn lại câu sai & chủ điểm ${focusLabel}`,
+        focus: focusLabel,
+        dailyMinutes: 25,
+        actions: [
+          `Làm lại toàn bộ câu sai đã lưu ở mảng ${focusLabel} theo lịch lặp ngắt quãng`,
+          "Đối chiếu giải thích chi tiết từng câu sai để tránh lặp lại bẫy quen thuộc",
+        ],
+      },
+      {
+        week: 3,
+        title: `Tuần 3: Luyện tốc độ & phản xạ ${focusLabel}`,
+        focus: focusLabel,
+        dailyMinutes: 30,
+        actions: [
+          `Hoàn thành 1 lượt luyện 10 câu có bấm giờ cho mảng ${focusLabel}`,
+          `Ôn kết hợp bộ từ vựng mốc ${tierLabel} để xử lý nhanh ngữ cảnh câu hỏi`,
+        ],
+      },
+      {
+        week: 4,
+        title: `Tuần 4: Tổng ôn ${focusLabel} & kiểm tra lại tiến độ`,
+        focus: "Tổng hợp",
+        dailyMinutes: 35,
+        actions: [
+          `Làm lại 1 bài luyện ${focusLabel} có giới hạn thời gian để kiểm tra độ chắc`,
+          `Làm lại bài kiểm tra để đối chiếu mức tăng từ mốc ${graded.estimatedScore}`,
+        ],
+      },
+    ];
+  } else {
+    const secondSkill = activeSkills[1];
+    const thirdSkill = activeSkills[2] ?? activeSkills[0];
+    const skillCount = testedSkills.length > 0 ? testedSkills.length : 4;
+    const questionCount =
+      graded.totalQuestions > 0 ? graded.totalQuestions : 16;
+    const speedWindow = questionCount <= 16 ? "12–15" : "15–25";
+
+    studyPlan = [
+      buildWeeklyAction(weakestSkill, tierLabel, 1),
+      buildWeeklyAction(secondSkill, tierLabel, 2),
+      buildWeeklyAction(thirdSkill, tierLabel, 3),
+      {
+        week: 4,
+        title: `Tuần 4: Tổng ôn ${skillCount} kỹ năng & kiểm tra lại tiến độ`,
+        focus: "Tổng hợp",
+        dailyMinutes: 40,
+        actions: [
+          `Làm 1 lượt bài tập tổng hợp giữ tốc độ ${speedWindow} phút cho ${questionCount} câu`,
+          `Làm lại bài đánh giá năng lực để đối chiếu mức tăng từ mốc ${graded.estimatedScore}`,
+        ],
+      },
+    ];
+  }
 
   return {
     estimatedScore: graded.estimatedScore,

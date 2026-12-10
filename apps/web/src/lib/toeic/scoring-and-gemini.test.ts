@@ -258,6 +258,77 @@ describe("gradeDiagnosticTest & buildFallbackReport", () => {
     expect(new Set(week1to3Focuses).size).toBe(3);
     expect(week1to3Focuses).toEqual(["Nghe hiểu", "Từ vựng", "Ngữ pháp"]);
   });
+
+  it("excludes untested 0/0 skills from weaknesses, strengths, and recommendedFocus on single-skill weakness drills (Review Focus #3)", () => {
+    const grammarOnlyQuestions: DiagnosticQuestion[] = Array.from(
+      { length: 10 },
+      (_, idx) => ({
+        id: `weak-g-${idx + 1}`,
+        skill: "grammar",
+        subtopic: idx < 3 ? "Part 5 — Từ loại" : "Part 5 — Thì động từ",
+        prompt: `Sample grammar weakness prompt ${idx + 1}?`,
+        options: ["Opt A", "Opt B", "Opt C", "Opt D"],
+        correctIndex: 1,
+        explanationVi: `Giải thích câu ngữ pháp ${idx + 1}.`,
+      })
+    );
+    const answers: Record<string, number> = {};
+    grammarOnlyQuestions.forEach((q, idx) => {
+      answers[q.id] = idx < 7 ? q.correctIndex : 0;
+    });
+
+    const graded = gradeDiagnosticTest(grammarOnlyQuestions, answers);
+    expect(graded.skillScores).toEqual({
+      listening: { correct: 0, total: 0 },
+      grammar: { correct: 7, total: 10 },
+      vocabulary: { correct: 0, total: 0 },
+      reading: { correct: 0, total: 0 },
+    });
+
+    const report = buildFallbackReport(graded, 750);
+    expect(report.recommendedFocus).toBe("grammar");
+    expect(report.weaknesses).toHaveLength(1);
+    expect(report.weaknesses[0]).toContain("Ngữ pháp");
+    expect(report.strengths).toHaveLength(1);
+    expect(report.strengths[0]).toContain("Ngữ pháp");
+
+    const joinedInsights = [
+      ...report.weaknesses,
+      ...report.strengths,
+      report.overallSummary,
+      ...report.studyPlan.slice(0, 3).map((w) => w.focus),
+    ].join(" ");
+    expect(joinedInsights).not.toContain("Nghe hiểu");
+    expect(joinedInsights).not.toContain("Từ vựng");
+    expect(joinedInsights).not.toContain("Đọc hiểu");
+    expect(report.studyPlan).toHaveLength(4);
+
+    // Low score (3/10) single-skill fallback still excludes untested skills and avoids "16 câu" / "4 kỹ năng"
+    const lowAnswers: Record<string, number> = {};
+    grammarOnlyQuestions.forEach((q, idx) => {
+      lowAnswers[q.id] = idx < 3 ? q.correctIndex : 0;
+    });
+    const lowReport = buildFallbackReport(
+      gradeDiagnosticTest(grammarOnlyQuestions, lowAnswers),
+      750
+    );
+    expect(lowReport.recommendedFocus).toBe("grammar");
+    expect(lowReport.strengths[0]).toContain("Ngữ pháp");
+    expect(lowReport.strengths[0]).not.toContain("4 kỹ năng");
+    expect(lowReport.weaknesses).toHaveLength(1);
+
+    // Perfect (10/10) single-skill fallback does not fabricate weaknesses for untested 0/0 skills
+    const perfectAnswers = Object.fromEntries(
+      grammarOnlyQuestions.map((q) => [q.id, q.correctIndex])
+    );
+    const perfectReport = buildFallbackReport(
+      gradeDiagnosticTest(grammarOnlyQuestions, perfectAnswers),
+      750
+    );
+    expect(perfectReport.recommendedFocus).toBe("grammar");
+    expect(perfectReport.weaknesses).toHaveLength(1);
+    expect(perfectReport.weaknesses[0]).not.toContain("0/0");
+  });
 });
 
 describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", () => {
