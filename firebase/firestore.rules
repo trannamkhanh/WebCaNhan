@@ -122,7 +122,7 @@ service cloud.firestore {
   // lowercase Gmail address (matching OWNER_EMAIL / NEXT_PUBLIC_OWNER_EMAIL)
   // before running: firebase deploy --only firestore:rules
   function ownerEmail() {
-    return 'replace-with-owner@gmail.com';
+    return 'namkhanhtran10@gmail.com';
   }
 
   match /databases/{database}/documents {
