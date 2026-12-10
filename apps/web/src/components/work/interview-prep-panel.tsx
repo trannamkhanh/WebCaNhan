@@ -289,6 +289,7 @@ function InterviewCardModal({
 
   const handleFormSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
     setFormError(null);
 
     const trimmedQuestion = question.trim();
@@ -530,10 +531,17 @@ export function InterviewPrepPanel() {
   const [searchQuery, setSearchQuery] = useState("");
 
   // Flashcard session state
-  const [sessionQueueIds, setSessionQueueIds] = useState<string[]>([]);
-  const [cardIndex, setCardIndex] = useState(0);
-  const [flipped, setFlipped] = useState(false);
-  const [sessionComplete, setSessionComplete] = useState(false);
+  const [session, setSession] = useState<{
+    queueIds: string[];
+    cardIndex: number;
+    flipped: boolean;
+    sessionComplete: boolean;
+  }>({
+    queueIds: [],
+    cardIndex: 0,
+    flipped: false,
+    sessionComplete: false,
+  });
 
   // List accordion state
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
@@ -550,6 +558,7 @@ export function InterviewPrepPanel() {
   persistedCardsRef.current = persistedCards;
   const lastQueueFilterKeyRef = useRef<string | null>(null);
   const pendingJumpCardIdRef = useRef<string | null>(null);
+  const rateSeqByCardIdRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     mountedRef.current = true;
@@ -561,6 +570,7 @@ export function InterviewPrepPanel() {
   // Subscribe to users/{uid}/interviewCards when signed in (no composite index needed)
   useEffect(() => {
     lastQueueFilterKeyRef.current = null;
+    rateSeqByCardIdRef.current.clear();
 
     if (!isLiveMode || !liveUid) {
       setPersistedCards([]);
@@ -651,24 +661,28 @@ export function InterviewPrepPanel() {
       );
       const jumpId = pendingJumpCardIdRef.current;
       let nextQueue = ordered;
-      let nextIndex = 0;
 
       if (jumpId && filteredCardsById.has(jumpId)) {
         nextQueue = [jumpId, ...ordered.filter((id) => id !== jumpId)];
-        nextIndex = 0;
         pendingJumpCardIdRef.current = null;
       }
 
-      setSessionQueueIds(nextQueue);
-      setCardIndex(nextIndex);
-      setFlipped(false);
-      setSessionComplete(false);
+      setSession({
+        queueIds: nextQueue,
+        cardIndex: 0,
+        flipped: false,
+        sessionComplete: false,
+      });
       return;
     }
 
     const jumpId = pendingJumpCardIdRef.current;
-    setSessionQueueIds((prev) => {
-      const preserved = prev.filter((id) => filteredCardsById.has(id));
+    if (jumpId && filteredCardsById.has(jumpId)) {
+      pendingJumpCardIdRef.current = null;
+    }
+
+    setSession((prev) => {
+      const preserved = prev.queueIds.filter((id) => filteredCardsById.has(id));
       const seen = new Set(preserved);
       const added: string[] = [];
       for (const card of filteredCards) {
@@ -680,37 +694,59 @@ export function InterviewPrepPanel() {
       let nextQueue = [...preserved, ...added];
       if (jumpId && filteredCardsById.has(jumpId)) {
         nextQueue = [jumpId, ...nextQueue.filter((id) => id !== jumpId)];
+        return {
+          queueIds: nextQueue,
+          cardIndex: 0,
+          flipped: false,
+          sessionComplete: false,
+        };
       }
-      return nextQueue;
-    });
 
-    if (jumpId && filteredCardsById.has(jumpId)) {
-      pendingJumpCardIdRef.current = null;
-      setCardIndex(0);
-      setFlipped(false);
-      setSessionComplete(false);
-      return;
-    }
+      if (nextQueue.length === 0) {
+        return {
+          queueIds: [],
+          cardIndex: 0,
+          flipped: false,
+          sessionComplete: false,
+        };
+      }
 
-    const remainingCount = filteredCards.length;
-    setCardIndex((prev) => {
-      if (remainingCount === 0) return 0;
-      return Math.min(prev, remainingCount - 1);
+      const clampedIndex = Math.min(prev.cardIndex, nextQueue.length - 1);
+      const prevActiveId = prev.queueIds[prev.cardIndex];
+      const nextActiveId = nextQueue[clampedIndex];
+      const activeChanged = prevActiveId !== nextActiveId;
+
+      return {
+        queueIds: nextQueue,
+        cardIndex: clampedIndex,
+        flipped: activeChanged ? false : prev.flipped,
+        sessionComplete: prev.sessionComplete,
+      };
     });
-    if (remainingCount === 0) {
-      setSessionComplete(false);
-    }
   }, [filterKey, filteredCards, filteredCardsById, loading]);
 
   const rebuildQueue = useCallback(() => {
     const ordered = selectInterviewQueue(filteredCards, Date.now()).map(
       (card) => card.id
     );
-    setSessionQueueIds(ordered);
-    setCardIndex(0);
-    setFlipped(false);
-    setSessionComplete(false);
+    setSession({
+      queueIds: ordered,
+      cardIndex: 0,
+      flipped: false,
+      sessionComplete: false,
+    });
   }, [filteredCards]);
+
+  const setFlipped = useCallback((nextFlipped: boolean) => {
+    setSession((prev) =>
+      prev.flipped === nextFlipped ? prev : { ...prev, flipped: nextFlipped }
+    );
+  }, []);
+
+  const sessionQueueIds = session.queueIds;
+  const cardIndex = session.cardIndex;
+  const flipped = session.flipped;
+  const sessionComplete = session.sessionComplete;
 
   const currentCard = useMemo(() => {
     if (sessionQueueIds.length === 0) {
@@ -759,29 +795,46 @@ export function InterviewPrepPanel() {
         (item) => item.id === payload.id
       );
 
+      persistedCardsRef.current = upsertPersistedCard(
+        persistedCardsRef.current,
+        payload
+      );
       setPersistedCards((prev) => upsertPersistedCard(prev, payload));
 
       const currentId = currentCard.id;
-      let nextQueue = sessionQueueIds;
-      if (
-        rating === "again" &&
-        sessionQueueIds.length > 1 &&
-        sessionQueueIds.filter((id) => id === currentId).length < 2
-      ) {
-        nextQueue = [...sessionQueueIds, currentId];
-        setSessionQueueIds(nextQueue);
-      }
+      setSession((prev) => {
+        let nextQueue = prev.queueIds;
+        if (
+          rating === "again" &&
+          prev.queueIds.length > 1 &&
+          prev.queueIds.filter((id) => id === currentId).length < 2
+        ) {
+          nextQueue = [...prev.queueIds, currentId];
+        }
 
-      if (cardIndex + 1 >= nextQueue.length) {
-        setSessionComplete(true);
-      } else {
-        setCardIndex(cardIndex + 1);
-        setFlipped(false);
-      }
+        if (prev.cardIndex + 1 >= nextQueue.length) {
+          return {
+            ...prev,
+            queueIds: nextQueue,
+            flipped: false,
+            sessionComplete: true,
+          };
+        }
+
+        return {
+          queueIds: nextQueue,
+          cardIndex: prev.cardIndex + 1,
+          flipped: false,
+          sessionComplete: false,
+        };
+      });
 
       if (!isLiveMode || !liveUid) {
         return;
       }
+
+      const writeSeq = (rateSeqByCardIdRef.current.get(payload.id) ?? 0) + 1;
+      rateSeqByCardIdRef.current.set(payload.id, writeSeq);
 
       try {
         const db = getFirestoreDb();
@@ -791,53 +844,70 @@ export function InterviewPrepPanel() {
         );
       } catch {
         if (!mountedRef.current) return;
+        if (rateSeqByCardIdRef.current.get(payload.id) !== writeSeq) {
+          return;
+        }
         setPersistedCards((prev) => {
-          if (prevEntry) {
-            return upsertPersistedCard(prev, prevEntry);
-          }
-          return prev.filter((item) => item.id !== payload.id);
+          const next = prevEntry
+            ? upsertPersistedCard(prev, prevEntry)
+            : prev.filter((item) => item.id !== payload.id);
+          persistedCardsRef.current = next;
+          return next;
         });
         setMutationError(
           "Không thể lưu tiến độ ôn tập. Vui lòng kiểm tra kết nối và thử lại."
         );
       }
     },
-    [cardIndex, currentCard, isLiveMode, liveUid, sessionQueueIds]
+    [currentCard, isLiveMode, liveUid]
   );
 
   const handlePrevCard = useCallback(() => {
-    if (sessionQueueIds.length === 0) return;
-    setSessionComplete(false);
-    setFlipped(false);
-    setCardIndex((prev) =>
-      prev > 0 ? prev - 1 : sessionQueueIds.length - 1
-    );
-  }, [sessionQueueIds.length]);
+    setSession((prev) => {
+      if (prev.queueIds.length === 0) return prev;
+      return {
+        ...prev,
+        sessionComplete: false,
+        flipped: false,
+        cardIndex:
+          prev.cardIndex > 0 ? prev.cardIndex - 1 : prev.queueIds.length - 1,
+      };
+    });
+  }, []);
 
   const handleNextCard = useCallback(() => {
-    if (sessionQueueIds.length === 0) return;
-    setSessionComplete(false);
-    setFlipped(false);
-    setCardIndex((prev) =>
-      prev + 1 < sessionQueueIds.length ? prev + 1 : 0
-    );
-  }, [sessionQueueIds.length]);
+    setSession((prev) => {
+      if (prev.queueIds.length === 0) return prev;
+      return {
+        ...prev,
+        sessionComplete: false,
+        flipped: false,
+        cardIndex:
+          prev.cardIndex + 1 < prev.queueIds.length ? prev.cardIndex + 1 : 0,
+      };
+    });
+  }, []);
 
-  const handleJumpToCard = useCallback(
-    (cardId: string) => {
-      const existingIndex = sessionQueueIds.indexOf(cardId);
+  const handleJumpToCard = useCallback((cardId: string) => {
+    setSession((prev) => {
+      const existingIndex = prev.queueIds.indexOf(cardId);
       if (existingIndex >= 0) {
-        setCardIndex(existingIndex);
-      } else {
-        setSessionQueueIds((prev) => [cardId, ...prev]);
-        setCardIndex(0);
+        return {
+          ...prev,
+          cardIndex: existingIndex,
+          flipped: false,
+          sessionComplete: false,
+        };
       }
-      setStudyMode("flashcard");
-      setSessionComplete(false);
-      setFlipped(false);
-    },
-    [sessionQueueIds]
-  );
+      return {
+        queueIds: [cardId, ...prev.queueIds],
+        cardIndex: 0,
+        flipped: false,
+        sessionComplete: false,
+      };
+    });
+    setStudyMode("flashcard");
+  }, []);
 
   const handleOpenCreateModal = useCallback(() => {
     setEditingCard(null);
@@ -945,10 +1015,6 @@ export function InterviewPrepPanel() {
       if (!card.isCustom) return;
       setMutationError(null);
 
-      const prevEntry = persistedCardsRef.current.find(
-        (item) => item.id === card.id
-      );
-
       if (!isLiveMode || !liveUid) {
         setPersistedCards((prev) => prev.filter((item) => item.id !== card.id));
         setExpandedIds((prev) => {
@@ -976,9 +1042,6 @@ export function InterviewPrepPanel() {
         setFlipped(false);
       } catch {
         if (!mountedRef.current) return;
-        if (prevEntry) {
-          setPersistedCards((prev) => upsertPersistedCard(prev, prevEntry));
-        }
         setMutationError("Không thể xóa câu hỏi này. Vui lòng thử lại.");
       } finally {
         if (mountedRef.current) {
@@ -986,7 +1049,7 @@ export function InterviewPrepPanel() {
         }
       }
     },
-    [isLiveMode, liveUid]
+    [isLiveMode, liveUid, setFlipped]
   );
 
   const handleResetStarterCard = useCallback(
@@ -1007,9 +1070,6 @@ export function InterviewPrepPanel() {
         updatedAt: resetNowMs,
       };
       const payload = buildInterviewCardFirestorePayload(resetCard);
-      const prevEntry = persistedCardsRef.current.find(
-        (item) => item.id === card.id
-      );
 
       if (!isLiveMode || !liveUid) {
         setPersistedCards((prev) => upsertPersistedCard(prev, payload));
@@ -1027,9 +1087,6 @@ export function InterviewPrepPanel() {
         setPersistedCards((prev) => upsertPersistedCard(prev, payload));
       } catch {
         if (!mountedRef.current) return;
-        if (prevEntry) {
-          setPersistedCards((prev) => upsertPersistedCard(prev, prevEntry));
-        }
         setMutationError(
           "Không thể đặt lại tiến độ thẻ lúc này. Vui lòng thử lại."
         );

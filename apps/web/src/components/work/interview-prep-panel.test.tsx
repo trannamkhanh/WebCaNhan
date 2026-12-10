@@ -541,4 +541,85 @@ describe("InterviewPrepPanel", () => {
     // Card was still re-queued at the end (20 -> 21)
     expect(screen.getByText("Thẻ 2 / 21")).toBeTruthy();
   });
+
+  it("completes a full flashcard round including a re-queued 'Chưa thuộc' card beyond filteredCards.length", async () => {
+    render(<InterviewPrepPanel />);
+
+    // Filter to 3-card Phỏng vấn EN category
+    const filterGroup = screen.getByRole("group", { name: /Lọc theo chủ đề/i });
+    fireEvent.click(
+      within(filterGroup).getByRole("button", { name: "Phỏng vấn EN" })
+    );
+
+    const enCards = STARTER_INTERVIEW_CARDS.filter(
+      (card) => card.category === "behavioral_en"
+    );
+    expect(enCards).toHaveLength(3);
+    expect(screen.getByText("Thẻ 1 / 3")).toBeTruthy();
+    expect(screen.getByText(enCards[0].question)).toBeTruthy();
+
+    // 1. Rate Card 1 "Chưa thuộc" -> queue expands to 4 and advances to Card 2
+    fireEvent.click(screen.getByRole("button", { name: /Chưa thuộc/i }));
+    expect(screen.getByText("Thẻ 2 / 4")).toBeTruthy();
+    expect(screen.getByText(enCards[1].question)).toBeTruthy();
+
+    // 2. Rate Card 2 "Nhớ sơ" -> advances to Card 3
+    fireEvent.click(screen.getByRole("button", { name: /Nhớ sơ/i }));
+    expect(screen.getByText("Thẻ 3 / 4")).toBeTruthy();
+    expect(screen.getByText(enCards[2].question)).toBeTruthy();
+
+    // 3. Rate Card 3 "Trả lời tự tin" -> advances to re-queued Card 1 at index 3 (Thẻ 4 / 4)
+    fireEvent.click(screen.getByRole("button", { name: /Trả lời tự tin/i }));
+    expect(screen.getByText("Thẻ 4 / 4")).toBeTruthy();
+    expect(screen.getByText(enCards[0].question)).toBeTruthy();
+
+    // 4. Rate re-queued Card 1 "Nhớ sơ" -> round completes cleanly
+    fireEvent.click(screen.getByRole("button", { name: /Nhớ sơ/i }));
+    expect(screen.getByText(/Đã hoàn thành lượt ôn hiện tại/i)).toBeTruthy();
+  });
+
+  it("ignores stale setDoc rejection when a newer rating on the same card supersedes it", async () => {
+    authState.value = makeLiveAuth("uid-live-race");
+    render(<InterviewPrepPanel />);
+
+    await act(async () => {
+      firestoreMocks.snapshotNext?.({ docs: [] });
+    });
+
+    let rejectFirst!: (err: Error) => void;
+    let resolveSecond!: () => void;
+    firestoreMocks.setDoc
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((_res, rej) => {
+            rejectFirst = rej;
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<void>((res) => {
+            resolveSecond = res;
+          })
+      );
+
+    // Rate card 1 as "Nhớ sơ" (pending #1), go back, then rate card 1 as "Trả lời tự tin" (pending #2)
+    fireEvent.click(screen.getByRole("button", { name: /Nhớ sơ/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Thẻ trước/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Trả lời tự tin/i }));
+
+    const summary = screen.getByLabelText(/Tổng quan ôn tập/i);
+    expect(within(summary).getByText("19")).toBeTruthy();
+
+    // Stale failure of write #1 must NOT clobber write #2's optimistic state or show error
+    await act(async () => {
+      rejectFirst(new Error("stale network timeout"));
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(summary).getByText("19")).toBeTruthy();
+
+    await act(async () => {
+      resolveSecond();
+    });
+    expect(within(summary).getByText("19")).toBeTruthy();
+  });
 });
