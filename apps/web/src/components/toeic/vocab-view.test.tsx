@@ -913,4 +913,71 @@ describe("VocabView", () => {
     expect(screen.getAllByText("audit").length).toBeGreaterThan(0);
     expect(screen.getAllByText("vendor").length).toBeGreaterThan(0);
   });
+
+  it("renders horizontally scrollable tier tabs on mobile and skips 3D flashcard tilt for touch pointers", () => {
+    render(<VocabView initialTier={450} />);
+
+    const tablist = screen.getByRole("tablist", {
+      name: "Mốc từ vựng TOEIC",
+    });
+    expect(tablist.className).toContain("overflow-x-auto");
+    expect(tablist.className).toContain("no-scrollbar");
+    expect(tablist.className).toContain("sm:inline-grid");
+
+    const tierTabLabels = [/^450$/, /^600$/, /^750$/, /^900\+$/, /Từ của tôi/i];
+    for (const label of tierTabLabels) {
+      const tab = within(tablist).getByRole("tab", { name: label });
+      expect(tab.className).toContain("shrink-0");
+      expect(tab.className).toContain("whitespace-nowrap");
+    }
+
+    const frontFlipBtn = screen.getByRole("button", {
+      name: "Lật thẻ từ vựng schedule",
+    });
+    const tiltCard = frontFlipBtn.closest('[style*="perspective"]') as HTMLElement;
+    expect(tiltCard).toBeTruthy();
+
+    vi.spyOn(tiltCard, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 260,
+      right: 400,
+      bottom: 260,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+
+    const tiltInner = tiltCard.firstElementChild as HTMLElement;
+    expect(tiltInner.style.transform).toBe("rotateX(0deg) rotateY(0deg)");
+
+    // Touch pointer move should NOT apply 3D tilt or throw
+    fireEvent.pointerMove(tiltCard, {
+      pointerType: "touch",
+      clientX: 360,
+      clientY: 20,
+    });
+    expect(tiltInner.style.transform).toBe("rotateX(0deg) rotateY(0deg)");
+
+    // Mouse pointer move DOES apply 3D tilt (proving pointerType check differentiates mouse vs touch)
+    fireEvent.pointerMove(tiltCard, {
+      pointerType: "mouse",
+      clientX: 360,
+      clientY: 20,
+    });
+    expect(tiltInner.style.transform).not.toBe("rotateX(0deg) rotateY(0deg)");
+
+    // Pointer leave resets tilt
+    fireEvent.pointerLeave(tiltCard);
+    expect(tiltInner.style.transform).toBe("rotateX(0deg) rotateY(0deg)");
+
+    // Tapping the flashcard still flips cleanly
+    fireEvent.click(frontFlipBtn);
+    expect(
+      screen
+        .getByRole("button", { name: "Úp lại thẻ từ vựng schedule" })
+        .getAttribute("aria-pressed")
+    ).toBe("true");
+  });
 });

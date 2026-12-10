@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -389,6 +390,7 @@ export function ListeningView({
   onRecordDemoMistakes,
 }: ListeningViewProps = {}) {
   const { user, isDemoMode } = useAuth();
+  const drillListId = useId();
   const mountedRef = useRef(true);
   const demoMistakesRef = useRef<Map<string, ToeicMistakeDoc>>(new Map());
 
@@ -403,6 +405,7 @@ export function ListeningView({
 
   // Mode A: Built-in TOEIC drill state
   const [partFilter, setPartFilter] = useState<PartFilter>("all");
+  const [mobileDrillPickerOpen, setMobileDrillPickerOpen] = useState(false);
   const [selectedDrillId, setSelectedDrillId] = useState<string>(
     TOEIC_LISTENING_DRILLS[0]?.id ?? "drill-1"
   );
@@ -578,40 +581,46 @@ export function ListeningView({
   };
 
   // Mode A: select another drill
-  const handleSelectDrill = useCallback((drillId: string) => {
-    if (drillId === selectedDrill.id) return;
-    if (drillAudioRef.current) {
-      drillAudioRef.current.pause();
-      drillAudioRef.current.currentTime = 0;
-    }
-    const nextAttempt = attemptCounterRef.current + 1;
-    attemptCounterRef.current = nextAttempt;
-    activeAttemptKeyRef.current = `${drillId}:${nextAttempt}`;
-    persistOpIdRef.current += 1;
+  const handleSelectDrill = useCallback(
+    (drillId: string, options?: { keepPickerOpen?: boolean }) => {
+      if (!options?.keepPickerOpen) {
+        setMobileDrillPickerOpen(false);
+      }
+      if (drillId === selectedDrill.id) return;
+      if (drillAudioRef.current) {
+        drillAudioRef.current.pause();
+        drillAudioRef.current.currentTime = 0;
+      }
+      const nextAttempt = attemptCounterRef.current + 1;
+      attemptCounterRef.current = nextAttempt;
+      activeAttemptKeyRef.current = `${drillId}:${nextAttempt}`;
+      persistOpIdRef.current += 1;
 
-    setSelectedDrillId(drillId);
-    setDrillPlaying(false);
-    setDrillCurrentTime(0);
-    setDrillDuration(0);
-    setDrillAudioError(null);
-    setShowTranscript(false);
-    selectedAnswersRef.current = {};
-    setSelectedAnswers({});
-    setSavedAttemptKey(null);
-    setAttemptCounter(nextAttempt);
-    setSavingDrillScore(false);
-    setDrillSaveNotice(null);
-    setDrillSaveFailed(false);
-    setModeADictationInput("");
-    setModeADictationResult(null);
-  }, [selectedDrill.id]);
+      setSelectedDrillId(drillId);
+      setDrillPlaying(false);
+      setDrillCurrentTime(0);
+      setDrillDuration(0);
+      setDrillAudioError(null);
+      setShowTranscript(false);
+      selectedAnswersRef.current = {};
+      setSelectedAnswers({});
+      setSavedAttemptKey(null);
+      setAttemptCounter(nextAttempt);
+      setSavingDrillScore(false);
+      setDrillSaveNotice(null);
+      setDrillSaveFailed(false);
+      setModeADictationInput("");
+      setModeADictationResult(null);
+    },
+    [selectedDrill.id]
+  );
 
   const handleChangePartFilter = (nextPart: PartFilter) => {
     setPartFilter(nextPart);
     if (nextPart !== "all" && selectedDrill.part !== nextPart) {
       const firstMatch = TOEIC_LISTENING_DRILLS.find((d) => d.part === nextPart);
       if (firstMatch) {
-        handleSelectDrill(firstMatch.id);
+        handleSelectDrill(firstMatch.id, { keepPickerOpen: true });
       }
     }
   };
@@ -1272,7 +1281,7 @@ export function ListeningView({
   return (
     <section className="space-y-4">
       {/* Header & Origin UI 2-Tab Mode Switcher */}
-      <div className="ui-card p-5">
+      <div className="ui-card p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
@@ -1346,10 +1355,45 @@ export function ListeningView({
 
       {activeMode === "drill" ? (
         /* MODE A: Built-in TOEIC Listening Drills */
-        <div className="grid gap-4 lg:grid-cols-[310px_minmax(0,1fr)]">
-          {/* Drill Selector Sidebar */}
-          <div className="space-y-3">
-            <div className="ui-card p-4">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[310px_minmax(0,1fr)] lg:grid-rows-[auto_1fr] lg:items-start">
+          {/* Drill Selector Sidebar (Mobile collapsible bar + Drill List) */}
+          <div className="space-y-3 lg:col-start-1 lg:row-start-1">
+            {/* Mobile-only compact drill selector toggle */}
+            <div className="ui-card flex items-center justify-between gap-2.5 p-3 lg:hidden">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
+                  <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-semibold text-[var(--text)]">
+                    Part {selectedDrill.part}
+                  </span>
+                  <span className="truncate">{selectedDrill.accents}</span>
+                </div>
+                <p className="mt-1 truncate text-xs font-semibold text-[var(--text)]">
+                  {selectedDrill.title}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-expanded={mobileDrillPickerOpen}
+                aria-controls={drillListId}
+                onClick={() => setMobileDrillPickerOpen((prev) => !prev)}
+                className="ui-btn-outline h-10 shrink-0 px-3 text-xs"
+              >
+                <span>Chọn bài nghe</span>
+                {mobileDrillPickerOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" strokeWidth={1.7} />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.7} />
+                )}
+              </button>
+            </div>
+
+            <div
+              id={drillListId}
+              data-testid="listening-drill-list"
+              className={`ui-card p-3.5 sm:p-4 lg:block ${
+                mobileDrillPickerOpen ? "block" : "hidden"
+              }`}
+            >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
                   Danh sách bài nghe
@@ -1434,66 +1478,11 @@ export function ListeningView({
               </div>
             </div>
 
-            {/* Drill Score History */}
-            <div className="ui-card p-4">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
-                  <History className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>Lịch sử làm bài</span>
-                </div>
-                <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
-                  {drillSessions.length}
-                </span>
-              </div>
-
-              {loadingSessions ? (
-                <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
-                  <span>Đang tải lịch sử...</span>
-                </div>
-              ) : drillSessions.length === 0 ? (
-                <p className="mt-2.5 text-xs text-[var(--text-subtle)]">
-                  Chưa có kết quả nào. Hoàn thành một bài nghe để lưu điểm tại đây.
-                </p>
-              ) : (
-                <ul className="mt-3 space-y-2">
-                  {drillSessions.slice(0, 8).map((item) => (
-                    <li
-                      key={item.id}
-                      className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/40 px-2.5 py-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate font-medium text-[var(--text)]">
-                          {item.title}
-                        </p>
-                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
-                          {item.score !== null && item.total !== null && (
-                            <span className="tabular-nums font-semibold text-[var(--text)]">
-                              {item.score}/{item.total} câu
-                            </span>
-                          )}
-                          <span>{formatDateTimeVi(item.createdAt)}</span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={deletingSessionId === item.id}
-                        onClick={() => void handleDeleteSession(item.id)}
-                        aria-label={`Xóa kết quả ${item.title}`}
-                        className="ui-btn-ghost h-7 w-7 shrink-0 p-0"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
           </div>
 
           {/* Drill Player & Questions */}
-          <div className="space-y-4">
-            <div className="ui-card p-5">
+          <div className="space-y-4 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+            <div className="ui-card p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1525,7 +1514,7 @@ export function ListeningView({
                           type="button"
                           aria-pressed={active}
                           onClick={() => handleSetDrillRate(rate)}
-                          className={`tabular-nums rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          className={`tabular-nums rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors sm:px-2 sm:py-1 ${
                             active
                               ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
                               : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -1577,7 +1566,7 @@ export function ListeningView({
                     type="button"
                     onClick={() => void handleToggleDrillPlay()}
                     aria-label={drillPlaying ? "Tạm dừng bài nghe" : "Phát bài nghe"}
-                    className="ui-btn-primary h-9 w-9 shrink-0 p-0"
+                    className="ui-btn-primary h-10 w-10 shrink-0 p-0 sm:h-9 sm:w-9"
                   >
                     {drillPlaying ? (
                       <Pause className="h-4 w-4" strokeWidth={1.7} />
@@ -1586,7 +1575,7 @@ export function ListeningView({
                     )}
                   </button>
 
-                  <div className="min-w-[160px] flex-1">
+                  <div className="min-w-[120px] flex-1 sm:min-w-[160px]">
                     <input
                       type="range"
                       min={0}
@@ -1623,7 +1612,7 @@ export function ListeningView({
                   type="button"
                   aria-expanded={showTranscript}
                   onClick={() => setShowTranscript((prev) => !prev)}
-                  className="ui-btn-outline h-8 px-3 text-xs"
+                  className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                 >
                   <FileText className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>{showTranscript ? "Ẩn transcript" : "Hiện transcript"}</span>
@@ -1652,7 +1641,7 @@ export function ListeningView({
             </div>
 
             {/* Mode A: Collapsible Word-Level Dictation Card */}
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <button
                 type="button"
                 aria-expanded={showModeADictation}
@@ -1714,7 +1703,7 @@ export function ListeningView({
                         <button
                           type="button"
                           onClick={handleResetModeADictation}
-                          className="ui-btn-outline h-8 px-3 text-xs"
+                          className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                         >
                           <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
                           <span>Thử lại</span>
@@ -1724,7 +1713,7 @@ export function ListeningView({
                         type="button"
                         disabled={!modeADictationInput.trim()}
                         onClick={handleGradeModeADictation}
-                        className="ui-btn-primary h-8 px-3.5 text-xs"
+                        className="ui-btn-primary h-9 px-3.5 text-xs sm:h-8"
                       >
                         <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
                         <span>Chấm chính tả</span>
@@ -1740,7 +1729,7 @@ export function ListeningView({
             </div>
 
             {/* Interactive MCQ Questions with Instant Grading */}
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text)]">
@@ -1777,7 +1766,7 @@ export function ListeningView({
                   return (
                     <div
                       key={question.id}
-                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4"
+                      className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4"
                     >
                       <p className="text-xs font-semibold leading-relaxed text-[var(--text)] sm:text-[13px]">
                         <span className="tabular-nums mr-1.5 text-[var(--text-subtle)]">
@@ -1817,7 +1806,7 @@ export function ListeningView({
                                 handleChooseOption(question.id, optIndex)
                               }
                               style={optionStyle}
-                              className="ui-option-hover flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs disabled:cursor-default disabled:hover:transform-none"
+                              className="ui-option-hover flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs disabled:cursor-default disabled:hover:transform-none sm:min-h-0 sm:py-2"
                             >
                               <span className="flex items-start gap-2">
                                 <span className="tabular-nums font-semibold">
@@ -1914,13 +1903,69 @@ export function ListeningView({
               )}
             </div>
           </div>
+
+          {/* Drill Score History (below questions on mobile, left col row 2 on lg+) */}
+          <div className="ui-card p-3.5 sm:p-4 lg:col-start-1 lg:row-start-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
+                <History className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <span>Lịch sử làm bài</span>
+              </div>
+              <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                {drillSessions.length}
+              </span>
+            </div>
+
+            {loadingSessions ? (
+              <div className="mt-3 flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
+                <span>Đang tải lịch sử...</span>
+              </div>
+            ) : drillSessions.length === 0 ? (
+              <p className="mt-2.5 text-xs text-[var(--text-subtle)]">
+                Chưa có kết quả nào. Hoàn thành một bài nghe để lưu điểm tại đây.
+              </p>
+            ) : (
+              <ul className="mt-3 space-y-2">
+                {drillSessions.slice(0, 8).map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-start justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/40 px-2.5 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-[var(--text)]">
+                        {item.title}
+                      </p>
+                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-muted)]">
+                        {item.score !== null && item.total !== null && (
+                          <span className="tabular-nums font-semibold text-[var(--text)]">
+                            {item.score}/{item.total} câu
+                          </span>
+                        )}
+                        <span>{formatDateTimeVi(item.createdAt)}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={deletingSessionId === item.id}
+                      onClick={() => void handleDeleteSession(item.id)}
+                      aria-label={`Xóa kết quả ${item.title}`}
+                      className="ui-btn-ghost h-7 w-7 shrink-0 p-0"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       ) : (
         /* MODE B: Local MP3 Lab with A-B Loop & Dictation Notes */
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           {/* Player + A-B Loop Column */}
           <div className="space-y-4">
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -1975,7 +2020,7 @@ export function ListeningView({
                     loadLocalAudioFile(file);
                   }
                 }}
-                className={`mt-4 rounded-lg border border-dashed p-5 text-center transition-colors ${
+                className={`mt-4 rounded-lg border border-dashed p-4 text-center transition-colors sm:p-5 ${
                   isDraggingFile
                     ? "border-[var(--ring)] bg-[var(--surface-muted)]"
                     : "border-[var(--border-strong)] bg-[var(--surface-muted)]/35"
@@ -1996,7 +2041,7 @@ export function ListeningView({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="ui-btn-outline mt-3 h-8 px-3 text-xs"
+                  className="ui-btn-outline mt-3 h-9 px-3 text-xs sm:h-8"
                 >
                   <span>{labFileName ? "Chọn tệp khác" : "Chọn tệp từ máy"}</span>
                 </button>
@@ -2044,7 +2089,7 @@ export function ListeningView({
               />
 
               {/* Mode B Transport Controls */}
-              <div className="mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 p-4">
+              <div className="mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
@@ -2052,7 +2097,7 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => handleSkipLab(-5)}
                       aria-label="Tua lùi 5 giây"
-                      className="ui-btn-outline h-9 px-2.5 text-xs"
+                      className="ui-btn-outline h-10 px-2.5 text-xs sm:h-9"
                     >
                       <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span className="tabular-nums">-5s</span>
@@ -2063,7 +2108,7 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => void handleToggleLabPlay()}
                       aria-label={labPlaying ? "Tạm dừng" : "Phát tệp MP3"}
-                      className="ui-btn-primary h-9 w-9 p-0"
+                      className="ui-btn-primary h-10 w-10 p-0 sm:h-9 sm:w-9"
                     >
                       {labPlaying ? (
                         <Pause className="h-4 w-4" strokeWidth={1.7} />
@@ -2077,7 +2122,7 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => handleSkipLab(5)}
                       aria-label="Tua tới 5 giây"
-                      className="ui-btn-outline h-9 px-2.5 text-xs"
+                      className="ui-btn-outline h-10 px-2.5 text-xs sm:h-9"
                     >
                       <span className="tabular-nums">+5s</span>
                       <RotateCw className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -2107,11 +2152,11 @@ export function ListeningView({
                 />
 
                 {/* Speed Pills 0.5x - 1.5x */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-col gap-1.5 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
                   <span className="text-[11px] font-medium text-[var(--text-subtle)]">
                     Tốc độ phát
                   </span>
-                  <div className="inline-flex flex-wrap gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                  <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 no-scrollbar sm:inline-flex sm:flex-wrap">
                     {LAB_SPEED_OPTIONS.map((rate) => {
                       const active = labRate === rate;
                       return (
@@ -2120,7 +2165,7 @@ export function ListeningView({
                           type="button"
                           aria-pressed={active}
                           onClick={() => handleSetLabRate(rate)}
-                          className={`tabular-nums rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                          className={`tabular-nums shrink-0 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors sm:px-2 sm:py-1 ${
                             active
                               ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                               : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -2135,7 +2180,7 @@ export function ListeningView({
               </div>
 
               {/* A-B Loop Panel */}
-              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-4">
+              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
                     <Repeat className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -2159,12 +2204,12 @@ export function ListeningView({
                   </div>
                 </div>
 
-                <div className="mt-3 flex flex-wrap gap-2">
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
                   <button
                     type="button"
                     disabled={!labObjectUrl}
                     onClick={handleSetPointA}
-                    className="ui-btn-outline h-8 px-3 text-xs"
+                    className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
                   >
                     Đặt điểm A
                   </button>
@@ -2172,7 +2217,7 @@ export function ListeningView({
                     type="button"
                     disabled={!labObjectUrl}
                     onClick={handleSetPointB}
-                    className="ui-btn-outline h-8 px-3 text-xs"
+                    className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
                   >
                     Đặt điểm B
                   </button>
@@ -2183,8 +2228,8 @@ export function ListeningView({
                     onClick={handleToggleLoop}
                     className={
                       loopEnabled
-                        ? "ui-btn-primary h-8 px-3 text-xs"
-                        : "ui-btn-outline h-8 px-3 text-xs"
+                        ? "ui-btn-primary h-10 px-3 text-xs sm:h-9"
+                        : "ui-btn-outline h-10 px-3 text-xs sm:h-9"
                     }
                   >
                     {loopEnabled ? "Đang lặp A–B" : "Bật lặp A–B"}
@@ -2193,7 +2238,7 @@ export function ListeningView({
                     <button
                       type="button"
                       onClick={handleClearLoop}
-                      className="ui-btn-ghost h-8 px-2.5 text-xs"
+                      className="ui-btn-ghost h-10 px-2.5 text-xs sm:h-9"
                     >
                       Xóa A–B
                     </button>
@@ -2213,7 +2258,7 @@ export function ListeningView({
           <div className="space-y-4">
             <form
               onSubmit={handleSaveDictationSession}
-              className="ui-card space-y-3 p-5"
+              className="ui-card space-y-3 p-3.5 sm:p-5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -2293,7 +2338,7 @@ export function ListeningView({
                 <button
                   type="submit"
                   disabled={savingNote}
-                  className="ui-btn-primary h-9 px-4 text-xs"
+                  className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                 >
                   {savingNote ? (
                     <Loader2
@@ -2311,7 +2356,7 @@ export function ListeningView({
             </form>
 
             {/* Mode B: Collapsible Reference Dictation Grader */}
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <button
                 type="button"
                 aria-expanded={showLabDictation}
@@ -2369,7 +2414,7 @@ export function ListeningView({
                       <button
                         type="button"
                         onClick={handleResetLabDictation}
-                        className="ui-btn-outline h-8 px-3 text-xs"
+                        className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                       >
                         <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
                         <span>Xóa bản mẫu</span>
@@ -2379,7 +2424,7 @@ export function ListeningView({
                       type="button"
                       disabled={!labReferenceText.trim()}
                       onClick={handleGradeLabDictation}
-                      className="ui-btn-primary h-8 px-3.5 text-xs"
+                      className="ui-btn-primary h-9 px-3.5 text-xs sm:h-8"
                     >
                       <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span>Chấm chính tả</span>
@@ -2406,7 +2451,7 @@ export function ListeningView({
             </div>
 
             {/* Saved Dictation Sessions */}
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-xs font-semibold uppercase tracking-[0.05em] text-[var(--text-subtle)]">
                   Ghi chú đã lưu
