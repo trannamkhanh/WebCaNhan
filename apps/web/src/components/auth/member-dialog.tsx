@@ -140,7 +140,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div
         className="fixed inset-0 bg-black/45"
         onClick={onClose}
@@ -151,9 +151,9 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="ui-card relative z-10 w-full max-w-lg overflow-hidden shadow-lg"
+        className="ui-card relative z-10 max-h-[86dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
       >
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <Users className="h-4 w-4" strokeWidth={1.7} />
@@ -181,7 +181,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
           </button>
         </div>
 
-        <div className="space-y-4 p-5">
+        <div className="space-y-4 p-4 sm:p-5">
           <form onSubmit={handleAdd} className="space-y-2">
             <label
               htmlFor="allowlist-email-input"
@@ -202,12 +202,12 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
                 placeholder="banbe@gmail.com"
                 autoComplete="off"
                 disabled={adding}
-                className="ui-input h-9 flex-1 px-3 text-sm"
+                className="ui-input h-10 flex-1 px-3 text-sm sm:h-9"
               />
               <button
                 type="submit"
                 disabled={adding}
-                className="ui-btn-primary h-9 shrink-0 px-3.5 text-xs"
+                className="ui-btn-primary h-10 shrink-0 px-3.5 text-xs sm:h-9"
               >
                 {adding ? (
                   <Loader2
