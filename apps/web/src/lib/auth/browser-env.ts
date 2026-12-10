@@ -130,7 +130,13 @@ export function buildAndroidExternalBrowserUrl(currentUrl: string): string | nul
     return null;
   }
 
-  return `intent://${parsed.host}${parsed.pathname}${parsed.search}${parsed.hash}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`;
+  if (/#Intent;/i.test(parsed.pathname) || /#Intent;/i.test(parsed.search)) {
+    return null;
+  }
+
+  const safeHash = /#?Intent;/i.test(parsed.hash) ? "" : parsed.hash;
+
+  return `intent://${parsed.host}${parsed.pathname}${parsed.search}${safeHash}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end`;
 }
 
 /**

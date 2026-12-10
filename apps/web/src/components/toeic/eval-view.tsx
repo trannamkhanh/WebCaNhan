@@ -2950,6 +2950,7 @@ export function EvalView({
                   <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                     <button
                       type="button"
+                      disabled={submittingTest}
                       onClick={handleReviewRemainingQuestions}
                       className="ui-btn-outline h-10 w-full px-3 text-xs sm:h-9 sm:w-auto"
                     >

@@ -318,6 +318,13 @@ export function WebcamView() {
         if (prev && videoInputs.some((d) => d.deviceId === prev)) {
           return prev;
         }
+        if (
+          !activeTrackDeviceId &&
+          !prev &&
+          preferredFacingModeRef.current !== null
+        ) {
+          return "";
+        }
         return videoInputs[0]?.deviceId ?? "";
       });
     } catch {

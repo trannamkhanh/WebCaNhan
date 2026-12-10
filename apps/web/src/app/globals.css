@@ -298,23 +298,21 @@
   }
 }
 
-@layer utilities {
-  .no-scrollbar {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 
-  .no-scrollbar::-webkit-scrollbar {
+  &::-webkit-scrollbar {
     display: none;
   }
+}
 
-  .pb-safe {
-    padding-bottom: env(safe-area-inset-bottom);
-  }
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
 
-  .pt-safe {
-    padding-top: env(safe-area-inset-top);
-  }
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
 }
 
 @media (max-width: 639px) {

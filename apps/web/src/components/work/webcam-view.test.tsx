@@ -316,6 +316,49 @@ describe("WebcamView", () => {
       audio: false,
     });
   });
+
+  it("preserves environment facingMode across stop and restart when track.getSettings().deviceId is empty", async () => {
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "front-cam", label: "Camera Trước" },
+      { kind: "videoinput", deviceId: "back-cam", label: "Camera Sau" },
+    ]);
+    const first = createMockStream(1, "");
+    const second = createMockStream(1, "");
+    const third = createMockStream(1, "");
+    getUserMediaMock
+      .mockResolvedValueOnce(first.stream)
+      .mockResolvedValueOnce(second.stream)
+      .mockResolvedValueOnce(third.stream);
+
+    render(<WebcamView />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: true,
+      audio: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Đổi camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+    expect(screen.getByLabelText(/Thiết bị/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+  });
 });
 
 describe("WebcamView countdown and flipped webm recording", () => {

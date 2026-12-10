@@ -59,7 +59,7 @@ describe("PWA manifest", () => {
   });
 
   it("references valid PNG icon files with exact expected dimensions", () => {
-    const publicDir = path.resolve(process.cwd(), "public");
+    const publicDir = path.resolve(__dirname, "../../public");
     const expectedPngs: Array<{ relPath: string; width: number; height: number }> = [
       { relPath: "icons/icon-192.png", width: 192, height: 192 },
       { relPath: "icons/icon-512.png", width: 512, height: 512 },

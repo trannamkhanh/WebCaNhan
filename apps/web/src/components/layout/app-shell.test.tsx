@@ -332,4 +332,72 @@ describe("AppShell mobile navigation and More sheet", () => {
       })
     ).toBeNull();
   });
+
+  it("clears the single-use install CTA when user dismisses prompt or prompt() throws", async () => {
+    renderAppShell();
+
+    const mobileNav = screen.getByRole("navigation", {
+      name: "Điều hướng nhanh trên điện thoại",
+    });
+    fireEvent.click(within(mobileNav).getByRole("button", { name: /Thêm/i }));
+
+    const sheet = screen.getByRole("dialog", { name: "Tiện ích và tài khoản" });
+
+    // 1. User dismisses prompt -> spent single-use event is still cleared
+    const dismissPrompt = vi.fn().mockResolvedValue(undefined);
+    const dismissedEvent = new Event("beforeinstallprompt", {
+      cancelable: true,
+    });
+    Object.defineProperty(dismissedEvent, "preventDefault", { value: vi.fn() });
+    Object.defineProperty(dismissedEvent, "prompt", { value: dismissPrompt });
+    Object.defineProperty(dismissedEvent, "userChoice", {
+      value: Promise.resolve({ outcome: "dismissed", platform: "web" }),
+    });
+
+    act(() => {
+      window.dispatchEvent(dismissedEvent);
+    });
+
+    const installBtn = within(sheet).getByRole("button", {
+      name: /Cài lên màn hình chính/i,
+    });
+    await act(async () => {
+      fireEvent.click(installBtn);
+    });
+
+    expect(dismissPrompt).toHaveBeenCalledTimes(1);
+    expect(
+      within(sheet).queryByRole("button", {
+        name: /Cài lên màn hình chính/i,
+      })
+    ).toBeNull();
+
+    // 2. prompt() throws -> spent event is also cleared cleanly
+    const throwingPrompt = vi
+      .fn()
+      .mockRejectedValue(new Error("Prompt rejected"));
+    const errorEvent = new Event("beforeinstallprompt", { cancelable: true });
+    Object.defineProperty(errorEvent, "preventDefault", { value: vi.fn() });
+    Object.defineProperty(errorEvent, "prompt", { value: throwingPrompt });
+    Object.defineProperty(errorEvent, "userChoice", {
+      value: Promise.resolve({ outcome: "dismissed", platform: "web" }),
+    });
+
+    act(() => {
+      window.dispatchEvent(errorEvent);
+    });
+
+    await act(async () => {
+      fireEvent.click(
+        within(sheet).getByRole("button", { name: /Cài lên màn hình chính/i })
+      );
+    });
+
+    expect(throwingPrompt).toHaveBeenCalledTimes(1);
+    expect(
+      within(sheet).queryByRole("button", {
+        name: /Cài lên màn hình chính/i,
+      })
+    ).toBeNull();
+  });
 });

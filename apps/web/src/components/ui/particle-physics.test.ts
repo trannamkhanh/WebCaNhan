@@ -138,11 +138,21 @@ describe("stepParticle", () => {
 });
 
 describe("ThemeProvider and ParticleCanvas integration", () => {
+  const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "matchMedia"
+  );
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     window.localStorage.clear();
     document.documentElement.removeAttribute("data-theme");
+    if (originalMatchMediaDescriptor) {
+      Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
+    } else {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
   });
 
   it("renders vibrant Antigravity palette across theme switches without resetting listeners and still reacts to pointermove when reduced motion is enabled", () => {

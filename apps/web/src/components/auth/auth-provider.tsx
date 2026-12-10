@@ -333,6 +333,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         shouldCheckSilentRedirectHint = false;
         const code = getAuthErrorCode(err);
         if (
+          currentAuthUser === null &&
+          !auth.currentUser &&
           code !== "auth/popup-closed-by-user" &&
           code !== "auth/cancelled-popup-request"
         ) {
@@ -498,9 +500,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (code === "auth/popup-closed-by-user") {
-        const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+        const ua =
+          typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
         const touchPoints =
-          typeof navigator !== "undefined" ? navigator.maxTouchPoints : 0;
+          typeof navigator !== "undefined" ? (navigator.maxTouchPoints ?? 0) : 0;
         if (
           detectMobilePlatform(ua, touchPoints) !== "desktop" &&
           Date.now() - startedAt < 1500

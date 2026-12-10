@@ -218,6 +218,24 @@ describe("buildAndroidExternalBrowserUrl", () => {
     );
   });
 
+  it("strips #Intent; directive injection from URL hash fragments", () => {
+    expect(
+      buildAndroidExternalBrowserUrl(
+        "https://nook.example.com/workspace?tab=notes#Intent;scheme=javascript;package=com.evil;end"
+      )
+    ).toBe(
+      "intent://nook.example.com/workspace?tab=notes#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+    );
+
+    expect(
+      buildAndroidExternalBrowserUrl(
+        "https://nook.example.com/workspace#section#intent;scheme=http;end"
+      )
+    ).toBe(
+      "intent://nook.example.com/workspace#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;end"
+    );
+  });
+
   it("rejects non-https and invalid URLs", () => {
     expect(buildAndroidExternalBrowserUrl("http://nook.example.com/")).toBeNull();
     expect(buildAndroidExternalBrowserUrl("http://localhost:3000/")).toBeNull();

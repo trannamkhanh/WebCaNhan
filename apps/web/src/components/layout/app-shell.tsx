@@ -186,14 +186,12 @@ export function AppShell({
     setInstallingApp(true);
     try {
       await promptEvent.prompt();
-      const choice = await promptEvent.userChoice;
-      if (mountedRef.current && choice?.outcome === "accepted") {
-        setDeferredInstallPrompt(null);
-      }
+      await promptEvent.userChoice;
     } catch {
       // Ignore prompt cancellation or unsupported environments.
     } finally {
       if (mountedRef.current) {
+        setDeferredInstallPrompt(null);
         setInstallingApp(false);
       }
     }

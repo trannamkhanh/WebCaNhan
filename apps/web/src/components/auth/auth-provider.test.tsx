@@ -480,4 +480,46 @@ describe("AuthProvider mobile sign-in & redirect coordination", () => {
     ).toBeNull();
     expect(screen.getByTestId("error").textContent).toContain("kết nối mạng");
   });
+
+  it("does not surface a stale redirect error on later sign-out when onAuthStateChanged(validUser) preceded a rejected getRedirectResult", async () => {
+    const redirectDeferred = createDeferred<{ user?: unknown } | null>();
+    authMocks.getRedirectResult.mockReturnValue(redirectDeferred.promise);
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    );
+
+    await act(async () => {
+      await authCallback?.({
+        uid: "u1",
+        email: "owner@gmail.com",
+        emailVerified: true,
+        displayName: "Owner",
+        photoURL: null,
+      });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status").textContent).toBe("ready");
+    });
+
+    await act(async () => {
+      redirectDeferred.reject({ code: "auth/unauthorized-domain" });
+      await redirectDeferred.promise.catch(() => {});
+    });
+
+    expect(screen.getByTestId("status").textContent).toBe("ready");
+    expect(screen.getByTestId("error").textContent).toBe("");
+
+    await act(async () => {
+      await authCallback?.(null);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status").textContent).toBe("signed_out");
+    });
+    expect(screen.getByTestId("error").textContent).toBe("");
+  });
 });

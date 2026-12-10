@@ -451,7 +451,7 @@ export function ProgressChartsPanel({
         </div>
 
         <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-6">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
             <h2 className="text-sm font-semibold text-[var(--text)]">
               Chủ điểm cần ưu tiên
             </h2>

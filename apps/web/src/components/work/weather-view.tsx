@@ -833,7 +833,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
                     </div>
 
                     <div className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
-                      <span className="inline-flex items-center gap-2 text-xs text-[var(--text-muted)] sm:text-sm">
+                      <span className="inline-flex max-w-full items-center gap-2 text-xs text-[var(--text-muted)] sm:text-sm">
                         <DayIcon
                           className="h-4 w-4 shrink-0 text-[var(--text)]"
                           strokeWidth={1.7}
