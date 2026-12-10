@@ -77,4 +77,43 @@ describe("findDueReminders", () => {
     );
     expect(expired).toEqual([]);
   });
+
+  it("skips completed events and projects recurring events with occurrence-scoped dedupe keys across days", () => {
+    const completedEv = {
+      ...makeEvent("ev-done", startAt, 10),
+      completed: true,
+    };
+    const dailyEv: CalendarEventDoc = {
+      ...makeEvent("ev-daily", startAt, 10),
+      recurrence: { freq: "daily", interval: 1 },
+    };
+    const singleEv = makeEvent("ev-once", startAt, 10);
+
+    const fired = new Set<string>();
+    const day1Due = findDueReminders(
+      [completedEv, dailyEv, singleEv],
+      new Date(startAt - 5 * 60_000),
+      fired
+    );
+
+    expect(day1Due.map((e) => e.id).sort()).toEqual([
+      "ev-daily@2026-12-10",
+      "ev-once",
+    ]);
+
+    for (const ev of day1Due) {
+      fired.add(ev.id);
+    }
+
+    // Day 2: recurring event triggers again with Day 2 occurrence key; completed and fired single event do not
+    const day2Start = new Date(2026, 11, 11, 9, 0, 0).getTime();
+    const day2Due = findDueReminders(
+      [completedEv, dailyEv, singleEv],
+      new Date(day2Start - 5 * 60_000),
+      fired
+    );
+    expect(day2Due).toHaveLength(1);
+    expect(day2Due[0].id).toBe("ev-daily@2026-12-11");
+    expect(day2Due[0].startAt).toBe(day2Start);
+  });
 });

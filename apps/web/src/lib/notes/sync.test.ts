@@ -4,6 +4,7 @@ import {
   computeEventSyncOps,
   makeLinkedEventId,
   saveNoteWithCalendarBatch,
+  saveStandaloneEvent,
 } from "./sync";
 import { parseNoteScheduleLines } from "./time-parser";
 
@@ -231,10 +232,12 @@ describe("note-to-calendar sync diffing", () => {
       "allDay",
       "autoDetected",
       "color",
+      "completed",
       "createdAt",
       "description",
       "endAt",
       "id",
+      "recurrence",
       "reminderMinutes",
       "sourceLineKey",
       "sourceNoteId",
@@ -255,5 +258,104 @@ describe("note-to-calendar sync diffing", () => {
       toUpsert: [savedEvPayload, savedNewEvPayload],
       toDeleteIds: ["note_note-9_ln_stale"],
     });
+  });
+
+  it("propagates recurrence and completed status while preserving createdAt, description, reminderMinutes, and endAt across checkbox toggles", () => {
+    const initialParsed = parseNoteScheduleLines(
+      "- [ ] 18h thứ 6 nộp báo cáo\nmỗi T2, T4, T6 7h tập gym",
+      ref,
+      []
+    );
+    const initialOps = computeEventSyncOps(
+      "note-v2",
+      initialParsed,
+      [],
+      1_700_000_000_000
+    );
+
+    expect(initialOps.toUpsert).toHaveLength(2);
+    expect(initialOps.toUpsert[0].completed).toBe(false);
+    expect(initialOps.toUpsert[0].recurrence).toBeNull();
+    expect(initialOps.toUpsert[1].recurrence).toEqual({
+      freq: "weekly",
+      interval: 1,
+      byWeekday: [1, 3, 5],
+    });
+
+    // Customize description, reminderMinutes, color, and endAt on the checklist-linked event
+    const customizedChecklistEv: CalendarEventDoc = {
+      ...initialOps.toUpsert[0],
+      description: "Gửi qua email quản lý",
+      color: "#27272a",
+      reminderMinutes: 30,
+      endAt: initialOps.toUpsert[0].startAt + 45 * 60_000,
+    };
+
+    const toggledParsed = parseNoteScheduleLines(
+      "- [x] 18h thứ 6 nộp báo cáo\nmỗi T2, T4, T6 7h tập gym",
+      ref,
+      []
+    );
+    const toggledOps = computeEventSyncOps(
+      "note-v2",
+      toggledParsed,
+      [customizedChecklistEv, initialOps.toUpsert[1]],
+      1_700_000_500_000
+    );
+
+    expect(toggledOps.toDeleteIds).toEqual([]);
+    expect(toggledOps.toUpsert).toHaveLength(2);
+    expect(toggledOps.toUpsert[0]).toMatchObject({
+      id: customizedChecklistEv.id,
+      sourceLineKey: customizedChecklistEv.sourceLineKey,
+      description: "Gửi qua email quản lý",
+      color: "#27272a",
+      reminderMinutes: 30,
+      endAt: customizedChecklistEv.endAt,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_500_000,
+      completed: true,
+      recurrence: null,
+    });
+  });
+
+  it("sanitizes standalone recurring events without leaving undefined keys for Firestore", async () => {
+    const { setDoc } = await import("firebase/firestore");
+    const setDocMock = vi.mocked(setDoc);
+    setDocMock.mockClear();
+
+    await saveStandaloneEvent("uid-1", {
+      id: "ev-standalone-rec",
+      title: "Họp định kỳ",
+      description: "",
+      startAt: new Date(2026, 11, 14, 9, 0).getTime(),
+      endAt: null,
+      allDay: false,
+      color: "#18181b",
+      reminderMinutes: 10,
+      sourceNoteId: null,
+      sourceLineKey: null,
+      autoDetected: false,
+      recurrence: {
+        freq: "weekly",
+        interval: 20, // should clamp to 12
+        byWeekday: [5, 1, 5, 99, -1], // should filter 0..6, dedupe, sort
+        until: undefined,
+      },
+      completed: true,
+      createdAt: 1000,
+      updatedAt: 2000,
+    });
+
+    expect(setDocMock).toHaveBeenCalledTimes(1);
+    const payload = setDocMock.mock.calls[0][1] as CalendarEventDoc;
+    expect(payload.completed).toBe(true);
+    expect(payload.recurrence).toEqual({
+      freq: "weekly",
+      interval: 12,
+      byWeekday: [1, 5],
+    });
+    expect("until" in payload.recurrence!).toBe(false);
+    expect("byMonthDay" in payload.recurrence!).toBe(false);
   });
 });

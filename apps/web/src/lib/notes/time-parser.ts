@@ -1,4 +1,4 @@
-import type { ParsedScheduleLine } from "@/types/domain";
+import type { EventRecurrence, ParsedScheduleLine } from "@/types/domain";
 
 interface TextSpan {
   start: number;
@@ -9,6 +9,12 @@ interface ExtractedDateResult {
   date: Date;
   span: TextSpan | null;
   invalidExplicitDate: boolean;
+}
+
+interface ExtractedRecurrenceResult {
+  recurrence: EventRecurrence;
+  date: Date;
+  spans: TextSpan[];
 }
 
 interface ExtractedTimeResult {
@@ -141,6 +147,205 @@ function addLocalDays(referenceDate: Date, deltaDays: number): Date {
   );
 }
 
+const VI_DAY_TOKEN_SRC =
+  "(?:thứ\\s+(?:2|3|4|5|6|7|hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bẩy|bay)|chủ\\s+nhật|chu\\s+nhat|t[2-7]|cn)";
+const VI_DAY_LIST_SRC = `${VI_DAY_TOKEN_SRC}(?:\\s*(?:,|và|&)\\s*${VI_DAY_TOKEN_SRC})*`;
+const EN_DAY_TOKEN_SRC =
+  "(?:monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)";
+const EN_DAY_LIST_SRC = `${EN_DAY_TOKEN_SRC}(?:\\s*(?:,|and|&)\\s*${EN_DAY_TOKEN_SRC})*`;
+
+const VI_DAY_TOKEN_GLOBAL_RE = new RegExp(VI_DAY_TOKEN_SRC, "giu");
+const EN_DAY_TOKEN_GLOBAL_RE = new RegExp(EN_DAY_TOKEN_SRC, "giu");
+
+const WEEKDAYS_RANGE_RE =
+  /(?<![\p{L}\p{N}])(?:từ\s+)?(?:thứ\s+(?:2|hai)|t2)\s*(?:đến|tới|-|–|—)\s*(?:thứ\s+(?:6|sáu|sau)|t6)(?![\p{L}\p{N}])/giu;
+const WEEKDAYS_KEYWORD_RE =
+  /(?<![\p{L}\p{N}])(?:(?:mỗi|hàng\s+tuần|hằng\s+tuần)\s+)?(?:các\s+ngày\s+trong\s+tuần|ngày\s+làm\s+việc|weekdays)(?![\p{L}\p{N}])/giu;
+const MONTHLY_PREFIX_RE =
+  /(?<![\p{L}\p{N}])(?:mỗi|hàng|hằng)\s+tháng(?:\s+vào)?\s+ngày\s+(\d{1,2})(?![\p{L}\p{N}/.-])/giu;
+const MONTHLY_SUFFIX_RE =
+  /(?<![\p{L}\p{N}])ngày\s+(\d{1,2})\s+(?:hàng|hằng|mỗi)\s+tháng(?![\p{L}\p{N}])/giu;
+const WEEKLY_VI_PREFIX_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])((?:mỗi(?:\\s+tuần)?|hàng\\s+tuần|hằng\\s+tuần)(?:\\s+vào)?)(?:\\s+(sáng|trưa|chiều|tối|đêm))?\\s+(${VI_DAY_LIST_SRC})(?![\\p{L}\\p{N}])`,
+  "giu"
+);
+const WEEKLY_VI_SUFFIX_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])(${VI_DAY_LIST_SRC})\\s+(?:hàng|hằng|mỗi)\\s+tuần(?![\\p{L}\\p{N}])`,
+  "giu"
+);
+const WEEKLY_EN_RE = new RegExp(
+  `(?<![\\p{L}\\p{N}])every\\s+(${EN_DAY_LIST_SRC})(?![\\p{L}\\p{N}])`,
+  "giu"
+);
+const DAILY_RE =
+  /(?<![\p{L}\p{N}])(?:(?:hàng|hằng|mỗi)\s+ngày(?!\s+(?:\d{1,2}\/\d{1,2}|\d{1,2}\s+(?:hàng|hằng|mỗi)\s+tháng|(?:mai|mốt|kia|hôm\s+nay|nay|làm\s+việc|trong\s+tuần)(?![\p{L}\p{N}])))|every\s+day|daily)(?![\p{L}\p{N}])/giu;
+
+function parseSingleWeekdayToken(rawToken: string): number | null {
+  const normalized = rawToken.toLowerCase().replace(/\s+/g, " ").trim();
+  const key = normalized.startsWith("thứ ")
+    ? normalized.slice(4)
+    : normalized;
+  const day = WEEKDAY_NAME_TO_JS_DAY[key];
+  return day === undefined ? null : day;
+}
+
+function parseWeekdayList(listText: string, mode: "vi" | "en"): number[] {
+  const tokenRe =
+    mode === "vi" ? VI_DAY_TOKEN_GLOBAL_RE : EN_DAY_TOKEN_GLOBAL_RE;
+  const days = new Set<number>();
+  for (const m of listText.matchAll(tokenRe)) {
+    const parsed = parseSingleWeekdayToken(m[0]);
+    if (parsed !== null) {
+      days.add(parsed);
+    }
+  }
+  return Array.from(days).sort((a, b) => a - b);
+}
+
+function nearestWeekdayDate(referenceDate: Date, allowedDays: number[]): Date {
+  const allowed = new Set(allowedDays);
+  for (let offset = 0; offset < 7; offset += 1) {
+    const candidate = addLocalDays(referenceDate, offset);
+    if (allowed.has(candidate.getDay())) {
+      return candidate;
+    }
+  }
+  return addLocalDays(referenceDate, 0);
+}
+
+function resolveMonthlyAnchorDate(
+  referenceDate: Date,
+  byMonthDay: number
+): Date {
+  const refYear = referenceDate.getFullYear();
+  const refMonth = referenceDate.getMonth();
+  const refDay = referenceDate.getDate();
+  const daysInCurrent = new Date(refYear, refMonth + 1, 0).getDate();
+  const clampedCurrent = Math.min(byMonthDay, daysInCurrent);
+
+  if (clampedCurrent >= refDay) {
+    return new Date(refYear, refMonth, clampedCurrent, 0, 0, 0, 0);
+  }
+
+  const nextProbe = new Date(refYear, refMonth + 1, 1);
+  const nextYear = nextProbe.getFullYear();
+  const nextMonth = nextProbe.getMonth();
+  const daysInNext = new Date(nextYear, nextMonth + 1, 0).getDate();
+  return new Date(
+    nextYear,
+    nextMonth,
+    Math.min(byMonthDay, daysInNext),
+    0,
+    0,
+    0,
+    0
+  );
+}
+
+function extractRecurrenceToken(
+  line: string,
+  referenceDate: Date
+): ExtractedRecurrenceResult | null {
+  for (const re of [WEEKDAYS_RANGE_RE, WEEKDAYS_KEYWORD_RE]) {
+    for (const m of line.matchAll(re)) {
+      const start = m.index ?? 0;
+      const end = start + m[0].length;
+      const byWeekday = [1, 2, 3, 4, 5];
+      return {
+        recurrence: { freq: "weekdays", interval: 1, byWeekday },
+        date: nearestWeekdayDate(referenceDate, byWeekday),
+        spans: [{ start, end }],
+      };
+    }
+  }
+
+  for (const re of [MONTHLY_PREFIX_RE, MONTHLY_SUFFIX_RE]) {
+    for (const m of line.matchAll(re)) {
+      const day = Number.parseInt(m[1], 10);
+      if (day < 1 || day > 31) {
+        continue;
+      }
+      const start = m.index ?? 0;
+      const end = start + m[0].length;
+      return {
+        recurrence: { freq: "monthly", interval: 1, byMonthDay: day },
+        date: resolveMonthlyAnchorDate(referenceDate, day),
+        spans: [{ start, end }],
+      };
+    }
+  }
+
+  for (const m of line.matchAll(WEEKLY_VI_PREFIX_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const byWeekday = parseWeekdayList(m[3], "vi");
+    if (byWeekday.length === 0) {
+      continue;
+    }
+
+    // Keep any time-of-day word between "mỗi" and weekday unmasked so time parsing sees e.g. "tối 7h".
+    const spans: TextSpan[] = m[2]
+      ? [
+          { start, end: start + m[1].length },
+          { start: end - m[3].length, end },
+        ]
+      : [{ start, end }];
+
+    return {
+      recurrence: { freq: "weekly", interval: 1, byWeekday },
+      date: nearestWeekdayDate(referenceDate, byWeekday),
+      spans,
+    };
+  }
+
+  for (const m of line.matchAll(WEEKLY_VI_SUFFIX_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const before = line.slice(0, start);
+    if (ORDINAL_WEEKDAY_PREFIX_RE.test(before)) {
+      continue;
+    }
+    if (/^(?:t[2-7]|cn)/iu.test(m[1]) && LOCATION_CODE_PREFIX_RE.test(before)) {
+      continue;
+    }
+    const byWeekday = parseWeekdayList(m[1], "vi");
+    if (byWeekday.length === 0) {
+      continue;
+    }
+    return {
+      recurrence: { freq: "weekly", interval: 1, byWeekday },
+      date: nearestWeekdayDate(referenceDate, byWeekday),
+      spans: [{ start, end }],
+    };
+  }
+
+  for (const m of line.matchAll(WEEKLY_EN_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    const byWeekday = parseWeekdayList(m[1], "en");
+    if (byWeekday.length === 0) {
+      continue;
+    }
+    return {
+      recurrence: { freq: "weekly", interval: 1, byWeekday },
+      date: nearestWeekdayDate(referenceDate, byWeekday),
+      spans: [{ start, end }],
+    };
+  }
+
+  for (const m of line.matchAll(DAILY_RE)) {
+    const start = m.index ?? 0;
+    const end = start + m[0].length;
+    return {
+      recurrence: { freq: "daily", interval: 1 },
+      date: addLocalDays(referenceDate, 0),
+      spans: [{ start, end }],
+    };
+  }
+
+  return null;
+}
+
 function isValidCalendarDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1 || day > 31) {
     return false;
@@ -254,7 +459,7 @@ function extractDateToken(
         }
         const rawMatched = match[0];
         const isCapitalized = rawMatched[0] !== rawMatched[0].toLowerCase();
-        const atLineStart = /^\s*(?:[-*•]\s*(?:\[[ xX]\]\s*)?)?$/u.test(before);
+        const atLineStart = /^\s*(?:[-*•]\s*)?(?:\[[ xX]\]\s*)?$/u.test(before);
         if (isCapitalized && !atLineStart) {
           continue;
         }
@@ -400,20 +605,22 @@ function resolveHourWithPeriod(
   return rawHour;
 }
 
-function maskSpan(text: string, span: TextSpan | null): string {
-  if (!span) return text;
-  return (
-    text.slice(0, span.start) +
-    " ".repeat(span.end - span.start) +
-    text.slice(span.end)
-  );
+function maskSpans(text: string, spans: TextSpan[]): string {
+  let out = text;
+  for (const span of spans) {
+    out =
+      out.slice(0, span.start) +
+      " ".repeat(span.end - span.start) +
+      out.slice(span.end);
+  }
+  return out;
 }
 
 function extractTimeToken(
   line: string,
-  dateSpan: TextSpan | null
+  dateSpans: TextSpan[]
 ): ExtractedTimeResult | null {
-  const masked = maskSpan(line, dateSpan);
+  const masked = maskSpans(line, dateSpans);
 
   interface Candidate {
     index: number;
@@ -556,20 +763,17 @@ function removeSpans(line: string, spans: TextSpan[]): string {
 
 function cleanEventTitle(
   rawLine: string,
-  dateSpan: TextSpan | null,
+  dateSpans: TextSpan[],
   timeSpan: TextSpan
 ): string {
-  const spans: TextSpan[] = [timeSpan];
-  if (dateSpan) {
-    spans.push(dateSpan);
-  }
+  const spans: TextSpan[] = [...dateSpans, timeSpan];
 
   let text = removeSpans(rawLine, spans);
   text = text.replace(/\s+/g, " ").trim();
 
   // Strip leading list bullets / checkboxes / punctuation and connectors
   text = text
-    .replace(/^(?:[-*•]+|\[[ xX]\])\s*/u, "")
+    .replace(/^\s*(?:[-*•]+\s*)?(?:\[[ xX]\]\s*)?/u, "")
     .replace(/^[,:;–—-]+\s*/u, "");
   for (let i = 0; i < 2; i += 1) {
     text = text
@@ -577,12 +781,19 @@ function cleanEventTitle(
       .replace(/^[,:;–—-]+\s*/u, "");
   }
 
-  // Strip trailing dangling connectors when time/date appeared at the end of a sentence
-  for (let i = 0; i < 2; i += 1) {
-    text = text
-      .replace(/\s+(?:vào\s+lúc|vào\s+ngày|vào|lúc|ngày|at|on)$/iu, "")
-      .replace(/\s*[,:;–—-]+$/u, "")
-      .trim();
+  // Strip trailing dangling connectors only when a time/date/recurrence span was removed at the end of the line.
+  const hasTrailingSpan = spans.some(
+    (s) => rawLine.slice(s.end).replace(/[\s,:;–—.!-]+/gu, "") === ""
+  );
+  if (hasTrailingSpan) {
+    for (let i = 0; i < 2; i += 1) {
+      text = text
+        .replace(/\s+(?:vào\s+lúc|vào\s+ngày|vào|lúc|ngày|at|on)$/iu, "")
+        .replace(/\s*[,:;–—-]+$/u, "")
+        .trim();
+    }
+  } else {
+    text = text.replace(/\s*[,:;–—-]+$/u, "").trim();
   }
 
   return text.slice(0, 200);
@@ -607,7 +818,8 @@ export function parseNoteScheduleLines(
 
   const ignoredSet = new Set(ignoredLineKeys);
   const lines = content.replace(/\r\n?/g, "\n").split("\n");
-  const occurrenceByNormalized = new Map<string, number>();
+  const occurrenceByCanonical = new Map<string, number>();
+  const occurrenceByLegacy = new Map<string, number>();
   const results: ParsedScheduleLine[] = [];
 
   for (const rawLine of lines) {
@@ -616,35 +828,62 @@ export function parseNoteScheduleLines(
       continue;
     }
 
-    const occ = occurrenceByNormalized.get(normalized) ?? 0;
-    occurrenceByNormalized.set(normalized, occ + 1);
+    // Normalize leading checkbox state [x]/[X] -> [ ] so checking off a task preserves lineKey and eventId.
+    const canonicalNormalized = normalized.replace(
+      /^((?:[-*•]\s*)?)\[[xX]\](\s+)/u,
+      "$1[ ]$2"
+    );
+    const occ = occurrenceByCanonical.get(canonicalNormalized) ?? 0;
+    occurrenceByCanonical.set(canonicalNormalized, occ + 1);
+    const legacyOcc = occurrenceByLegacy.get(normalized) ?? 0;
+    occurrenceByLegacy.set(normalized, legacyOcc + 1);
 
-    const dateResult = extractDateToken(rawLine, referenceDate);
-    if (dateResult.invalidExplicitDate) {
-      continue;
+    const checkboxMatch = rawLine.match(/^\s*[-*•]?\s*\[([ xX])\]\s+/u);
+    const completed = checkboxMatch
+      ? checkboxMatch[1].toLowerCase() === "x"
+      : false;
+
+    const recurrenceResult = extractRecurrenceToken(rawLine, referenceDate);
+    let anchorDate: Date;
+    let dateSpans: TextSpan[];
+    let recurrence: EventRecurrence | null;
+
+    if (recurrenceResult) {
+      anchorDate = recurrenceResult.date;
+      dateSpans = recurrenceResult.spans;
+      recurrence = recurrenceResult.recurrence;
+    } else {
+      const dateResult = extractDateToken(rawLine, referenceDate);
+      if (dateResult.invalidExplicitDate) {
+        continue;
+      }
+      anchorDate = dateResult.date;
+      dateSpans = dateResult.span ? [dateResult.span] : [];
+      recurrence = null;
     }
 
-    const timeResult = extractTimeToken(rawLine, dateResult.span);
+    const timeResult = extractTimeToken(rawLine, dateSpans);
     if (!timeResult) {
       continue;
     }
 
-    const title = cleanEventTitle(rawLine, dateResult.span, timeResult.span);
+    const title = cleanEventTitle(rawLine, dateSpans, timeResult.span);
     if (!title) {
       continue;
     }
 
     const startAt = new Date(
-      dateResult.date.getFullYear(),
-      dateResult.date.getMonth(),
-      dateResult.date.getDate(),
+      anchorDate.getFullYear(),
+      anchorDate.getMonth(),
+      anchorDate.getDate(),
       timeResult.hours,
       timeResult.minutes,
       0,
       0
     );
 
-    const lineKey = hashLineKey(normalized, occ);
+    const lineKey = hashLineKey(canonicalNormalized, occ);
+    const legacyLineKey = hashLineKey(normalized, legacyOcc);
 
     results.push({
       lineKey,
@@ -652,7 +891,9 @@ export function parseNoteScheduleLines(
       title,
       timeLabel: formatTimeLabel(timeResult.hours, timeResult.minutes),
       startAt,
-      muted: ignoredSet.has(lineKey),
+      muted: ignoredSet.has(lineKey) || ignoredSet.has(legacyLineKey),
+      recurrence,
+      completed,
     });
   }
 

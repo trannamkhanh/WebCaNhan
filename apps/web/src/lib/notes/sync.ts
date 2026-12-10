@@ -2,13 +2,21 @@ import { deleteDoc, doc, setDoc, writeBatch } from "firebase/firestore";
 import { getFirestoreDb } from "@/lib/firebase/client";
 import type {
   CalendarEventDoc,
+  EventRecurrence,
   NoteDoc,
   ParsedScheduleLine,
+  RecurrenceFrequency,
   ReminderMinutes,
 } from "@/types/domain";
 import { parseNoteScheduleLines } from "./time-parser";
 
 const VALID_REMINDERS = new Set<number>([0, 5, 10, 15, 30]);
+const VALID_RECURRENCE_FREQS = new Set<RecurrenceFrequency>([
+  "daily",
+  "weekly",
+  "weekdays",
+  "monthly",
+]);
 
 function shortHashHex(value: string): string {
   let h1 = 0x811c9dc5;
@@ -50,6 +58,64 @@ function sanitizeReminder(value: ReminderMinutes | undefined): ReminderMinutes {
     return null;
   }
   return VALID_REMINDERS.has(value) ? value : 10;
+}
+
+function sanitizeRecurrenceForFirestore(
+  rec: EventRecurrence | null | undefined
+): EventRecurrence | null {
+  if (!rec || typeof rec !== "object") {
+    return null;
+  }
+  if (!VALID_RECURRENCE_FREQS.has(rec.freq)) {
+    return null;
+  }
+
+  const rawInterval = Number(rec.interval);
+  const interval = Number.isFinite(rawInterval)
+    ? Math.min(12, Math.max(1, Math.round(rawInterval)))
+    : 1;
+
+  // Omit optional keys when unused instead of writing `undefined`, which Firestore rejects.
+  const sanitized: EventRecurrence = {
+    freq: rec.freq,
+    interval,
+  };
+
+  if (rec.freq === "weekly" || rec.freq === "weekdays") {
+    const rawDays = Array.isArray(rec.byWeekday)
+      ? Array.from(
+          new Set(
+            rec.byWeekday.filter(
+              (d) => Number.isInteger(d) && d >= 0 && d <= 6
+            )
+          )
+        )
+          .sort((a, b) => a - b)
+          .slice(0, 7)
+      : [];
+
+    if (rec.freq === "weekdays" && rawDays.length === 0) {
+      sanitized.byWeekday = [1, 2, 3, 4, 5];
+    } else if (rawDays.length > 0) {
+      sanitized.byWeekday = rawDays;
+    }
+  } else if (
+    rec.freq === "monthly" &&
+    typeof rec.byMonthDay === "number" &&
+    Number.isFinite(rec.byMonthDay)
+  ) {
+    sanitized.byMonthDay = Math.min(31, Math.max(1, Math.round(rec.byMonthDay)));
+  }
+
+  if (
+    typeof rec.until === "number" &&
+    Number.isFinite(rec.until) &&
+    rec.until >= 0
+  ) {
+    sanitized.until = Math.round(rec.until);
+  }
+
+  return sanitized;
 }
 
 function sanitizeNoteForFirestore(note: NoteDoc, nowMs: number): NoteDoc {
@@ -115,6 +181,8 @@ function sanitizeEventForFirestore(event: CalendarEventDoc): CalendarEventDoc {
     sourceNoteId,
     sourceLineKey,
     autoDetected: Boolean(event.autoDetected),
+    recurrence: sanitizeRecurrenceForFirestore(event.recurrence),
+    completed: Boolean(event.completed),
     createdAt: Math.max(0, Math.round(event.createdAt)),
     updatedAt: Math.max(0, Math.round(event.updatedAt)),
   };
@@ -169,6 +237,8 @@ export function computeEventSyncOps(
       sourceNoteId: noteId,
       sourceLineKey: line.lineKey,
       autoDetected: true,
+      recurrence: sanitizeRecurrenceForFirestore(line.recurrence),
+      completed: Boolean(line.completed),
       createdAt: prev ? prev.createdAt : nowMs,
       updatedAt: nowMs,
     });
