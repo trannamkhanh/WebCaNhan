@@ -294,5 +294,26 @@ describe("ProgressChartsPanel", () => {
     expect(
       screen.getByText(/Chưa có bài kiểm tra 4 kỹ năng/i)
     ).toBeTruthy();
+
+    // Zero scoreDelta renders "0 điểm so với lần trước" (never "+0")
+    rerender(
+      <ProgressChartsPanel
+        analytics={{
+          ...makeEmptyAnalytics(),
+          scoreTrend: singlePointAnalytics.scoreTrend,
+          latestScore: 620,
+          bestScore: 620,
+          scoreDelta: 0,
+          totalAttempts: 2,
+          bandAttempts: 2,
+          gapToTarget: 130,
+        }}
+        targetScore={750}
+        onStartWeaknessDrill={vi.fn()}
+        onStartFirstTest={vi.fn()}
+      />
+    );
+    expect(screen.getByText(/^0 điểm so với lần trước$/i)).toBeTruthy();
+    expect(container.textContent).not.toContain("+0");
   });
 });

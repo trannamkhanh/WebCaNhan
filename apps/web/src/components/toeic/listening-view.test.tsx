@@ -702,4 +702,80 @@ describe("ListeningView", () => {
     );
     expect(noteBody.value.length).toBeLessThanOrEqual(20_000);
   });
+
+  it("Mode A isolates a single getDoc error so sibling missed drill questions still save in the batch cleanly", async () => {
+    const unhandledErrors: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent) => {
+      unhandledErrors.push(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+
+    try {
+      const q1MistakeId = buildMistakeId(
+        "listening",
+        "d1-q1",
+        "Câu hỏi 1: Chọn câu phản hồi tự nhiên và chính xác nhất cho câu vừa nghe."
+      );
+      const q2MistakeId = buildMistakeId(
+        "listening",
+        "d1-q2",
+        "Câu hỏi 2: Chọn câu phản hồi tự nhiên và chính xác nhất cho câu vừa nghe."
+      );
+
+      firestoreMocks.getDoc.mockImplementation(async (ref) => {
+        if (ref.id === q1MistakeId) {
+          throw new Error("transient-read-failure");
+        }
+        return {
+          exists: () => false,
+          data: () => undefined,
+        };
+      });
+
+      render(<ListeningView />);
+      await act(async () => {
+        firestoreMocks.sessionsNext?.({ docs: [] });
+      });
+
+      // Miss Q1 (pick index 1) and Q2 (pick index 0), get Q3 right (index 2)
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: /Yes, we deliver office supplies every Tuesday\./i,
+          })
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: /In the human resources office on the third floor\./i,
+          })
+        );
+        fireEvent.click(
+          screen.getByRole("button", {
+            name: /That would be helpful, since six clients are joining\./i,
+          })
+        );
+      });
+
+      expect(screen.getByText(/Đã lưu điểm 1\/3 vào lịch sử\./i)).toBeTruthy();
+
+      await waitFor(() => {
+        expect(firestoreMocks.batches).toHaveLength(1);
+      });
+
+      expect(firestoreMocks.getDoc).toHaveBeenCalledTimes(2);
+      expect(firestoreMocks.batches[0].committed).toBe(true);
+      expect(firestoreMocks.batches[0].writes).toHaveLength(1);
+      expect(firestoreMocks.batches[0].writes[0].path).toBe(
+        `users/user-1/toeicMistakes/${q2MistakeId}`
+      );
+      expect(firestoreMocks.batches[0].writes[0].payload).toMatchObject({
+        id: q2MistakeId,
+        lastChosenIndex: 0,
+        wrongCount: 1,
+      });
+      expect(unhandledErrors).toHaveLength(0);
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
+  });
 });

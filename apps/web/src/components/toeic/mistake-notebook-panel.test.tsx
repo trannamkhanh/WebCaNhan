@@ -765,4 +765,110 @@ describe("MistakeNotebookPanel", () => {
     unmount();
     expect(pauseSpyA).toHaveBeenCalledTimes(1);
   });
+
+  it("handles synthesized <audio> playback error with Vietnamese notice and Web Speech fallback", async () => {
+    const originalSpeech = Object.getOwnPropertyDescriptor(
+      window,
+      "speechSynthesis"
+    );
+    const originalUtterance = (
+      globalThis as { SpeechSynthesisUtterance?: unknown }
+    ).SpeechSynthesisUtterance;
+
+    const speakSpy = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak: speakSpy,
+        cancel: vi.fn(),
+        getVoices: () => [],
+      },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    globalThis.fetch = vi.fn(async () => {
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "audio/wav" },
+      });
+    }) as unknown as typeof fetch;
+
+    try {
+      const now = Date.now();
+      const mistake = makeMistake({
+        id: "mk_synth_error",
+        skill: "listening",
+        audioUrl: null,
+        audioScript: "Woman: Please forward the invoice before noon.",
+        accent: "UK",
+        nextReviewAt: now - 30_000,
+      });
+
+      const { container } = render(
+        <MistakeNotebookPanel
+          mistakes={[mistake]}
+          loading={false}
+          isDemoMode={false}
+          getIdToken={async () => "tok-1"}
+          onReviewMistake={vi.fn(async () => {})}
+          onDeleteMistake={vi.fn(async () => {})}
+          onStartWeaknessDrill={vi.fn()}
+        />
+      );
+
+      fireEvent.click(
+        screen.getByRole("button", { name: /Bắt đầu ôn \(1 câu đến hạn\)/i })
+      );
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      });
+
+      const audioEl = container.querySelector("audio") as HTMLAudioElement | null;
+      expect(audioEl?.getAttribute("src")).toBe("blob:nook-mistake-audio-1");
+
+      fireEvent.error(audioEl as HTMLAudioElement);
+
+      expect(container.querySelector("audio")).toBeNull();
+      expect(
+        screen.getByText(
+          /Không thể phát tệp âm thanh vừa tạo, đã chuyển sang giọng trình duyệt dự phòng\./i
+        )
+      ).toBeTruthy();
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+      const utt = speakSpy.mock.calls[0]?.[0] as MockUtterance;
+      expect(utt.text).toBe("Woman: Please forward the invoice before noon.");
+      expect(utt.lang).toBe("en-GB");
+      expect(screen.getByRole("button", { name: /Dừng phát/i })).toBeTruthy();
+      expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+    } finally {
+      if (originalSpeech) {
+        Object.defineProperty(window, "speechSynthesis", originalSpeech);
+      } else {
+        delete (window as unknown as Record<string, unknown>).speechSynthesis;
+      }
+      if (originalUtterance !== undefined) {
+        (
+          globalThis as { SpeechSynthesisUtterance?: unknown }
+        ).SpeechSynthesisUtterance = originalUtterance;
+      } else {
+        delete (globalThis as { SpeechSynthesisUtterance?: unknown })
+          .SpeechSynthesisUtterance;
+      }
+    }
+  });
 });

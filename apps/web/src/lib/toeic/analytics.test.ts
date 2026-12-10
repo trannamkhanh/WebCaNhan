@@ -370,4 +370,75 @@ describe("TOEIC progress analytics (Review Focus #3)", () => {
       summary.weakSubtopics.find((s) => s.subtopic === "Subtopic F")
     ).toBeUndefined();
   });
+
+  it("deduplicates overlapping records + diagnostic mistakes while adding listening mistakes and ignoring non-finite/fractional skill buckets", () => {
+    const rec = makeRecord({
+      id: "diag_combo",
+      testSource: "baseline",
+      skillScores: {
+        listening: { correct: 3, total: 4 },
+        grammar: { correct: 1, total: 4 },
+        vocabulary: { correct: Number.NaN, total: 0.4 },
+        reading: { correct: 2, total: Number.POSITIVE_INFINITY },
+      },
+      missedItems: [
+        {
+          questionId: "q-g1",
+          skill: "grammar",
+          subtopic: "Part 5 — Từ loại",
+          chosen: 0,
+          correct: 1,
+        },
+        {
+          questionId: "q-g2",
+          skill: "grammar",
+          subtopic: "Part 5 — Từ loại",
+          chosen: 2,
+          correct: 1,
+        },
+      ],
+    });
+
+    const mistakes: ToeicMistakeDoc[] = [
+      // Diagnostic mistake on same subtopic with wrongCount: 3 (> 2 record misses -> max(2, 3) = 3, NOT 5)
+      makeMistake({
+        id: "mk_diag_dup",
+        source: "diagnostic",
+        skill: "grammar",
+        subtopic: "  part 5 — từ loại  ",
+        wrongCount: 3,
+      }),
+      // Listening drill mistake on different subtopic adds cleanly
+      makeMistake({
+        id: "mk_listen_add",
+        source: "listening",
+        skill: "listening",
+        subtopic: "Part 3 — Lịch họp",
+        wrongCount: 2,
+      }),
+    ];
+
+    const summary = buildToeicAnalytics([rec], mistakes, 750);
+
+    expect(summary.weakSubtopics).toEqual([
+      {
+        skill: "grammar",
+        subtopic: "Part 5 — Từ loại",
+        missCount: 3,
+      },
+      {
+        skill: "listening",
+        subtopic: "Part 3 — Lịch họp",
+        missCount: 2,
+      },
+    ]);
+
+    const vocab = summary.skillBreakdown.find((s) => s.skill === "vocabulary");
+    expect(vocab?.averagePercent).toBeNull();
+    expect(vocab?.testedAttempts).toBe(0);
+
+    const reading = summary.skillBreakdown.find((s) => s.skill === "reading");
+    expect(reading?.averagePercent).toBeNull();
+    expect(reading?.testedAttempts).toBe(0);
+  });
 });

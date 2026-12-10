@@ -311,6 +311,17 @@ describe("gradeDiagnosticTest & buildFallbackReport", () => {
     expect(joinedInsights).not.toContain("Đọc hiểu");
     expect(report.studyPlan).toHaveLength(4);
 
+    // Single-skill fallback omits 0..990 band score estimates & gapText from overallSummary & studyPlan[3]
+    expect(report.overallSummary).toContain("7/10 câu kỹ năng Ngữ pháp (70%)");
+    expect(report.overallSummary).not.toContain(String(graded.estimatedScore));
+    expect(report.overallSummary).not.toMatch(/ước lượng|chạm mục tiêu/i);
+    expect(report.studyPlan[3]?.actions.join(" ")).not.toContain(
+      String(graded.estimatedScore)
+    );
+    expect(report.studyPlan[3]?.actions.join(" ")).toContain(
+      "7/10 câu kỹ năng Ngữ pháp (70%)"
+    );
+
     // Low score (3/10) single-skill fallback still excludes untested skills and avoids "16 câu" / "4 kỹ năng"
     const lowAnswers: Record<string, number> = {};
     grammarOnlyQuestions.forEach((q, idx) => {
@@ -419,6 +430,33 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
       expect.objectContaining({
         model: "gemini-4-hydrogen",
         store: false,
+      })
+    );
+
+    // Parameterizes question count in system_instruction (e.g. "40 câu" for Half Mock)
+    const halfMockQuestions: DiagnosticQuestion[] = Array.from(
+      { length: 40 },
+      (_, idx) => ({
+        id: `hm-${idx + 1}`,
+        skill: (["listening", "grammar", "vocabulary", "reading"] as const)[
+          idx % 4
+        ],
+        subtopic: "Tổng hợp",
+        prompt: `Half mock Q${idx + 1}`,
+        options: ["A", "B", "C", "D"],
+        correctIndex: 0,
+        explanationVi: "Giải thích mẫu.",
+      })
+    );
+    const halfMockGraded = gradeDiagnosticTest(halfMockQuestions, {});
+    expect(halfMockGraded.totalQuestions).toBe(40);
+    await analyzeWithGemini(
+      { targetScore: 800, graded: halfMockGraded, previousScore: 650 },
+      { createInteraction }
+    );
+    expect(createInteraction).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        system_instruction: expect.stringContaining("40 câu"),
       })
     );
 

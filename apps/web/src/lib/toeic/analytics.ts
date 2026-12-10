@@ -136,7 +136,12 @@ function buildSkillBreakdown(
 
     for (const record of chronologicalRecords) {
       const bucket = record.skillScores?.[skill];
-      if (!bucket || bucket.total <= 0) {
+      if (
+        !bucket ||
+        !Number.isFinite(bucket.total) ||
+        Math.floor(bucket.total) <= 0 ||
+        !Number.isFinite(bucket.correct)
+      ) {
         continue;
       }
       const safeTotal = Math.max(0, Math.round(bucket.total));

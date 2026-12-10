@@ -296,8 +296,12 @@ export function buildFallbackReport(
       ? `Còn khoảng ${gap} điểm để chạm mục tiêu ${targetLabel}.`
       : `Bạn đang tiệm cận hoặc vượt mục tiêu ${targetLabel}.`;
 
+  const singleSkillPct = getSkillAccuracyPercent(
+    graded.skillScores[weakestSkill]
+  );
+
   const overallSummary = isSingleSkill
-    ? `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu đúng ở phần ${SKILL_LABELS_VI[weakestSkill]} (ước lượng khoảng ${graded.estimatedScore} điểm). ${gapText} Hai tuần đầu nên tập trung củng cố ${SKILL_LABELS_VI[weakestSkill]} kết hợp bộ từ vựng mốc ${tierLabel}.`
+    ? `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu kỹ năng ${SKILL_LABELS_VI[weakestSkill]} (${singleSkillPct}%). Hai tuần đầu nên tập trung củng cố ${SKILL_LABELS_VI[weakestSkill]} kết hợp bộ từ vựng mốc ${tierLabel}.`
     : `Bạn đạt ${graded.totalCorrect}/${graded.totalQuestions} câu đúng (ước lượng khoảng ${graded.estimatedScore} điểm). ${gapText} Điểm sáng nhất là ${SKILL_LABELS_VI[strongestSkill]}; hai tuần đầu nên ưu tiên ${SKILL_LABELS_VI[weakestSkill]} và ${SKILL_LABELS_VI[activeSkills[1]]} kết hợp bộ từ vựng mốc ${tierLabel}.`;
 
   let studyPlan: DiagnosticReport["studyPlan"];
@@ -332,7 +336,7 @@ export function buildFallbackReport(
         dailyMinutes: 35,
         actions: [
           `Làm lại 1 bài luyện ${focusLabel} có giới hạn thời gian để kiểm tra độ chắc`,
-          `Làm lại bài kiểm tra để đối chiếu mức tăng từ mốc ${graded.estimatedScore}`,
+          `Làm lại lượt luyện mới để đối chiếu cải thiện từ mức ${graded.totalCorrect}/${graded.totalQuestions} câu kỹ năng ${focusLabel} (${singleSkillPct}%)`,
         ],
       },
     ];

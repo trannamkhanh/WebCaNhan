@@ -26,6 +26,7 @@ export const ACCENT_BCP47: Record<ToeicAccent, string> = {
 export interface ToeicAudioCache {
   get: (accent: ToeicAccent, text: string) => string | undefined;
   set: (accent: ToeicAccent, text: string, url: string) => void;
+  delete: (accent: ToeicAccent, text: string) => void;
   revokeAll: () => void;
   size: () => number;
 }
@@ -80,6 +81,14 @@ export function createToeicAudioCache(): ToeicAudioCache {
         safeRevokeObjectUrl(previous);
       }
       store.set(key, url);
+    },
+    delete(accent, text) {
+      const key = buildCacheKey(accent, text);
+      const previous = store.get(key);
+      if (previous) {
+        safeRevokeObjectUrl(previous);
+      }
+      store.delete(key);
     },
     revokeAll() {
       for (const url of store.values()) {
@@ -280,11 +289,13 @@ export function speakWithWebSpeechFallback(
       ? Math.max(0.5, Math.min(2, rate))
       : 0.95;
 
+    const normalizeVoiceLang = (raw: string | undefined): string =>
+      (raw ?? "").trim().toLowerCase().replace(/_/g, "-");
     const voices = typeof synth.getVoices === "function" ? synth.getVoices() : [];
     const matchedVoice =
-      voices.find((v) => v.lang?.toLowerCase() === lowerLang) ??
-      voices.find((v) => v.lang?.toLowerCase().startsWith(lowerLang)) ??
-      voices.find((v) => v.lang?.toLowerCase().startsWith("en"));
+      voices.find((v) => normalizeVoiceLang(v.lang) === lowerLang) ??
+      voices.find((v) => normalizeVoiceLang(v.lang).startsWith(lowerLang)) ??
+      voices.find((v) => normalizeVoiceLang(v.lang).startsWith("en"));
 
     if (matchedVoice) {
       utterance.voice = matchedVoice;

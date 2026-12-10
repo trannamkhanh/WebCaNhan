@@ -57,6 +57,7 @@ import {
 import {
   buildMistakeFromListeningQuestion,
   buildMistakeId,
+  resolveMistakeLookup,
   upsertMistakesToFirestore,
 } from "@/lib/toeic/mistakes";
 import type {
@@ -726,29 +727,26 @@ export function ListeningView({
       try {
         const db = getFirestoreDb();
         const uid = user.uid;
-        const existingDocs = await Promise.all(
-          missedQuestions.map(async ({ question }) => {
+        const resolvedDocs = await Promise.all(
+          missedQuestions.map(async ({ question, chosenIndex }) => {
             const mistakeId = buildMistakeId(
               "listening",
               question.id,
               question.prompt
             );
-            try {
-              const snap = await getDoc(
-                doc(db, "users", uid, "toeicMistakes", mistakeId)
-              );
-              if (snap.exists()) {
-                const data = snap.data() as
-                  | Partial<ToeicMistakeDoc>
-                  | undefined;
-                if (data && typeof data.createdAt === "number") {
-                  return { ...data, id: mistakeId } as ToeicMistakeDoc;
-                }
-              }
-            } catch {
-              return undefined;
+            const lookup = await resolveMistakeLookup(mistakeId, () =>
+              getDoc(doc(db, "users", uid, "toeicMistakes", mistakeId))
+            );
+            if (lookup.status === "error") {
+              return null;
             }
-            return undefined;
+            return buildMistakeFromListeningQuestion(
+              drill,
+              question,
+              chosenIndex,
+              lookup.status === "found" ? lookup.doc : undefined,
+              nowMs
+            );
           })
         );
 
@@ -760,16 +758,12 @@ export function ListeningView({
           return;
         }
 
-        const built = missedQuestions.map(
-          ({ question, chosenIndex }, index) =>
-            buildMistakeFromListeningQuestion(
-              drill,
-              question,
-              chosenIndex,
-              existingDocs[index],
-              nowMs
-            )
+        const built = resolvedDocs.filter(
+          (item): item is ToeicMistakeDoc => item !== null
         );
+        if (built.length === 0) {
+          return;
+        }
         await upsertMistakesToFirestore(uid, built);
       } catch {
         // Mistake capture is strictly non-blocking and must never break score save

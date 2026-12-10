@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOEIC_BASELINE_TEST } from "@/data/toeic-baseline-test";
+import { buildMistakeId } from "@/lib/toeic/mistakes";
 import type {
   DiagnosticQuestion,
   DiagnosticReport,
@@ -1498,5 +1499,270 @@ describe("EvalView", () => {
     await waitFor(() => {
       expect(screen.getByText("Báo cáo lần 2.")).toBeTruthy();
     });
+  });
+
+  it("checks getDoc before onSnapshot settles, preserves createdAt on existing docs, and isolates single-doc getDoc errors without blocking sibling batch writes", async () => {
+    const weaknessQuestions = makeQuestionSet(10, {
+      idPrefix: "pre",
+      singleSkill: "grammar",
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        return new Response(JSON.stringify({ questions: weaknessQuestions }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    const existingId = buildMistakeId(
+      "diagnostic",
+      weaknessQuestions[7].id,
+      weaknessQuestions[7].prompt
+    );
+    const failingId = buildMistakeId(
+      "diagnostic",
+      weaknessQuestions[8].id,
+      weaknessQuestions[8].prompt
+    );
+    const newId = buildMistakeId(
+      "diagnostic",
+      weaknessQuestions[9].id,
+      weaknessQuestions[9].prompt
+    );
+
+    firestoreMocks.getDoc.mockImplementation(async (ref: unknown) => {
+      const id = (ref as { id?: string })?.id;
+      if (id === existingId) {
+        return {
+          exists: () => true,
+          data: () => ({ createdAt: 1_610_000_000_000, wrongCount: 4 }),
+        };
+      }
+      if (id === failingId) {
+        throw new Error("transient-getDoc-error");
+      }
+      return {
+        exists: () => false,
+        data: () => undefined,
+      };
+    });
+
+    const { container } = render(<EvalView />);
+
+    // Deliberately emit diagnosticsNext with two equal 650 records (testing "0 điểm" / "(0)" formatting)
+    // and NEVER emit mistakesNext (or emit mistakesError) so loadedById is empty
+    await act(async () => {
+      firestoreMocks.diagnosticsNext?.({
+        docs: [
+          {
+            id: "diag_same_new",
+            data: () => ({
+              id: "diag_same_new",
+              targetScore: 750,
+              testSource: "baseline",
+              estimatedScore: 650,
+              skillScores: {
+                listening: { correct: 3, total: 4 },
+                grammar: { correct: 2, total: 4 },
+                vocabulary: { correct: 3, total: 4 },
+                reading: { correct: 2, total: 4 },
+              },
+              totalCorrect: 10,
+              totalQuestions: 16,
+              missedItems: [],
+              aiReport: makeAiReport({ estimatedScore: 650 }),
+              aiStatus: "ready",
+              createdAt: 1_700_000_200_000,
+            }),
+          },
+          {
+            id: "diag_same_old",
+            data: () => ({
+              id: "diag_same_old",
+              targetScore: 750,
+              testSource: "baseline",
+              estimatedScore: 650,
+              skillScores: {
+                listening: { correct: 3, total: 4 },
+                grammar: { correct: 2, total: 4 },
+                vocabulary: { correct: 3, total: 4 },
+                reading: { correct: 2, total: 4 },
+              },
+              totalCorrect: 10,
+              totalQuestions: 16,
+              missedItems: [],
+              aiReport: makeAiReport({ estimatedScore: 650 }),
+              aiStatus: "ready",
+              createdAt: 1_700_000_100_000,
+            }),
+          },
+        ],
+      });
+      firestoreMocks.mistakesError?.(new Error("snapshot-unavailable"));
+    });
+
+    expect(screen.getByText(/0 điểm so với lần trước/i)).toBeTruthy();
+    expect(screen.getByText("(0)")).toBeTruthy();
+    expect(container.textContent).not.toContain("+0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Ngữ pháp" }));
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Luyện điểm yếu 10 câu/i })
+      );
+    });
+
+    // Answer first 7 correctly -> last 3 (pre-8, pre-9, pre-10) are missed
+    for (let i = 0; i < 7; i += 1) {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: new RegExp(`Option B pre-${i + 1}`),
+        })
+      );
+      if (i < 6) {
+        fireEvent.click(screen.getByRole("button", { name: /Câu tiếp theo/i }));
+      }
+    }
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Nộp bài ngay/i }));
+    });
+
+    await waitFor(() => {
+      expect(firestoreMocks.batches).toHaveLength(1);
+    });
+
+    expect(firestoreMocks.getDoc).toHaveBeenCalledTimes(3);
+    expect(firestoreMocks.batches[0].sets).toHaveLength(2);
+    const savedIds = firestoreMocks.batches[0].sets.map((s) => s.data.id);
+    expect(savedIds).toContain(existingId);
+    expect(savedIds).toContain(newId);
+    expect(savedIds).not.toContain(failingId);
+
+    const existingWrite = firestoreMocks.batches[0].sets.find(
+      (s) => s.data.id === existingId
+    );
+    expect(existingWrite?.data).toMatchObject({
+      createdAt: 1_610_000_000_000,
+      wrongCount: 5,
+    });
+  });
+
+  it("handles synthesized <audio> playback error with Vietnamese notice and Web Speech fallback", async () => {
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const originalSpeech = Object.getOwnPropertyDescriptor(
+      window,
+      "speechSynthesis"
+    );
+    const originalUtterance = (
+      globalThis as { SpeechSynthesisUtterance?: unknown }
+    ).SpeechSynthesisUtterance;
+
+    URL.createObjectURL = vi.fn(() => "blob:nook-eval-broken-audio");
+    URL.revokeObjectURL = vi.fn();
+
+    const speakSpy = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: { speak: speakSpy, cancel: vi.fn(), getVoices: () => [] },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    const listeningQuestions = makeQuestionSet(10, {
+      idPrefix: "err",
+      singleSkill: "listening",
+      accent: "UK",
+    });
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        return new Response(JSON.stringify({ questions: listeningQuestions }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/toeic/tts") {
+        return new Response(new Uint8Array([1, 2, 3, 4]), {
+          status: 200,
+          headers: { "Content-Type": "audio/wav" },
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    try {
+      const { container } = render(<EvalView />);
+
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({ docs: [] });
+        firestoreMocks.mistakesNext?.({ docs: [] });
+      });
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Luyện điểm yếu 10 câu/i })
+        );
+      });
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      });
+
+      const audioEl = container.querySelector("audio") as HTMLAudioElement | null;
+      expect(audioEl?.getAttribute("src")).toBe("blob:nook-eval-broken-audio");
+
+      fireEvent.error(audioEl as HTMLAudioElement);
+
+      expect(container.querySelector("audio")).toBeNull();
+      expect(
+        screen.getByText(
+          /Không thể phát tệp âm thanh vừa tạo, đã chuyển sang giọng trình duyệt dự phòng\./i
+        )
+      ).toBeTruthy();
+      expect(speakSpy).toHaveBeenCalledTimes(1);
+      const utt = speakSpy.mock.calls[0]?.[0] as MockUtterance;
+      expect(utt.text).toBe("Sophie: Listening script for err-1.");
+      expect(utt.lang).toBe("en-GB");
+      expect(screen.getByRole("button", { name: /Dừng đọc/i })).toBeTruthy();
+      expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
+      if (originalSpeech) {
+        Object.defineProperty(window, "speechSynthesis", originalSpeech);
+      } else {
+        delete (window as unknown as Record<string, unknown>).speechSynthesis;
+      }
+      if (originalUtterance !== undefined) {
+        (
+          globalThis as { SpeechSynthesisUtterance?: unknown }
+        ).SpeechSynthesisUtterance = originalUtterance;
+      } else {
+        delete (globalThis as { SpeechSynthesisUtterance?: unknown })
+          .SpeechSynthesisUtterance;
+      }
+    }
   });
 });

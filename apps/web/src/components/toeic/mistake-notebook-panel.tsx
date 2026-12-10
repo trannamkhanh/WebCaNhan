@@ -338,6 +338,54 @@ export function MistakeNotebookPanel({
     [stopAndCleanupAudio]
   );
 
+  const startWebSpeechFallback = useCallback(
+    (
+      scopeKey: string,
+      script: string,
+      accent: ToeicAccent,
+      reqSeq: number,
+      errorPrefix?: string
+    ) => {
+      if (webSpeechCancelRef.current) {
+        webSpeechCancelRef.current();
+        webSpeechCancelRef.current = null;
+      }
+      setPlayingSpeechScope(scopeKey);
+      const cancelSpeech = speakWithWebSpeechFallback(
+        script,
+        accent,
+        playbackRateRef.current,
+        {
+          onEnd: () => {
+            if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+              webSpeechCancelRef.current = null;
+              setPlayingSpeechScope(null);
+            }
+          },
+          onError: (msg) => {
+            if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+              webSpeechCancelRef.current = null;
+              setPlayingSpeechScope(null);
+              setAudioNoticeByScope((prev) => ({
+                ...prev,
+                [scopeKey]: errorPrefix ? `${errorPrefix} ${msg}` : msg,
+              }));
+              setRevealedScripts((prev) => {
+                const next = new Set(prev);
+                next.add(scopeKey);
+                return next;
+              });
+            }
+          },
+        }
+      );
+      if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+        webSpeechCancelRef.current = cancelSpeech;
+      }
+    },
+    []
+  );
+
   const handlePlayScriptAudio = useCallback(
     async (scopeKey: string, item: ToeicMistakeDoc) => {
       const script = item.audioScript?.trim() ?? "";
@@ -398,31 +446,7 @@ export function MistakeNotebookPanel({
           }));
         }
 
-        setPlayingSpeechScope(scopeKey);
-        const cancelSpeech = speakWithWebSpeechFallback(
-          script,
-          accent,
-          playbackRate,
-          {
-            onEnd: () => {
-              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
-                setPlayingSpeechScope(null);
-              }
-            },
-            onError: (msg) => {
-              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
-                setPlayingSpeechScope(null);
-                setAudioNoticeByScope((prev) => ({ ...prev, [scopeKey]: msg }));
-                setRevealedScripts((prev) => {
-                  const next = new Set(prev);
-                  next.add(scopeKey);
-                  return next;
-                });
-              }
-            },
-          }
-        );
-        webSpeechCancelRef.current = cancelSpeech;
+        startWebSpeechFallback(scopeKey, script, accent, reqSeq);
       } catch {
         if (!mountedRef.current || audioReqSeqRef.current !== reqSeq) {
           return;
@@ -445,8 +469,8 @@ export function MistakeNotebookPanel({
       getAccentForItem,
       getIdToken,
       isDemoMode,
-      playbackRate,
       playingSpeechScope,
+      startWebSpeechFallback,
       stopAndCleanupAudio,
       synthesizingScope,
     ]
@@ -765,6 +789,40 @@ export function MistakeNotebookPanel({
                 src={activeSynthUrl}
                 onLoadedMetadata={(e) => {
                   e.currentTarget.playbackRate = playbackRate;
+                }}
+                onError={() => {
+                  const script = item.audioScript?.trim() ?? "";
+                  pendingAutoPlayScopeRef.current = null;
+                  if (script) {
+                    audioCacheRef.current?.delete(activeAccent, script);
+                  }
+                  setSynthesizedAudio((prev) =>
+                    prev?.scopeKey === scopeKey && prev.url === activeSynthUrl
+                      ? null
+                      : prev
+                  );
+                  const fallbackNotice =
+                    "Không thể phát tệp âm thanh vừa tạo, đã chuyển sang giọng trình duyệt dự phòng.";
+                  setAudioNoticeByScope((prev) => ({
+                    ...prev,
+                    [scopeKey]: fallbackNotice,
+                  }));
+                  if (script) {
+                    const reqSeq = ++audioReqSeqRef.current;
+                    startWebSpeechFallback(
+                      scopeKey,
+                      script,
+                      activeAccent,
+                      reqSeq,
+                      fallbackNotice
+                    );
+                  } else {
+                    setRevealedScripts((prev) => {
+                      const next = new Set(prev);
+                      next.add(scopeKey);
+                      return next;
+                    });
+                  }
                 }}
                 className="w-full"
               />

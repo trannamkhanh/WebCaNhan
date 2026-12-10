@@ -484,6 +484,42 @@ export function mergeMistakeLists(
   );
 }
 
+export type MistakeLookupResult =
+  | { status: "found"; doc: ToeicMistakeDoc }
+  | { status: "missing" }
+  | { status: "error" };
+
+/**
+ * Safely resolves an existing mistake snapshot before upserting, distinguishing
+ * confirmed absence (`missing`) from transient read errors (`error`) so callers
+ * skip ambiguous items instead of fabricating `createdAt`.
+ */
+export async function resolveMistakeLookup(
+  mistakeId: string,
+  readSnapshot: () => Promise<{ exists: () => boolean; data: () => unknown }>
+): Promise<MistakeLookupResult> {
+  try {
+    const snap = await readSnapshot();
+    if (!snap.exists()) {
+      return { status: "missing" };
+    }
+    const data = snap.data() as Partial<ToeicMistakeDoc> | undefined;
+    if (
+      data &&
+      typeof data.createdAt === "number" &&
+      Number.isFinite(data.createdAt)
+    ) {
+      return {
+        status: "found",
+        doc: { ...data, id: mistakeId } as ToeicMistakeDoc,
+      };
+    }
+    return { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}
+
 /**
  * Writes sanitized 20-field mistake documents to `users/{uid}/toeicMistakes` in chunks of `<= 100`.
  */

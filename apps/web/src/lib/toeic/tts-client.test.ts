@@ -281,6 +281,44 @@ describe("speakWithWebSpeechFallback", () => {
     expect(cancelMock).toHaveBeenCalledTimes(2);
   });
 
+  it("normalizes underscore voice locales (e.g. en_GB -> en-gb) when matching speechSynthesis voices", () => {
+    const speakMock = vi.fn();
+    const cancelMock = vi.fn();
+    const captured: Array<{ voice: unknown }> = [];
+
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((ev: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+        captured.push(this);
+      }
+    }
+
+    const androidUkVoice = { lang: "en_GB", name: "English United Kingdom" };
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: {
+        speak: speakMock,
+        cancel: cancelMock,
+        getVoices: () => [
+          { lang: "en_US", name: "English US" },
+          androidUkVoice,
+        ],
+      },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    speakWithWebSpeechFallback("Platform two.", "UK", 1);
+    expect(captured[0]?.voice).toBe(androidUkVoice);
+  });
+
   it("reports jargon-free Vietnamese error when speechSynthesis is unavailable or throws", () => {
     delete (window as unknown as Record<string, unknown>).speechSynthesis;
 

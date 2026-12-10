@@ -269,6 +269,89 @@ describe("vocab-io", () => {
       expect(result.validItems).toEqual([]);
       expect(result.errors.length).toBeGreaterThan(0);
     });
+
+    it("ignores leading separator-only blank rows before CSV headers without importing header row as data", () => {
+      const csvWithLeadingBlanks = [
+        ",,,",
+        " , , , ",
+        "word,meaningVi,tier,topic",
+        "milestone,cột mốc quan trọng,600,Quản lý",
+        ",,,",
+        "delegate,ủy quyền,750,Nhân sự",
+      ].join("\n");
+
+      const result = parseVocabImportText(csvWithLeadingBlanks, {
+        defaultTier: 450,
+        existingCustomWords: [],
+      });
+
+      expect(result.formatDetected).toBe("csv");
+      expect(result.invalidCount).toBe(0);
+      expect(result.errors).toEqual([]);
+      expect(result.validItems).toEqual([
+        {
+          word: "milestone",
+          meaningVi: "cột mốc quan trọng",
+          ipa: "",
+          pos: "",
+          tier: 600,
+          topic: "Quản lý",
+          exampleEn: "",
+          exampleVi: "",
+        },
+        {
+          word: "delegate",
+          meaningVi: "ủy quyền",
+          ipa: "",
+          pos: "",
+          tier: 750,
+          topic: "Nhân sự",
+          exampleEn: "",
+          exampleVi: "",
+        },
+      ]);
+    });
+
+    it("respects #tags column:<N> on headerless Anki TSV, extracting tier & topic instead of dumping tags into ipa", () => {
+      const ankiWithTagsCol = [
+        "#separator:tab",
+        "#html:false",
+        "#tags column:3",
+        "\t\t",
+        "reimburse\thoàn trả chi phí\tnook toeic_750 Tài_chính",
+        "itinerary\tlịch trình công tác\ttoeic_600",
+      ].join("\n");
+
+      const result = parseVocabImportText(ankiWithTagsCol, {
+        defaultTier: 450,
+        existingCustomWords: [],
+      });
+
+      expect(result.formatDetected).toBe("anki_tsv");
+      expect(result.invalidCount).toBe(0);
+      expect(result.validItems).toEqual([
+        {
+          word: "reimburse",
+          meaningVi: "hoàn trả chi phí",
+          ipa: "",
+          pos: "",
+          tier: 750,
+          topic: "Tài chính",
+          exampleEn: "",
+          exampleVi: "",
+        },
+        {
+          word: "itinerary",
+          meaningVi: "lịch trình công tác",
+          ipa: "",
+          pos: "",
+          tier: 600,
+          topic: "",
+          exampleEn: "",
+          exampleVi: "",
+        },
+      ]);
+    });
   });
 
   describe("exportVocabToCsv", () => {
@@ -329,16 +412,72 @@ describe("vocab-io", () => {
       ];
 
       const tsv = exportVocabToAnkiTsv(words);
-      expect(tsv.startsWith("#separator:tab\n#html:false\n")).toBe(true);
+      expect(
+        tsv.startsWith("#separator:tab\n#html:false\n#tags column:3\n")
+      ).toBe(true);
 
       const lines = tsv.trimEnd().split("\n");
-      expect(lines).toHaveLength(3);
-      const dataCols = lines[2].split("\t");
+      expect(lines).toHaveLength(4);
+      const dataCols = lines[3].split("\t");
       expect(dataCols).toHaveLength(3);
       expect(dataCols[0]).toBe("agenda item 1");
       expect(dataCols[1]).not.toMatch(/[\r\n\t]/);
       expect(dataCols[1]).toContain("chương trình họp chính");
       expect(dataCols[2]).toContain("toeic-600");
+    });
+
+    it("roundtrips exportVocabToAnkiTsv -> parseVocabImportText without dumping tags into ipa and preserving words, meanings, and tiers", () => {
+      const words: VocabWord[] = [
+        {
+          id: "w1",
+          word: "procurement",
+          ipa: "/prəˈkjʊr.mənt/",
+          pos: "n.",
+          meaningVi: "thu mua, đấu thầu",
+          exampleEn: "Approve the procurement plan.",
+          exampleVi: "Phê duyệt kế hoạch thu mua.",
+          tier: 750,
+          topic: "Chuỗi cung ứng",
+        },
+        {
+          id: "w2",
+          word: "invoice",
+          ipa: "",
+          pos: "",
+          meaningVi: "hóa đơn thanh toán",
+          exampleEn: "",
+          exampleVi: "",
+          tier: 450,
+          topic: "",
+        },
+      ];
+
+      const tsv = exportVocabToAnkiTsv(words);
+      const reimported = parseVocabImportText(tsv, {
+        defaultTier: 600,
+        existingCustomWords: [],
+      });
+
+      expect(reimported.formatDetected).toBe("anki_tsv");
+      expect(reimported.invalidCount).toBe(0);
+      expect(reimported.validItems).toHaveLength(2);
+      expect(reimported.validItems[0]).toMatchObject({
+        word: "procurement",
+        ipa: "",
+        tier: 750,
+        topic: "Chuỗi cung ứng",
+      });
+      expect(reimported.validItems[0]?.meaningVi).toContain("thu mua, đấu thầu");
+      expect(reimported.validItems[1]).toEqual({
+        word: "invoice",
+        meaningVi: "hóa đơn thanh toán",
+        ipa: "",
+        pos: "",
+        tier: 450,
+        topic: "",
+        exampleEn: "",
+        exampleVi: "",
+      });
     });
   });
 });

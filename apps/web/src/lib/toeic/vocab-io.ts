@@ -333,8 +333,74 @@ function parseDelimitedRecords(text: string, delimiter: "," | "\t"): string[][] 
   return records;
 }
 
+function parseAnkiDirectives(text: string): { tagsColumnIndex: number | null } {
+  let tagsColumnIndex: number | null = null;
+  let pos = 0;
+
+  while (pos < text.length) {
+    let lineEnd = text.indexOf("\n", pos);
+    if (lineEnd === -1) lineEnd = text.length;
+    const rawLine = text.slice(pos, lineEnd).replace(/\r$/, "");
+    pos = lineEnd < text.length ? lineEnd + 1 : text.length;
+
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+
+    if (ANKI_COMMENT_RE.test(trimmed)) {
+      const tagsColMatch = /^#tags\s+column:\s*(\d+)\s*$/i.exec(trimmed);
+      if (tagsColMatch) {
+        const oneBased = Number(tagsColMatch[1]);
+        if (Number.isInteger(oneBased) && oneBased >= 1) {
+          tagsColumnIndex = oneBased - 1;
+        }
+      }
+      continue;
+    }
+
+    break;
+  }
+
+  return { tagsColumnIndex };
+}
+
+function parseAnkiTagsColumn(rawTags: string): {
+  tier: VocabTier | null;
+  topic: string;
+} {
+  const tokens = cleanCellText(rawTags)
+    .split(/\s+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+
+  let tier: VocabTier | null = null;
+  const topicTokens: string[] = [];
+
+  for (const token of tokens) {
+    const tierMatch = /^toeic[-_](450|600|750|900)$/i.exec(token);
+    if (tierMatch) {
+      if (tier === null) {
+        tier = Number(tierMatch[1]) as VocabTier;
+      }
+      continue;
+    }
+    if (/^nook$/i.test(token) || /^toeic(?:[-_].*)?$/i.test(token)) {
+      continue;
+    }
+    const normalizedTopic = token.replace(/_/g, " ").trim();
+    if (normalizedTopic) {
+      topicTokens.push(normalizedTopic);
+    }
+  }
+
+  return {
+    tier,
+    topic: topicTokens.join(" ").slice(0, MAX_TOPIC_LENGTH),
+  };
+}
+
 function resolveColumnIndices(
-  firstRow: string[]
+  firstRow: string[],
+  tagsColumnIndex: number | null
 ): { hasHeader: boolean; columns: Partial<Record<CanonicalColumnKey, number>> } {
   const detected: Partial<Record<CanonicalColumnKey, number>> = {};
 
@@ -356,6 +422,9 @@ function resolveColumnIndices(
 
   const positional: Partial<Record<CanonicalColumnKey, number>> = {};
   DEFAULT_COLUMN_ORDER.forEach((key, idx) => {
+    if (tagsColumnIndex !== null && idx === tagsColumnIndex) {
+      return;
+    }
     positional[key] = idx;
   });
   return { hasHeader: false, columns: positional };
@@ -406,8 +475,12 @@ export function parseVocabImportText(
     };
   }
 
+  const { tagsColumnIndex } = parseAnkiDirectives(textWithoutBom);
   const { delimiter, formatDetected } = detectDelimiterAndFormat(textWithoutBom);
-  const records = parseDelimitedRecords(textWithoutBom, delimiter);
+  const rawRecords = parseDelimitedRecords(textWithoutBom, delimiter);
+  const records = rawRecords.filter(
+    (row) => !row.every((cell) => cell.trim() === "")
+  );
 
   if (records.length === 0) {
     return {
@@ -421,7 +494,10 @@ export function parseVocabImportText(
     };
   }
 
-  const { hasHeader, columns } = resolveColumnIndices(records[0]);
+  const { hasHeader, columns } = resolveColumnIndices(
+    records[0],
+    tagsColumnIndex
+  );
   const startRowIndex = hasHeader ? 1 : 0;
 
   const seenCustomKeys = new Set<string>();
@@ -514,13 +590,28 @@ export function parseVocabImportText(
       continue;
     }
 
+    const shouldReadTags =
+      tagsColumnIndex !== null &&
+      tagsColumnIndex < row.length &&
+      tagsColumnIndex !== columns.word &&
+      tagsColumnIndex !== columns.meaningVi;
+    const tagsInfo = shouldReadTags
+      ? parseAnkiTagsColumn(row[tagsColumnIndex])
+      : { tier: null, topic: "" };
+    const explicitTopic = readCol(row, "topic");
+    const topic = (explicitTopic || tagsInfo.topic).slice(0, MAX_TOPIC_LENGTH);
+    const tier = parseVocabTier(
+      readCol(row, "tier"),
+      tagsInfo.tier ?? options.defaultTier
+    );
+
     validItems.push({
       word,
       meaningVi,
       ipa: readCol(row, "ipa").slice(0, MAX_IPA_LENGTH),
       pos: readCol(row, "pos").slice(0, MAX_POS_LENGTH),
-      tier: parseVocabTier(readCol(row, "tier"), options.defaultTier),
-      topic: readCol(row, "topic").slice(0, MAX_TOPIC_LENGTH),
+      tier,
+      topic,
       exampleEn: readCol(row, "exampleEn").slice(0, MAX_EXAMPLE_LENGTH),
       exampleVi: readCol(row, "exampleVi").slice(0, MAX_EXAMPLE_LENGTH),
     });
@@ -584,10 +675,10 @@ function collapseAnkiField(value: string | undefined): string {
 
 /**
  * Serializes TOEIC vocabulary entries into an Anki-ready 3-column TSV file
- * (`Front\tBack\tTags`) with `#separator:tab` and `#html:false` headers.
+ * (`Front\tBack\tTags`) with `#separator:tab`, `#html:false`, and `#tags column:3` headers.
  */
 export function exportVocabToAnkiTsv(words: readonly VocabWord[]): string {
-  const header = "#separator:tab\n#html:false\n";
+  const header = "#separator:tab\n#html:false\n#tags column:3\n";
   if (words.length === 0) {
     return header;
   }

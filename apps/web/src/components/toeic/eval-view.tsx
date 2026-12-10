@@ -73,6 +73,7 @@ import {
   buildMistakeId,
   countDueMistakes,
   mergeMistakeLists,
+  resolveMistakeLookup,
   upsertMistakesToFirestore,
 } from "@/lib/toeic/mistakes";
 import {
@@ -1769,10 +1770,9 @@ export function EvalView({
         }
 
         const db = getFirestoreDb();
-        const shouldLookupOverflow = loadedList.length >= 200;
 
-        const existingDocs = await Promise.all(
-          missedPairs.map(async ({ question }) => {
+        const resolvedDocs = await Promise.all(
+          missedPairs.map(async ({ question, chosenIndex }) => {
             const mistakeId = buildMistakeId(
               "diagnostic",
               question.id,
@@ -1780,38 +1780,34 @@ export function EvalView({
             );
             const fromMap = loadedById.get(mistakeId);
             if (fromMap) {
-              return fromMap;
-            }
-            if (!shouldLookupOverflow) {
-              return undefined;
-            }
-            try {
-              const snap = await getDoc(
-                doc(db, "users", uid, "toeicMistakes", mistakeId)
+              return buildMistakeFromDiagnosticQuestion(
+                question,
+                chosenIndex,
+                fromMap,
+                nowMs
               );
-              if (snap.exists()) {
-                const data = snap.data() as
-                  | Partial<ToeicMistakeDoc>
-                  | undefined;
-                if (data && typeof data.createdAt === "number") {
-                  return { ...data, id: mistakeId } as ToeicMistakeDoc;
-                }
-              }
-            } catch {
-              return undefined;
             }
-            return undefined;
+            const lookup = await resolveMistakeLookup(mistakeId, () =>
+              getDoc(doc(db, "users", uid, "toeicMistakes", mistakeId))
+            );
+            if (lookup.status === "error") {
+              return null;
+            }
+            return buildMistakeFromDiagnosticQuestion(
+              question,
+              chosenIndex,
+              lookup.status === "found" ? lookup.doc : undefined,
+              nowMs
+            );
           })
         );
 
-        const built = missedPairs.map(({ question, chosenIndex }, index) =>
-          buildMistakeFromDiagnosticQuestion(
-            question,
-            chosenIndex,
-            existingDocs[index],
-            nowMs
-          )
+        const built = resolvedDocs.filter(
+          (item): item is ToeicMistakeDoc => item !== null
         );
+        if (built.length === 0) {
+          return;
+        }
 
         await upsertMistakesToFirestore(uid, built);
 
@@ -2288,6 +2284,41 @@ export function EvalView({
     [stopAllPlayback]
   );
 
+  const startWebSpeechFallback = useCallback(
+    (script: string, accent: ToeicAccent, reqSeq: number) => {
+      if (webSpeechCancelRef.current) {
+        webSpeechCancelRef.current();
+        webSpeechCancelRef.current = null;
+      }
+      setSpeechPlaying(true);
+      const cancelFn = speakWithWebSpeechFallback(
+        script,
+        accent,
+        playbackRateRef.current,
+        {
+          onEnd: () => {
+            if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+              webSpeechCancelRef.current = null;
+              setSpeechPlaying(false);
+            }
+          },
+          onError: (msg) => {
+            if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+              webSpeechCancelRef.current = null;
+              setSpeechPlaying(false);
+              setSpeechWarning(msg);
+              setShowRunnerScript(true);
+            }
+          },
+        }
+      );
+      if (audioReqSeqRef.current === reqSeq && mountedRef.current) {
+        webSpeechCancelRef.current = cancelFn;
+      }
+    },
+    []
+  );
+
   const handlePlayQuestionAudio = useCallback(
     async (question: DiagnosticQuestion) => {
       const script = question.audioScript?.trim() ?? "";
@@ -2309,37 +2340,8 @@ export function EvalView({
       const accent: ToeicAccent =
         selectedAccentByQId[question.id] ?? question.accent ?? "US";
 
-      const playWebSpeech = () => {
-        const reqSeq = audioReqSeqRef.current;
-        setSpeechPlaying(true);
-        const cancelFn = speakWithWebSpeechFallback(
-          script,
-          accent,
-          playbackRate,
-          {
-            onEnd: () => {
-              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
-                webSpeechCancelRef.current = null;
-                setSpeechPlaying(false);
-              }
-            },
-            onError: (msg) => {
-              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
-                webSpeechCancelRef.current = null;
-                setSpeechPlaying(false);
-                setSpeechWarning(msg);
-                setShowRunnerScript(true);
-              }
-            },
-          }
-        );
-        if (audioReqSeqRef.current === reqSeq && mountedRef.current) {
-          webSpeechCancelRef.current = cancelFn;
-        }
-      };
-
       if (!shouldUseNeuralTts) {
-        playWebSpeech();
+        startWebSpeechFallback(script, accent, audioReqSeqRef.current);
         return;
       }
 
@@ -2387,7 +2389,7 @@ export function EvalView({
         if (outcome.fallbackReasonVi) {
           setTtsNotice(outcome.fallbackReasonVi);
         }
-        playWebSpeech();
+        startWebSpeechFallback(script, accent, reqSeq);
       } catch {
         if (!mountedRef.current || audioReqSeqRef.current !== reqSeq) {
           return;
@@ -2404,9 +2406,9 @@ export function EvalView({
       getAudioCache,
       getIdToken,
       isDemoMode,
-      playbackRate,
       selectedAccentByQId,
       speechPlaying,
+      startWebSpeechFallback,
       stopAllPlayback,
       synthesizingQuestionId,
     ]
@@ -2777,6 +2779,28 @@ export function EvalView({
                       src={activeSynthUrl}
                       onLoadedMetadata={(e) => {
                         e.currentTarget.playbackRate = playbackRate;
+                      }}
+                      onError={() => {
+                        const script = question.audioScript?.trim() ?? "";
+                        pendingAutoPlayQIdRef.current = null;
+                        if (script) {
+                          audioCacheRef.current?.delete(activeAccent, script);
+                        }
+                        setSynthesizedAudio((prev) =>
+                          prev?.questionId === question.id &&
+                          prev.url === activeSynthUrl
+                            ? null
+                            : prev
+                        );
+                        setTtsNotice(
+                          "Không thể phát tệp âm thanh vừa tạo, đã chuyển sang giọng trình duyệt dự phòng."
+                        );
+                        if (script) {
+                          const reqSeq = ++audioReqSeqRef.current;
+                          startWebSpeechFallback(script, activeAccent, reqSeq);
+                        } else {
+                          setShowRunnerScript(true);
+                        }
                       }}
                       className="w-full"
                     />
@@ -3544,7 +3568,7 @@ export function EvalView({
                         }`
                       : `${activeRecord.totalCorrect}/${activeRecord.totalQuestions} câu đúng${
                           scoreDelta !== null
-                            ? ` · ${scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`
+                            ? ` · ${scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`
                             : ""
                         }`}
                   </div>
@@ -3991,7 +4015,7 @@ export function EvalView({
                           )}
                           {diff !== null && (
                             <span className="tabular-nums text-[var(--text-subtle)]">
-                              ({diff >= 0 ? `+${diff}` : diff})
+                              ({diff > 0 ? `+${diff}` : diff})
                             </span>
                           )}
                         </div>

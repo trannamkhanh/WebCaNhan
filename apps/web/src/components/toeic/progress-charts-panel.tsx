@@ -164,7 +164,7 @@ export function ProgressChartsPanel({
           </div>
           <div className="tabular-nums text-xs text-[var(--text-muted)]">
             {analytics.scoreDelta !== null
-              ? `${analytics.scoreDelta >= 0 ? `+${analytics.scoreDelta}` : analytics.scoreDelta} điểm so với lần trước`
+              ? `${analytics.scoreDelta > 0 ? `+${analytics.scoreDelta}` : analytics.scoreDelta} điểm so với lần trước`
               : analytics.latestScore !== null
                 ? "Từ bài đánh giá 4 kỹ năng gần nhất"
                 : "Chưa có bài đánh giá 4 kỹ năng"}

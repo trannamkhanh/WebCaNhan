@@ -10,6 +10,7 @@ import {
   buildMistakeId,
   countDueMistakes,
   mergeMistakeLists,
+  resolveMistakeLookup,
   scheduleMistakeReview,
   selectMistakeReviewQueue,
   upsertMistakesToFirestore,
@@ -461,5 +462,33 @@ describe("mistake SRS engine", () => {
     firestoreMocks.writeBatch.mockClear();
     await upsertMistakesToFirestore("user-1", []);
     expect(firestoreMocks.writeBatch).not.toHaveBeenCalled();
+  });
+
+  it("resolveMistakeLookup distinguishes missing docs from existing docs and read errors", async () => {
+    const missing = await resolveMistakeLookup("mk_1", async () => ({
+      exists: () => false,
+      data: () => undefined,
+    }));
+    expect(missing).toEqual({ status: "missing" });
+
+    const found = await resolveMistakeLookup("mk_2", async () => ({
+      exists: () => true,
+      data: () => ({ createdAt: 1_700_000_000_000, wrongCount: 2 }),
+    }));
+    expect(found).toEqual({
+      status: "found",
+      doc: { id: "mk_2", createdAt: 1_700_000_000_000, wrongCount: 2 },
+    });
+
+    const corruptExisting = await resolveMistakeLookup("mk_3", async () => ({
+      exists: () => true,
+      data: () => ({ wrongCount: 2 }),
+    }));
+    expect(corruptExisting).toEqual({ status: "error" });
+
+    const rejected = await resolveMistakeLookup("mk_4", async () => {
+      throw new Error("unavailable");
+    });
+    expect(rejected).toEqual({ status: "error" });
   });
 });

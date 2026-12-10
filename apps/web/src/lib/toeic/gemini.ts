@@ -623,6 +623,12 @@ export async function analyzeWithGemini(
     missedItems: input.graded.missedItems,
   };
 
+  const questionCount =
+    Number.isFinite(input.graded.totalQuestions) &&
+    input.graded.totalQuestions > 0
+      ? Math.round(input.graded.totalQuestions)
+      : 16;
+
   let response: InteractionOutputLike;
   try {
     response = await createInteraction({
@@ -630,7 +636,7 @@ export async function analyzeWithGemini(
       store: false,
       system_instruction: [
         "Bạn là chuyên gia huấn luyện TOEIC thực tế và súc tích.",
-        "Hãy phân tích kết quả bài kiểm tra 16 câu và trả về duy nhất một đối tượng JSON hợp lệ bằng tiếng Việt tự nhiên.",
+        `Hãy phân tích kết quả bài kiểm tra ${questionCount} câu và trả về duy nhất một đối tượng JSON hợp lệ bằng tiếng Việt tự nhiên.`,
         "Không dùng emoji, không nhắc tên model hay công nghệ nội bộ.",
         "Anchor estimatedScore gần với điểm chấm tất định đầu vào (0..990).",
         "studyPlan phải gồm đúng 4 tuần (week 1..4) với hành động cụ thể.",
