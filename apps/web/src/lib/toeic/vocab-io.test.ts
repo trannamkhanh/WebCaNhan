@@ -122,6 +122,50 @@ describe("vocab-io", () => {
       });
     });
 
+    it("ignores Anki 2.1.54+ metadata directives (#notetype column:, #deck column:, #tags:) without breaking header detection", () => {
+      const modernAnki = [
+        "#separator:tab",
+        "#html:false",
+        "#notetype column:1",
+        "#deck column:2",
+        "#tags:toeic",
+        "Front\tBack\tMốc",
+        "procurement\tmua sắm, thu mua\t750",
+        "itinerary\tlịch trình chuyến đi\t600",
+      ].join("\n");
+
+      const result = parseVocabImportText(modernAnki, {
+        defaultTier: 450,
+        existingCustomWords: [],
+      });
+
+      expect(result.formatDetected).toBe("anki_tsv");
+      expect(result.invalidCount).toBe(0);
+      expect(result.errors).toEqual([]);
+      expect(result.validItems).toEqual([
+        {
+          word: "procurement",
+          meaningVi: "mua sắm, thu mua",
+          ipa: "",
+          pos: "",
+          tier: 750,
+          topic: "",
+          exampleEn: "",
+          exampleVi: "",
+        },
+        {
+          word: "itinerary",
+          meaningVi: "lịch trình chuyến đi",
+          ipa: "",
+          pos: "",
+          tier: 600,
+          topic: "",
+          exampleEn: "",
+          exampleVi: "",
+        },
+      ]);
+    });
+
     it("deduplicates against existingCustomWords and in-file repeats, tracks starterOverlapCount, and toggles skipStarterDuplicates", () => {
       const input = [
         "word,meaningVi,tier",

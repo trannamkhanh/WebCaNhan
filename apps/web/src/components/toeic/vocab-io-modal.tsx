@@ -542,7 +542,9 @@ export function VocabIoModal({
                 value={rawText}
                 disabled={importing}
                 onChange={(e) => {
+                  readSeqRef.current += 1;
                   setRawText(e.target.value);
+                  setFileName(null);
                   setFileError(null);
                   setSubmitError(null);
                 }}

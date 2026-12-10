@@ -222,6 +222,28 @@ describe("VocabIoModal", () => {
       /Hoặc dán danh sách từ/i
     ) as HTMLTextAreaElement;
     expect(textarea.value).toBe("fresh,mới");
+    expect(screen.getByText(/Đã tải tệp: second\.csv/i)).toBeTruthy();
+
+    // Typing manually cancels a pending async file read and clears stale fileName
+    let resolveThird!: (val: string) => void;
+    const thirdFile = new File(["late,muộn"], "third.csv", { type: "text/csv" });
+    Object.defineProperty(thirdFile, "text", {
+      value: () =>
+        new Promise<string>((res) => {
+          resolveThird = res;
+        }),
+    });
+
+    fireEvent.change(fileInput, { target: { files: [thirdFile] } });
+    fireEvent.change(textarea, { target: { value: "typed,tự gõ" } });
+
+    await act(async () => {
+      resolveThird("late,muộn");
+      await Promise.resolve();
+    });
+
+    expect(textarea.value).toBe("typed,tự gõ");
+    expect(screen.queryByText(/Đã tải tệp:/i)).toBeNull();
   });
 
   it("exports CSV and Anki TSV across scopes and revokes Blob URLs cleanly", () => {

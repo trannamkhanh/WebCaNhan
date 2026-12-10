@@ -12,7 +12,7 @@ const MAX_EXAMPLE_LENGTH = 500;
 const MAX_ERROR_MESSAGES = 8;
 
 const ANKI_COMMENT_RE =
-  /^#(separator|html|notetype|deck|columns|guid column|tags column):/i;
+  /^#(separator|html|notetype(?:\s+column)?|deck(?:\s+column)?|columns|guid\s+column|tags(?:\s+column)?):/i;
 
 const HTML_ENTITY_MAP: Record<string, string> = {
   amp: "&",
