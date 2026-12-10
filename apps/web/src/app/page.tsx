@@ -14,8 +14,9 @@ import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
 import { VocabView } from "@/components/toeic/vocab-view";
 import { ListeningView } from "@/components/toeic/listening-view";
-import { EvalView } from "@/components/toeic/eval-view";
-import type { NavViewId, VocabTier } from "@/types/domain";
+import { EvalView, createDemoMistakesSeed } from "@/components/toeic/eval-view";
+import { mergeMistakeLists } from "@/lib/toeic/mistakes";
+import type { NavViewId, ToeicMistakeDoc, VocabTier } from "@/types/domain";
 
 interface NotesDeepLinkState {
   noteId: string | null;
@@ -53,7 +54,10 @@ function renderView(
   onVocabDueCountChange: (count: number) => void,
   onLatestToeicScoreChange: (score: number | null) => void,
   onJumpToVocab: (tier: VocabTier) => void,
-  onJumpToListening: () => void
+  onJumpToListening: () => void,
+  demoMistakes: readonly ToeicMistakeDoc[],
+  onDemoMistakesChange: (next: ToeicMistakeDoc[]) => void,
+  onRecordDemoMistakes: (incoming: ToeicMistakeDoc[]) => void
 ): React.ReactNode {
   if (activeView === "work-notes") {
     return (
@@ -85,6 +89,8 @@ function renderView(
         onLatestScoreChange={onLatestToeicScoreChange}
         onJumpToVocab={onJumpToVocab}
         onJumpToListening={onJumpToListening}
+        demoMistakes={demoMistakes}
+        onDemoMistakesChange={onDemoMistakesChange}
       />
     );
   }
@@ -101,7 +107,7 @@ function renderView(
     );
   }
 
-  return <ListeningView />;
+  return <ListeningView onRecordDemoMistakes={onRecordDemoMistakes} />;
 }
 
 export default function HomePage() {
@@ -118,6 +124,9 @@ export default function HomePage() {
   const [latestToeicScore, setLatestToeicScore] = useState<number | null>(null);
   const [preferredVocabTier, setPreferredVocabTier] =
     useState<VocabTier | null>(null);
+  const [demoMistakes, setDemoMistakes] = useState<ToeicMistakeDoc[]>(() =>
+    createDemoMistakesSeed()
+  );
 
   const [notesDeepLink, setNotesDeepLink] = useState<NotesDeepLinkState>(
     INITIAL_NOTES_DEEP_LINK
@@ -141,7 +150,16 @@ export default function HomePage() {
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setDemoMistakes(createDemoMistakesSeed());
   }, [currentUid]);
+
+  const handleRecordDemoMistakes = useCallback(
+    (incoming: ToeicMistakeDoc[]) => {
+      if (incoming.length === 0) return;
+      setDemoMistakes((prev) => mergeMistakeLists(prev, incoming));
+    },
+    []
+  );
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);
@@ -253,6 +271,7 @@ export default function HomePage() {
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setDemoMistakes(createDemoMistakesSeed());
     void signOutUser();
   }, [signOutUser]);
 
@@ -309,7 +328,10 @@ export default function HomePage() {
             setVocabDueCount,
             setLatestToeicScore,
             handleJumpToVocab,
-            handleJumpToListening
+            handleJumpToListening,
+            demoMistakes,
+            setDemoMistakes,
+            handleRecordDemoMistakes
           )}
         </div>
       </AppShell>

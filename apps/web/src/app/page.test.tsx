@@ -173,4 +173,50 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(pomodoroPill.textContent).toContain("24:55");
   });
+
+  it("flows missed Listening drill questions in Demo Mode into EvalView Sổ lỗi sai across tab navigation", async () => {
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+
+    // Navigate to Luyện nghe
+    fireEvent.click(screen.getByRole("button", { name: /^Luyện nghe$/i }));
+
+    // Complete drill-1 with Q1 intentionally wrong and Q2-Q3 right
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Yes, we deliver office supplies every Tuesday\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /Next Monday morning, right after orientation\./i,
+        })
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: /That would be helpful, since six clients are joining\./i,
+        })
+      );
+    });
+
+    // Navigate to Đánh giá năng lực and open Sổ lỗi sai sub-tab
+    fireEvent.click(
+      screen.getByRole("button", { name: /^Đánh giá năng lực$/i })
+    );
+    fireEvent.click(screen.getByRole("tab", { name: /Sổ lỗi sai/i }));
+
+    // Missed drill-1 question must appear in Sổ lỗi sai
+    expect(
+      screen.getByText(/Part 2 — Hỏi đáp nhanh: Lịch họp & Lễ tân/i)
+    ).toBeTruthy();
+    expect(
+      screen.getByText(
+        /Câu hỏi 1: Chọn câu phản hồi tự nhiên và chính xác nhất cho câu vừa nghe\./i
+      )
+    ).toBeTruthy();
+  });
 });

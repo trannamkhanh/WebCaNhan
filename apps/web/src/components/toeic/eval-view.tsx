@@ -10,6 +10,7 @@ import React, {
 import {
   AlertCircle,
   ArrowRight,
+  BarChart3,
   BookOpen,
   Check,
   CheckCircle2,
@@ -19,23 +20,30 @@ import {
   ChevronUp,
   Clock,
   FileText,
+  Flag,
   Gauge,
   Headphones,
   History,
+  ListChecks,
   Loader2,
   Pause,
   Play,
   Plus,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Target,
   TrendingUp,
   Volume2,
+  X,
   XCircle,
 } from "lucide-react";
 import {
   collection,
+  deleteDoc,
   doc,
+  getDoc,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -43,8 +51,30 @@ import {
   updateDoc,
 } from "firebase/firestore";
 import { useAuth } from "@/components/auth/auth-provider";
+import { ExamNavigator } from "@/components/toeic/exam-navigator";
+import { MistakeNotebookPanel } from "@/components/toeic/mistake-notebook-panel";
+import { ProgressChartsPanel } from "@/components/toeic/progress-charts-panel";
 import { TOEIC_BASELINE_TEST } from "@/data/toeic-baseline-test";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import {
+  buildToeicAnalytics,
+  getTestSourceLabelVi,
+  isFullBandTestSource,
+} from "@/lib/toeic/analytics";
+import {
+  EXAM_MODE_PRESETS,
+  computeExamRemainingSeconds,
+  formatExamClockMMSS,
+  getExamUrgencyLevel,
+  type ExamModeKey,
+} from "@/lib/toeic/exam-timer";
+import {
+  buildMistakeFromDiagnosticQuestion,
+  buildMistakeId,
+  countDueMistakes,
+  mergeMistakeLists,
+  upsertMistakesToFirestore,
+} from "@/lib/toeic/mistakes";
 import {
   DIAGNOSTIC_SKILLS,
   SKILL_LABELS_VI,
@@ -53,12 +83,25 @@ import {
   gradeDiagnosticTest,
   type GradedDiagnostic,
 } from "@/lib/toeic/scoring";
+import {
+  ACCENT_LABELS_VI,
+  TOEIC_ACCENTS,
+  createToeicAudioCache,
+  speakWithWebSpeechFallback,
+  synthesizeOrFallbackSpeech,
+  type ToeicAudioCache,
+} from "@/lib/toeic/tts-client";
 import type {
   DiagnosticQuestion,
   DiagnosticRecord,
   DiagnosticReport,
   DiagnosticSkill,
   DiagnosticSkillScore,
+  DiagnosticTestSource,
+  MistakeSource,
+  MistakeStatus,
+  ToeicAccent,
+  ToeicMistakeDoc,
   VocabTier,
 } from "@/types/domain";
 
@@ -66,7 +109,11 @@ export interface EvalViewProps {
   onLatestScoreChange?: (score: number | null) => void;
   onJumpToVocab?: (tier: VocabTier) => void;
   onJumpToListening?: () => void;
+  demoMistakes?: readonly ToeicMistakeDoc[];
+  onDemoMistakesChange?: (next: ToeicMistakeDoc[]) => void;
 }
+
+type EvalSubTab = "practice" | "mistakes" | "progress";
 
 const TARGET_PRESETS: Array<{ value: VocabTier; label: string }> = [
   { value: 450, label: "450" },
@@ -76,6 +123,69 @@ const TARGET_PRESETS: Array<{ value: VocabTier; label: string }> = [
 ];
 
 const OPTION_LETTERS = ["A", "B", "C", "D"] as const;
+const PLAYBACK_RATES = [0.8, 1.0, 1.2] as const;
+
+/**
+ * Seeds two realistic due TOEIC mistakes for Demo Mode preview without touching any baseline or drill IDs.
+ */
+export function createDemoMistakesSeed(nowMs = Date.now()): ToeicMistakeDoc[] {
+  const safeNow = Number.isFinite(nowMs) ? Math.max(0, Math.round(nowMs)) : Date.now();
+  return [
+    {
+      id: "demo_mk_grammar_1",
+      source: "diagnostic",
+      skill: "grammar",
+      subtopic: "Part 5 — Từ loại & Bổ nghĩa danh từ",
+      prompt:
+        "The regional coordinator distributed the ____ budget breakdown prior to the quarterly review.",
+      passage: null,
+      audioUrl: null,
+      audioScript: null,
+      accent: null,
+      options: ["revise", "revision", "revised", "revisingly"],
+      correctIndex: 2,
+      lastChosenIndex: 1,
+      explanationVi:
+        "Trước cụm danh từ 'budget breakdown' cần phân từ quá khứ dùng như tính từ ('revised' — đã được chỉnh sửa).",
+      status: "learning",
+      correctStreak: 0,
+      wrongCount: 2,
+      nextReviewAt: safeNow - 60_000,
+      lastReviewedAt: safeNow - 3_600_000,
+      createdAt: safeNow - 86_400_000,
+      updatedAt: safeNow - 3_600_000,
+    },
+    {
+      id: "demo_mk_reading_1",
+      source: "diagnostic",
+      skill: "reading",
+      subtopic: "Part 7 — Thông báo lịch bảo trì",
+      prompt: "Theo thông báo, nhân viên cần hoàn tất việc gì trước 4 giờ chiều thứ Sáu?",
+      passage:
+        "Notice to Harborview Tenants: Heating ducts on Floors 3 to 6 will undergo inspection on Saturday morning. All departments must unplug portable space heaters and label storage boxes before 4:00 PM on Friday.",
+      audioUrl: null,
+      audioScript: null,
+      accent: null,
+      options: [
+        "Di chuyển bàn làm việc xuống tầng trệt.",
+        "Rút điện máy sưởi cá nhân và dán nhãn thùng lưu trữ.",
+        "Nộp danh sách khách đến làm việc cuối tuần.",
+        "Tắt toàn bộ hệ thống đèn hành lang tầng ba.",
+      ],
+      correctIndex: 1,
+      lastChosenIndex: 0,
+      explanationVi:
+        "Thông báo yêu cầu các bộ phận rút phích cắm máy sưởi di động và dán nhãn thùng đồ trước 4:00 PM thứ Sáu.",
+      status: "learning",
+      correctStreak: 1,
+      wrongCount: 1,
+      nextReviewAt: safeNow - 30_000,
+      lastReviewedAt: safeNow - 7_200_000,
+      createdAt: safeNow - 172_800_000,
+      updatedAt: safeNow - 7_200_000,
+    },
+  ];
+}
 
 function makeDiagnosticId(): string {
   const rand =
@@ -142,6 +252,23 @@ function isSkillKey(value: unknown): value is DiagnosticSkill {
 
 function isVocabTier(value: unknown): value is VocabTier {
   return value === 450 || value === 600 || value === 750 || value === 900;
+}
+
+function isToeicAccent(value: unknown): value is ToeicAccent {
+  return value === "US" || value === "UK" || value === "AU" || value === "CA";
+}
+
+function normalizeTestSource(raw: unknown): DiagnosticTestSource {
+  if (
+    raw === "baseline" ||
+    raw === "generated" ||
+    raw === "weakness" ||
+    raw === "mock_mini" ||
+    raw === "mock_half"
+  ) {
+    return raw;
+  }
+  return "baseline";
 }
 
 function sanitizeStringArray(
@@ -250,8 +377,7 @@ function normalizeDiagnosticSnapshot(
   const targetScore = clampTargetScore(
     typeof raw.targetScore === "number" ? raw.targetScore : 750
   );
-  const testSource =
-    raw.testSource === "generated" ? "generated" : "baseline";
+  const testSource = normalizeTestSource(raw.testSource);
   const estimatedScore =
     typeof raw.estimatedScore === "number" && Number.isFinite(raw.estimatedScore)
       ? Math.max(0, Math.min(990, Math.round(raw.estimatedScore)))
@@ -349,6 +475,38 @@ function normalizeDiagnosticSnapshot(
       ? Math.max(0, raw.createdAt)
       : 0;
 
+  const timedMode = typeof raw.timedMode === "boolean" ? raw.timedMode : undefined;
+  const durationSeconds =
+    raw.durationSeconds === null
+      ? null
+      : typeof raw.durationSeconds === "number" &&
+          Number.isFinite(raw.durationSeconds)
+        ? Math.max(0, Math.min(7200, Math.round(raw.durationSeconds)))
+        : undefined;
+  const timeLimitSeconds =
+    raw.timeLimitSeconds === null
+      ? null
+      : typeof raw.timeLimitSeconds === "number" &&
+          Number.isFinite(raw.timeLimitSeconds)
+        ? Math.max(60, Math.min(7200, Math.round(raw.timeLimitSeconds)))
+        : undefined;
+  const flaggedCount =
+    typeof raw.flaggedCount === "number" && Number.isFinite(raw.flaggedCount)
+      ? Math.max(0, Math.min(200, Math.floor(raw.flaggedCount)))
+      : undefined;
+  const focusSkill =
+    raw.focusSkill === null
+      ? null
+      : isSkillKey(raw.focusSkill)
+        ? raw.focusSkill
+        : undefined;
+  const focusSubtopic =
+    raw.focusSubtopic === null
+      ? null
+      : typeof raw.focusSubtopic === "string"
+        ? raw.focusSubtopic.trim().slice(0, 160) || null
+        : undefined;
+
   return {
     id: docId,
     targetScore,
@@ -360,7 +518,117 @@ function normalizeDiagnosticSnapshot(
     missedItems,
     aiReport,
     aiStatus,
+    ...(timedMode !== undefined ? { timedMode } : {}),
+    ...(durationSeconds !== undefined ? { durationSeconds } : {}),
+    ...(timeLimitSeconds !== undefined ? { timeLimitSeconds } : {}),
+    ...(flaggedCount !== undefined ? { flaggedCount } : {}),
+    ...(focusSkill !== undefined ? { focusSkill } : {}),
+    ...(focusSubtopic !== undefined ? { focusSubtopic } : {}),
     createdAt,
+  };
+}
+
+function normalizeMistakeSnapshot(
+  docId: string,
+  raw: Record<string, unknown>
+): ToeicMistakeDoc | null {
+  if (
+    typeof raw.prompt !== "string" ||
+    !raw.prompt.trim() ||
+    !Array.isArray(raw.options) ||
+    raw.options.length !== 4
+  ) {
+    return null;
+  }
+
+  const source: MistakeSource =
+    raw.source === "listening" ? "listening" : "diagnostic";
+  const skill: DiagnosticSkill = isSkillKey(raw.skill)
+    ? raw.skill
+    : "grammar";
+  const status: MistakeStatus =
+    raw.status === "mastered" ? "mastered" : "learning";
+
+  const options = raw.options.map((opt) =>
+    typeof opt === "string" ? opt.trim().slice(0, 500) : ""
+  ) as [string, string, string, string];
+
+  const correctIndex =
+    typeof raw.correctIndex === "number" &&
+    Number.isInteger(raw.correctIndex) &&
+    raw.correctIndex >= 0 &&
+    raw.correctIndex <= 3
+      ? raw.correctIndex
+      : 0;
+  const lastChosenIndex =
+    typeof raw.lastChosenIndex === "number" &&
+    Number.isInteger(raw.lastChosenIndex) &&
+    raw.lastChosenIndex >= 0 &&
+    raw.lastChosenIndex <= 3
+      ? raw.lastChosenIndex
+      : null;
+
+  const createdAt =
+    typeof raw.createdAt === "number" && Number.isFinite(raw.createdAt)
+      ? Math.max(0, raw.createdAt)
+      : Date.now();
+  const updatedAt =
+    typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt)
+      ? Math.max(0, raw.updatedAt)
+      : createdAt;
+  const lastReviewedAt =
+    typeof raw.lastReviewedAt === "number" &&
+    Number.isFinite(raw.lastReviewedAt)
+      ? Math.max(0, raw.lastReviewedAt)
+      : updatedAt;
+  const nextReviewAt =
+    typeof raw.nextReviewAt === "number" && Number.isFinite(raw.nextReviewAt)
+      ? Math.max(0, raw.nextReviewAt)
+      : updatedAt;
+
+  return {
+    id: docId,
+    source,
+    skill,
+    subtopic:
+      typeof raw.subtopic === "string" && raw.subtopic.trim()
+        ? raw.subtopic.trim().slice(0, 160)
+        : "Tổng hợp",
+    prompt: raw.prompt.trim().slice(0, 1000),
+    passage:
+      typeof raw.passage === "string" && raw.passage.trim()
+        ? raw.passage.trim().slice(0, 4000)
+        : null,
+    audioUrl:
+      typeof raw.audioUrl === "string" &&
+      (raw.audioUrl.startsWith("/audio/") || raw.audioUrl.startsWith("https://"))
+        ? raw.audioUrl.slice(0, 500)
+        : null,
+    audioScript:
+      typeof raw.audioScript === "string" && raw.audioScript.trim()
+        ? raw.audioScript.trim().slice(0, 3000)
+        : null,
+    accent: isToeicAccent(raw.accent) ? raw.accent : null,
+    options,
+    correctIndex,
+    lastChosenIndex,
+    explanationVi:
+      typeof raw.explanationVi === "string" && raw.explanationVi.trim()
+        ? raw.explanationVi.trim().slice(0, 1500)
+        : "Xem lại đáp án đúng và giải thích trọng tâm câu hỏi.",
+    status,
+    correctStreak:
+      typeof raw.correctStreak === "number" && Number.isFinite(raw.correctStreak)
+        ? Math.max(0, Math.min(1000, Math.trunc(raw.correctStreak)))
+        : 0,
+    wrongCount:
+      typeof raw.wrongCount === "number" && Number.isFinite(raw.wrongCount)
+        ? Math.max(1, Math.min(1000, Math.trunc(raw.wrongCount)))
+        : 1,
+    nextReviewAt,
+    lastReviewedAt,
+    createdAt,
+    updatedAt,
   };
 }
 
@@ -379,7 +647,7 @@ function buildDiagnosticDocPayload(
   aiStatus: DiagnosticRecord["aiStatus"],
   aiReport: DiagnosticReport | null
 ): Record<string, unknown> {
-  return {
+  const payload: Record<string, unknown> = {
     id: record.id,
     targetScore: record.targetScore,
     testSource: record.testSource,
@@ -392,6 +660,45 @@ function buildDiagnosticDocPayload(
     aiStatus,
     createdAt: record.createdAt,
   };
+
+  if (typeof record.timedMode === "boolean") {
+    payload.timedMode = record.timedMode;
+  }
+  if (record.durationSeconds !== undefined) {
+    payload.durationSeconds =
+      record.durationSeconds === null
+        ? null
+        : Math.max(0, Math.min(7200, Math.round(record.durationSeconds)));
+  }
+  if (record.timeLimitSeconds !== undefined) {
+    payload.timeLimitSeconds =
+      record.timeLimitSeconds === null
+        ? null
+        : Math.max(60, Math.min(7200, Math.round(record.timeLimitSeconds)));
+  }
+  if (
+    typeof record.flaggedCount === "number" &&
+    Number.isFinite(record.flaggedCount)
+  ) {
+    payload.flaggedCount = Math.max(
+      0,
+      Math.min(200, Math.floor(record.flaggedCount))
+    );
+  }
+  if (record.focusSkill !== undefined) {
+    payload.focusSkill =
+      record.focusSkill === null || isSkillKey(record.focusSkill)
+        ? record.focusSkill
+        : null;
+  }
+  if (record.focusSubtopic !== undefined) {
+    payload.focusSubtopic =
+      record.focusSubtopic === null
+        ? null
+        : record.focusSubtopic.trim().slice(0, 160) || null;
+  }
+
+  return payload;
 }
 
 function isNotFoundFirestoreError(err: unknown): boolean {
@@ -416,12 +723,17 @@ function isNotFoundFirestoreError(err: unknown): boolean {
 function findStrongestAndWeakest(
   skillScores: Record<DiagnosticSkill, DiagnosticSkillScore>
 ): { strongest: DiagnosticSkill; weakest: DiagnosticSkill } {
-  let strongest: DiagnosticSkill = DIAGNOSTIC_SKILLS[0];
-  let weakest: DiagnosticSkill = DIAGNOSTIC_SKILLS[0];
+  const tested = DIAGNOSTIC_SKILLS.filter(
+    (skill) => (skillScores[skill]?.total ?? 0) > 0
+  );
+  const pool = tested.length > 0 ? tested : DIAGNOSTIC_SKILLS;
+
+  let strongest: DiagnosticSkill = pool[0];
+  let weakest: DiagnosticSkill = pool[0];
   let maxPct = -1;
   let minPct = 101;
 
-  for (const skill of DIAGNOSTIC_SKILLS) {
+  for (const skill of pool) {
     const pct = getSkillAccuracyPercent(skillScores[skill]);
     if (pct > maxPct) {
       maxPct = pct;
@@ -436,10 +748,58 @@ function findStrongestAndWeakest(
   return { strongest, weakest };
 }
 
+function resolveWeaknessSkillFromRecord(rec: DiagnosticRecord): DiagnosticSkill {
+  if (rec.focusSkill && isSkillKey(rec.focusSkill)) {
+    return rec.focusSkill;
+  }
+  const tested = DIAGNOSTIC_SKILLS.find(
+    (skill) => (rec.skillScores[skill]?.total ?? 0) > 0
+  );
+  return tested ?? "listening";
+}
+
+function ensureUniquePrefixedQuestions(
+  questions: readonly DiagnosticQuestion[],
+  prefix: string
+): DiagnosticQuestion[] {
+  const seen = new Set<string>();
+  return questions.map((q, idx) => {
+    const rawId = q.id.trim() || `q${idx + 1}`;
+    let candidate = rawId.startsWith(`${prefix}_`)
+      ? rawId
+      : `${prefix}_${rawId}`;
+    while (seen.has(candidate)) {
+      candidate = `${candidate}_${idx + 1}`;
+    }
+    seen.add(candidate);
+    return {
+      ...q,
+      id: candidate,
+    };
+  });
+}
+
+function isAbortError(err: unknown): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "AbortError"
+  );
+}
+
+interface StartSessionOptions {
+  timedMode?: boolean;
+  timeLimitSeconds?: number | null;
+  focusSkill?: DiagnosticSkill | null;
+  focusSubtopic?: string | null;
+}
+
 export function EvalView({
   onLatestScoreChange,
   onJumpToVocab,
   onJumpToListening,
+  demoMistakes,
+  onDemoMistakesChange,
 }: EvalViewProps) {
   const { user, profile, getIdToken, isDemoMode } = useAuth();
   const mountedRef = useRef(true);
@@ -448,6 +808,8 @@ export function EvalView({
   useEffect(() => {
     onLatestScoreRef.current = onLatestScoreChange;
   }, [onLatestScoreChange]);
+
+  const [activeSubTab, setActiveSubTab] = useState<EvalSubTab>("practice");
 
   const [targetScore, setTargetScore] = useState<number>(() =>
     clampTargetScore(profile?.toeicTargetScore)
@@ -461,28 +823,107 @@ export function EvalView({
   const [recordsError, setRecordsError] = useState<string | null>(null);
   const [selectedRecordId, setSelectedRecordId] = useState<string | null>(null);
 
+  // Mistake bank state (live Firestore subscription + Demo Mode seed/prop sync)
+  const [liveMistakes, setLiveMistakes] = useState<ToeicMistakeDoc[]>([]);
+  const [loadingMistakes, setLoadingMistakes] = useState<boolean>(!isDemoMode);
+  const [localDemoMistakes, setLocalDemoMistakes] = useState<ToeicMistakeDoc[]>(
+    () => createDemoMistakesSeed()
+  );
+
+  const isLocalDemoActive =
+    isDemoMode || !user?.uid || !isFirebaseConfigured();
+  const activeMistakes: readonly ToeicMistakeDoc[] = isLocalDemoActive
+    ? demoMistakes !== undefined
+      ? demoMistakes
+      : localDemoMistakes
+    : liveMistakes;
+  const activeMistakesRef = useRef<readonly ToeicMistakeDoc[]>(activeMistakes);
+  activeMistakesRef.current = activeMistakes;
+
+  const setDemoMistakesState = useCallback(
+    (updater: (prev: readonly ToeicMistakeDoc[]) => ToeicMistakeDoc[]) => {
+      const next = updater(activeMistakesRef.current);
+      if (onDemoMistakesChange) {
+        onDemoMistakesChange(next);
+      } else {
+        setLocalDemoMistakes(next);
+      }
+    },
+    [onDemoMistakesChange]
+  );
+
+  // Launcher configuration state
+  const [diagnosticTimedToggle, setDiagnosticTimedToggle] = useState(false);
+  const [selectedWeakSkill, setSelectedWeakSkill] =
+    useState<DiagnosticSkill>("listening");
+  const [selectedWeakSubtopic, setSelectedWeakSubtopic] = useState("");
+  const hasManualWeakSkillRef = useRef(false);
+
+  // Generation & Half Mock resilience state
+  const [generatingMode, setGeneratingMode] = useState<ExamModeKey | null>(
+    null
+  );
+  const [generationProgress, setGenerationProgress] = useState<string | null>(
+    null
+  );
+  const [retainedBatch1Questions, setRetainedBatch1Questions] = useState<
+    DiagnosticQuestion[] | null
+  >(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const generationAbortRef = useRef<AbortController | null>(null);
+
   // Runner state
   const [runnerOpen, setRunnerOpen] = useState(false);
-  const [activeTestSource, setActiveTestSource] = useState<
-    "baseline" | "generated"
-  >("baseline");
+  const [activeTestSource, setActiveTestSource] =
+    useState<DiagnosticTestSource>("baseline");
   const [activeQuestions, setActiveQuestions] = useState<DiagnosticQuestion[]>(
     []
   );
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [flaggedIds, setFlaggedIds] = useState<Set<string>>(() => new Set());
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [timedMode, setTimedMode] = useState(false);
+  const [timeLimitSeconds, setTimeLimitSeconds] = useState<number | null>(null);
+  const [examTargetEndAtMs, setExamTargetEndAtMs] = useState<number | null>(
+    null
+  );
+  const [examStartedAtMs, setExamStartedAtMs] = useState<number>(0);
+  const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const [activeFocusSkill, setActiveFocusSkill] =
+    useState<DiagnosticSkill | null>(null);
+  const [activeFocusSubtopic, setActiveFocusSubtopic] = useState<string | null>(
+    null
+  );
+  const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [submittingTest, setSubmittingTest] = useState(false);
-  const [generatingTest, setGeneratingTest] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
+  const autoSubmitHandledRef = useRef(false);
 
-  // Audio & Web Speech playback inside runner
+  // Audio & multi-accent TTS playback inside runner
   const runnerAudioRef = useRef<HTMLAudioElement | null>(null);
-  const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+  const audioCacheRef = useRef<ToeicAudioCache | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
+  const webSpeechCancelRef = useRef<(() => void) | null>(null);
+  const audioReqSeqRef = useRef(0);
+  const pendingAutoPlayQIdRef = useRef<string | null>(null);
+
+  const [selectedAccentByQId, setSelectedAccentByQId] = useState<
+    Record<string, ToeicAccent>
+  >({});
+  const [playbackRate, setPlaybackRate] = useState<number>(1.0);
+  const [synthesizingQuestionId, setSynthesizingQuestionId] = useState<
+    string | null
+  >(null);
+  const [synthesizedAudio, setSynthesizedAudio] = useState<{
+    questionId: string;
+    url: string;
+  } | null>(null);
   const [runnerAudioError, setRunnerAudioError] = useState(false);
   const [showRunnerScript, setShowRunnerScript] = useState(false);
   const [speechPlaying, setSpeechPlaying] = useState(false);
   const [speechWarning, setSpeechWarning] = useState<string | null>(null);
+  const [ttsNotice, setTtsNotice] = useState<string | null>(null);
 
   // Retry & Question review state
   const [retryingRecordId, setRetryingRecordId] = useState<string | null>(null);
@@ -491,14 +932,64 @@ export function EvalView({
   const [sessionQuestionBanks, setSessionQuestionBanks] = useState<
     Record<string, DiagnosticQuestion[]>
   >({});
+  const [deepAnalyzedIds, setDeepAnalyzedIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const unpersistedIdsRef = useRef<Set<string>>(new Set());
+
+  const getAudioCache = useCallback((): ToeicAudioCache => {
+    if (!audioCacheRef.current) {
+      audioCacheRef.current = createToeicAudioCache();
+    }
+    return audioCacheRef.current;
+  }, []);
+
+  const stopAllPlayback = useCallback((revokeCache = false) => {
+    audioReqSeqRef.current += 1;
+    pendingAutoPlayQIdRef.current = null;
+
+    if (ttsAbortRef.current) {
+      ttsAbortRef.current.abort();
+      ttsAbortRef.current = null;
+    }
+    if (webSpeechCancelRef.current) {
+      webSpeechCancelRef.current();
+      webSpeechCancelRef.current = null;
+    }
+    if (runnerAudioRef.current) {
+      try {
+        runnerAudioRef.current.pause();
+        runnerAudioRef.current.currentTime = 0;
+      } catch {
+        // Ignore audio reset errors.
+      }
+    }
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis?.cancel?.();
+      }
+    } catch {
+      // Ignore synthesis cancel errors.
+    }
+    if (revokeCache && audioCacheRef.current) {
+      audioCacheRef.current.revokeAll();
+    }
+    if (mountedRef.current) {
+      setSynthesizingQuestionId(null);
+      setSynthesizedAudio(null);
+      setSpeechPlaying(false);
+    }
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      generationAbortRef.current?.abort();
+      generationAbortRef.current = null;
+      stopAllPlayback(true);
     };
-  }, []);
+  }, [stopAllPlayback]);
 
   // Sync target score from user profile until user explicitly chooses one
   useEffect(() => {
@@ -563,49 +1054,143 @@ export function EvalView({
     };
   }, [isDemoMode, user?.uid]);
 
-  // Notify AppShell sidebar badge whenever latest score changes
+  // Subscribe to Firestore /users/{uid}/toeicMistakes (strict single-field orderBy + limit(200), zero composite indexes)
   useEffect(() => {
-    const latest = records[0]?.estimatedScore ?? null;
-    onLatestScoreRef.current?.(latest);
+    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+      setLoadingMistakes(false);
+      return;
+    }
+
+    setLoadingMistakes(true);
+    const db = getFirestoreDb();
+    const mistakesQuery = query(
+      collection(db, "users", user.uid, "toeicMistakes"),
+      orderBy("updatedAt", "desc"),
+      limit(200)
+    );
+
+    const unsub = onSnapshot(
+      mistakesQuery,
+      (snap) => {
+        if (!mountedRef.current) return;
+        const nextMistakes: ToeicMistakeDoc[] = [];
+        for (const docSnap of snap.docs) {
+          const parsed = normalizeMistakeSnapshot(
+            docSnap.id,
+            docSnap.data() as Record<string, unknown>
+          );
+          if (parsed) {
+            nextMistakes.push(parsed);
+          }
+        }
+        setLiveMistakes(nextMistakes);
+        setLoadingMistakes(false);
+      },
+      () => {
+        if (!mountedRef.current) return;
+        setLoadingMistakes(false);
+      }
+    );
+
+    return () => {
+      unsub();
+    };
+  }, [isDemoMode, user?.uid]);
+
+  const analytics = useMemo(
+    () => buildToeicAnalytics(records, activeMistakes, targetScore),
+    [records, activeMistakes, targetScore]
+  );
+
+  const dueMistakesCount = useMemo(
+    () => countDueMistakes(activeMistakes, Date.now()),
+    [activeMistakes]
+  );
+
+  // Auto-select top weak skill/subtopic until the user manually picks one
+  useEffect(() => {
+    if (hasManualWeakSkillRef.current) return;
+    const topWeak = analytics.weakSubtopics[0];
+    if (topWeak) {
+      setSelectedWeakSkill(topWeak.skill);
+      setSelectedWeakSubtopic(topWeak.subtopic);
+      return;
+    }
+    const testedSkills = analytics.skillBreakdown.filter(
+      (s) => s.averagePercent !== null
+    );
+    if (testedSkills.length > 0) {
+      const lowest = [...testedSkills].sort(
+        (a, b) => (a.averagePercent ?? 0) - (b.averagePercent ?? 0)
+      )[0];
+      if (lowest) {
+        setSelectedWeakSkill(lowest.skill);
+        setSelectedWeakSubtopic("");
+      }
+    }
+  }, [analytics.skillBreakdown, analytics.weakSubtopics]);
+
+  // Review Focus #3: Notify AppShell sidebar badge ONLY from 4-skill full-band assessments
+  useEffect(() => {
+    const latestFullBand = records.find((r) =>
+      isFullBandTestSource(r.testSource)
+    );
+    onLatestScoreRef.current?.(latestFullBand?.estimatedScore ?? null);
   }, [records]);
 
-  // Elapsed timer while test runner is open
+  // Untimed elapsed timer while test runner is open
   useEffect(() => {
-    if (!runnerOpen) return;
+    if (!runnerOpen || timedMode) return;
     const id = window.setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
     }, 1000);
     return () => {
       window.clearInterval(id);
     };
-  }, [runnerOpen]);
+  }, [runnerOpen, timedMode]);
 
-  const stopAllPlayback = useCallback(() => {
-    activeUtteranceRef.current = null;
+  // Apply playbackRate to active audio element
+  useEffect(() => {
     if (runnerAudioRef.current) {
       try {
-        runnerAudioRef.current.pause();
-        runnerAudioRef.current.currentTime = 0;
+        runnerAudioRef.current.playbackRate = playbackRate;
       } catch {
-        // Ignore audio reset errors.
+        // Ignore unsupported rate assignment in test environments
       }
     }
-    try {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis?.cancel?.();
-      }
-    } catch {
-      // Ignore synthesis cancel errors.
-    }
-    setSpeechPlaying(false);
-  }, []);
+  }, [playbackRate, synthesizedAudio, currentIndex]);
 
-  // Cleanup active playback on unmount or when switching questions
+  // Auto-play synthesized audio once <audio> element mounts
+  useEffect(() => {
+    if (!synthesizedAudio) return;
+    if (pendingAutoPlayQIdRef.current !== synthesizedAudio.questionId) return;
+    pendingAutoPlayQIdRef.current = null;
+    const el = runnerAudioRef.current;
+    if (el && typeof el.play === "function") {
+      try {
+        el.playbackRate = playbackRate;
+        const result = el.play();
+        if (result && typeof result.catch === "function") {
+          result.catch(() => {});
+        }
+      } catch {
+        // Ignore autoplay restrictions
+      }
+    }
+  }, [synthesizedAudio, playbackRate]);
+
+  // Pause active audio on question switch (keep session cache until runner exits)
   useEffect(() => {
     return () => {
-      stopAllPlayback();
+      stopAllPlayback(false);
     };
-  }, [stopAllPlayback, currentIndex, runnerOpen]);
+  }, [stopAllPlayback, currentIndex]);
+
+  // Revoke session TTS Blob URL cache whenever runner closes
+  useEffect(() => {
+    if (runnerOpen) return;
+    stopAllPlayback(true);
+  }, [runnerOpen, stopAllPlayback]);
 
   const handleSelectTargetScore = useCallback(
     async (nextTier: VocabTier) => {
@@ -640,26 +1225,121 @@ export function EvalView({
   );
 
   const startTestSession = useCallback(
-    (source: "baseline" | "generated", questions: DiagnosticQuestion[]) => {
-      stopAllPlayback();
+    (
+      source: DiagnosticTestSource,
+      questions: DiagnosticQuestion[],
+      options?: StartSessionOptions
+    ) => {
+      stopAllPlayback(true);
+      submittingRef.current = false;
+      autoSubmitHandledRef.current = false;
+
+      const isTimed = Boolean(options?.timedMode);
+      const limitSec =
+        isTimed &&
+        typeof options?.timeLimitSeconds === "number" &&
+        options.timeLimitSeconds > 0
+          ? options.timeLimitSeconds
+          : null;
+      const nowMs = Date.now();
+
       setActionError(null);
       setAnalysisWarning(null);
+      setRetainedBatch1Questions(null);
       setActiveTestSource(source);
       setActiveQuestions(questions);
       setCurrentIndex(0);
       setAnswers({});
+      setFlaggedIds(new Set());
       setElapsedSeconds(0);
+      setTimedMode(isTimed);
+      setTimeLimitSeconds(limitSec);
+      setExamStartedAtMs(nowMs);
+      setExamTargetEndAtMs(
+        isTimed && limitSec !== null ? nowMs + limitSec * 1000 : null
+      );
+      setRemainingSeconds(limitSec ?? 0);
+      setActiveFocusSkill(options?.focusSkill ?? null);
+      setActiveFocusSubtopic(options?.focusSubtopic ?? null);
+      setConfirmSubmitOpen(false);
+      setSelectedAccentByQId({});
       setRunnerAudioError(false);
       setShowRunnerScript(false);
       setSpeechWarning(null);
+      setTtsNotice(null);
       setRunnerOpen(true);
     },
     [stopAllPlayback]
   );
 
   const handleStartBaselineTest = useCallback(() => {
-    startTestSession("baseline", TOEIC_BASELINE_TEST);
-  }, [startTestSession]);
+    const preset = EXAM_MODE_PRESETS.diagnostic_16;
+    startTestSession("baseline", TOEIC_BASELINE_TEST, {
+      timedMode: diagnosticTimedToggle,
+      timeLimitSeconds: diagnosticTimedToggle
+        ? preset.defaultTimeLimitSeconds
+        : null,
+    });
+  }, [diagnosticTimedToggle, startTestSession]);
+
+  const requestGeneratedQuestions = useCallback(
+    async (
+      body: {
+        targetScore: number;
+        mode?: "diagnostic_16" | "weakness_10" | "mock_batch_20";
+        focusSkill?: DiagnosticSkill;
+        focusSubtopic?: string;
+        batchIndex?: 1 | 2;
+      },
+      expectedCount: number,
+      signal: AbortSignal
+    ): Promise<
+      { ok: true; questions: DiagnosticQuestion[] } | { ok: false; message: string; aborted?: boolean }
+    > => {
+      try {
+        const idToken = await getIdToken();
+        const res = await fetch("/api/toeic/generate-test", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${idToken}`,
+          },
+          body: JSON.stringify(body),
+          signal,
+        });
+
+        const data = (await res.json().catch(() => null)) as {
+          questions?: DiagnosticQuestion[];
+          error?: string;
+        } | null;
+
+        if (
+          !res.ok ||
+          !Array.isArray(data?.questions) ||
+          data.questions.length !== expectedCount
+        ) {
+          const message =
+            res.status === 429
+              ? "Hệ thống tạo đề đang chạm giới hạn tần suất miễn phí. Bạn có thể làm Đề chuẩn ngay hoặc thử lại sau ít phút."
+              : data?.error ||
+                "Không thể tạo đề kiểm tra mới lúc này. Bạn có thể làm Đề chuẩn để bắt đầu ngay.";
+          return { ok: false, message };
+        }
+
+        return { ok: true, questions: data.questions };
+      } catch (err) {
+        if (isAbortError(err) || signal.aborted) {
+          return { ok: false, message: "", aborted: true };
+        }
+        return {
+          ok: false,
+          message:
+            "Không thể kết nối máy chủ tạo đề lúc này. Vui lòng thử lại hoặc dùng Đề chuẩn.",
+        };
+      }
+    },
+    [getIdToken]
+  );
 
   const handleGenerateNewTest = useCallback(async () => {
     setActionError(null);
@@ -671,49 +1351,266 @@ export function EvalView({
       return;
     }
 
-    setGeneratingTest(true);
+    generationAbortRef.current?.abort();
+    const controller = new AbortController();
+    generationAbortRef.current = controller;
+
+    setGeneratingMode("diagnostic_16");
+    setGenerationProgress("Đang tạo đề đánh giá 16 câu...");
     try {
-      const idToken = await getIdToken();
-      const res = await fetch("/api/toeic/generate-test", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${idToken}`,
-        },
-        body: JSON.stringify({ targetScore }),
-      });
-
-      const data = (await res.json().catch(() => null)) as {
-        questions?: DiagnosticQuestion[];
-        error?: string;
-      } | null;
-
-      if (!res.ok || !Array.isArray(data?.questions) || data.questions.length !== 16) {
-        const fallbackMsg =
-          res.status === 429
-            ? "Hệ thống tạo đề đang chạm giới hạn tần suất miễn phí. Bạn có thể làm Đề chuẩn ngay hoặc thử lại sau ít phút."
-            : data?.error || "Không thể tạo đề kiểm tra mới lúc này. Bạn có thể làm Đề chuẩn để bắt đầu ngay.";
-        if (mountedRef.current) {
-          setActionError(fallbackMsg);
+      const result = await requestGeneratedQuestions(
+        { targetScore },
+        16,
+        controller.signal
+      );
+      if (!mountedRef.current || generationAbortRef.current !== controller) {
+        return;
+      }
+      if (!result.ok) {
+        if (!result.aborted) {
+          setActionError(result.message);
         }
         return;
       }
 
-      if (mountedRef.current) {
-        startTestSession("generated", data.questions);
-      }
-    } catch {
-      if (mountedRef.current) {
-        setActionError(
-          "Không thể kết nối máy chủ tạo đề lúc này. Vui lòng thử lại hoặc dùng Đề chuẩn."
-        );
-      }
+      const preset = EXAM_MODE_PRESETS.diagnostic_16;
+      startTestSession("generated", result.questions, {
+        timedMode: diagnosticTimedToggle,
+        timeLimitSeconds: diagnosticTimedToggle
+          ? preset.defaultTimeLimitSeconds
+          : null,
+      });
     } finally {
-      if (mountedRef.current) {
-        setGeneratingTest(false);
+      if (mountedRef.current && generationAbortRef.current === controller) {
+        generationAbortRef.current = null;
+        setGeneratingMode(null);
+        setGenerationProgress(null);
       }
     }
-  }, [getIdToken, isDemoMode, startTestSession, targetScore]);
+  }, [
+    diagnosticTimedToggle,
+    isDemoMode,
+    requestGeneratedQuestions,
+    startTestSession,
+    targetScore,
+  ]);
+
+  const handleStartWeaknessDrill = useCallback(
+    async (skillOverride?: DiagnosticSkill, subtopicOverride?: string) => {
+      const targetSkill = skillOverride ?? selectedWeakSkill;
+      const trimmedSubtopic = (
+        subtopicOverride !== undefined ? subtopicOverride : selectedWeakSubtopic
+      ).trim();
+
+      setActionError(null);
+
+      if (isDemoMode) {
+        setActionError(
+          "Tính năng tạo bài luyện điểm yếu cần đăng nhập tài khoản để thực hiện. Bạn có thể ôn lại các câu sai trong Sổ lỗi sai hoặc làm Đề chuẩn."
+        );
+        return;
+      }
+
+      generationAbortRef.current?.abort();
+      const controller = new AbortController();
+      generationAbortRef.current = controller;
+
+      setGeneratingMode("weakness_10");
+      setGenerationProgress(
+        `Đang tạo 10 câu luyện ${SKILL_LABELS_VI[targetSkill]}...`
+      );
+
+      try {
+        const result = await requestGeneratedQuestions(
+          {
+            targetScore,
+            mode: "weakness_10",
+            focusSkill: targetSkill,
+            ...(trimmedSubtopic ? { focusSubtopic: trimmedSubtopic } : {}),
+          },
+          10,
+          controller.signal
+        );
+        if (!mountedRef.current || generationAbortRef.current !== controller) {
+          return;
+        }
+        if (!result.ok) {
+          if (!result.aborted) {
+            setActionError(result.message);
+          }
+          return;
+        }
+
+        const preset = EXAM_MODE_PRESETS.weakness_10;
+        startTestSession("weakness", result.questions, {
+          timedMode: preset.timedByDefault,
+          timeLimitSeconds: preset.defaultTimeLimitSeconds,
+          focusSkill: targetSkill,
+          focusSubtopic: trimmedSubtopic || null,
+        });
+      } finally {
+        if (mountedRef.current && generationAbortRef.current === controller) {
+          generationAbortRef.current = null;
+          setGeneratingMode(null);
+          setGenerationProgress(null);
+        }
+      }
+    },
+    [
+      isDemoMode,
+      requestGeneratedQuestions,
+      selectedWeakSkill,
+      selectedWeakSubtopic,
+      startTestSession,
+      targetScore,
+    ]
+  );
+
+  const handleStartMiniMock = useCallback(async () => {
+    setActionError(null);
+
+    if (isDemoMode) {
+      setActionError(
+        "Tính năng tạo đề Mini Mock cần đăng nhập tài khoản để thực hiện. Bạn có thể làm ngay Đề chuẩn 16 câu."
+      );
+      return;
+    }
+
+    generationAbortRef.current?.abort();
+    const controller = new AbortController();
+    generationAbortRef.current = controller;
+
+    setGeneratingMode("mock_mini");
+    setGenerationProgress("Đang tạo Mini Mock 20 câu...");
+
+    try {
+      const result = await requestGeneratedQuestions(
+        { targetScore, mode: "mock_batch_20", batchIndex: 1 },
+        20,
+        controller.signal
+      );
+      if (!mountedRef.current || generationAbortRef.current !== controller) {
+        return;
+      }
+      if (!result.ok) {
+        if (!result.aborted) {
+          setActionError(result.message);
+        }
+        return;
+      }
+
+      const preset = EXAM_MODE_PRESETS.mock_mini;
+      startTestSession(
+        "mock_mini",
+        ensureUniquePrefixedQuestions(result.questions, "p1"),
+        {
+          timedMode: preset.timedByDefault,
+          timeLimitSeconds: preset.defaultTimeLimitSeconds,
+        }
+      );
+    } finally {
+      if (mountedRef.current && generationAbortRef.current === controller) {
+        generationAbortRef.current = null;
+        setGeneratingMode(null);
+        setGenerationProgress(null);
+      }
+    }
+  }, [isDemoMode, requestGeneratedQuestions, startTestSession, targetScore]);
+
+  const handleStartHalfMock = useCallback(async () => {
+    setActionError(null);
+    setRetainedBatch1Questions(null);
+
+    if (isDemoMode) {
+      setActionError(
+        "Tính năng tạo đề Half Mock 40 câu cần đăng nhập tài khoản để thực hiện. Bạn có thể làm ngay Đề chuẩn 16 câu."
+      );
+      return;
+    }
+
+    generationAbortRef.current?.abort();
+    const controller = new AbortController();
+    generationAbortRef.current = controller;
+
+    setGeneratingMode("mock_half");
+    setGenerationProgress("Đang tạo phần 1/2 (0 → 20 câu)...");
+
+    try {
+      const batch1 = await requestGeneratedQuestions(
+        { targetScore, mode: "mock_batch_20", batchIndex: 1 },
+        20,
+        controller.signal
+      );
+      if (!mountedRef.current || generationAbortRef.current !== controller) {
+        return;
+      }
+      if (!batch1.ok) {
+        if (!batch1.aborted) {
+          setActionError(batch1.message);
+        }
+        return;
+      }
+
+      const prefixedBatch1 = ensureUniquePrefixedQuestions(
+        batch1.questions,
+        "p1"
+      );
+
+      setGenerationProgress("Đang tạo phần 2/2 (20 → 40 câu)...");
+      const batch2 = await requestGeneratedQuestions(
+        { targetScore, mode: "mock_batch_20", batchIndex: 2 },
+        20,
+        controller.signal
+      );
+      if (!mountedRef.current || generationAbortRef.current !== controller) {
+        return;
+      }
+      if (!batch2.ok) {
+        if (!batch2.aborted) {
+          // Retain Batch 1's 20 questions so the user never loses generated work
+          setRetainedBatch1Questions(prefixedBatch1);
+          setActionError(null);
+        }
+        return;
+      }
+
+      const prefixedBatch2 = ensureUniquePrefixedQuestions(
+        batch2.questions,
+        "p2"
+      );
+      const preset = EXAM_MODE_PRESETS.mock_half;
+      startTestSession("mock_half", [...prefixedBatch1, ...prefixedBatch2], {
+        timedMode: preset.timedByDefault,
+        timeLimitSeconds: preset.defaultTimeLimitSeconds,
+      });
+    } finally {
+      if (mountedRef.current && generationAbortRef.current === controller) {
+        generationAbortRef.current = null;
+        setGeneratingMode(null);
+        setGenerationProgress(null);
+      }
+    }
+  }, [isDemoMode, requestGeneratedQuestions, startTestSession, targetScore]);
+
+  const handleCancelGeneration = useCallback(() => {
+    generationAbortRef.current?.abort();
+    generationAbortRef.current = null;
+    setGeneratingMode(null);
+    setGenerationProgress(null);
+  }, []);
+
+  const handleStartRetainedMiniMock = useCallback(() => {
+    if (!retainedBatch1Questions || retainedBatch1Questions.length === 0) {
+      return;
+    }
+    const preset = EXAM_MODE_PRESETS.mock_mini;
+    const questions = [...retainedBatch1Questions];
+    setRetainedBatch1Questions(null);
+    startTestSession("mock_mini", questions, {
+      timedMode: preset.timedByDefault,
+      timeLimitSeconds: preset.defaultTimeLimitSeconds,
+    });
+  }, [retainedBatch1Questions, startTestSession]);
 
   const runRemoteAnalysis = useCallback(
     async (
@@ -812,117 +1709,434 @@ export function EvalView({
     [getIdToken]
   );
 
-  const handleSubmitTest = useCallback(async () => {
-    if (submittingTest || activeQuestions.length === 0) return;
+  const captureDiagnosticMistakes = useCallback(
+    async (
+      uid: string,
+      questionsSnapshot: readonly DiagnosticQuestion[],
+      answersSnapshot: Record<string, number>,
+      nowMs: number
+    ) => {
+      try {
+        const missedPairs = questionsSnapshot
+          .map((question) => {
+            const rawChoice = answersSnapshot[question.id];
+            const chosenIndex =
+              typeof rawChoice === "number" &&
+              Number.isInteger(rawChoice) &&
+              rawChoice >= 0 &&
+              rawChoice <= 3
+                ? rawChoice
+                : null;
+            return { question, chosenIndex };
+          })
+          .filter(
+            ({ question, chosenIndex }) => chosenIndex !== question.correctIndex
+          );
 
-    stopAllPlayback();
-    setSubmittingTest(true);
-    setActionError(null);
-    setAnalysisWarning(null);
+        if (missedPairs.length === 0) {
+          return;
+        }
 
-    const graded = gradeDiagnosticTest(activeQuestions, answers);
-    const previousScore = records[0]?.estimatedScore ?? null;
-    const recordId = makeDiagnosticId();
-    const createdAt = Date.now();
-    const questionsSnapshot = [...activeQuestions];
+        const loadedList = activeMistakesRef.current;
+        const loadedById = new Map<string, ToeicMistakeDoc>();
+        for (const item of loadedList) {
+          loadedById.set(item.id, item);
+        }
 
-    setSessionQuestionBanks((prev) => ({
-      ...prev,
-      [recordId]: questionsSnapshot,
-    }));
+        const db = getFirestoreDb();
+        const shouldLookupOverflow = loadedList.length >= 200;
 
-    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
-      const demoReport = sanitizeReportForFirestore(
-        buildFallbackReport(graded, targetScore)
-      );
-      const demoRecord: DiagnosticRecord = {
-        id: recordId,
-        targetScore,
-        testSource: activeTestSource,
-        estimatedScore: graded.estimatedScore,
-        skillScores: graded.skillScores,
-        totalCorrect: graded.totalCorrect,
-        totalQuestions: graded.totalQuestions,
-        missedItems: graded.missedItems,
-        aiReport: demoReport,
-        aiStatus: "ready",
-        createdAt,
-      };
-      setRecords((prev) => [demoRecord, ...prev]);
-      setSelectedRecordId(recordId);
-      setReviewOpen(false);
-      setRunnerOpen(false);
-      setSubmittingTest(false);
+        const existingDocs = await Promise.all(
+          missedPairs.map(async ({ question }) => {
+            const mistakeId = buildMistakeId(
+              "diagnostic",
+              question.id,
+              question.prompt
+            );
+            const fromMap = loadedById.get(mistakeId);
+            if (fromMap) {
+              return fromMap;
+            }
+            if (!shouldLookupOverflow) {
+              return undefined;
+            }
+            try {
+              const snap = await getDoc(
+                doc(db, "users", uid, "toeicMistakes", mistakeId)
+              );
+              if (snap.exists()) {
+                const data = snap.data() as
+                  | Partial<ToeicMistakeDoc>
+                  | undefined;
+                if (data && typeof data.createdAt === "number") {
+                  return { ...data, id: mistakeId } as ToeicMistakeDoc;
+                }
+              }
+            } catch {
+              return undefined;
+            }
+            return undefined;
+          })
+        );
+
+        const built = missedPairs.map(({ question, chosenIndex }, index) =>
+          buildMistakeFromDiagnosticQuestion(
+            question,
+            chosenIndex,
+            existingDocs[index],
+            nowMs
+          )
+        );
+
+        await upsertMistakesToFirestore(uid, built);
+
+        if (mountedRef.current) {
+          setLiveMistakes((prev) => mergeMistakeLists(prev, built));
+        }
+      } catch {
+        // Non-blocking: mistake capture must never block test scoring or reporting.
+      }
+    },
+    []
+  );
+
+  const submitTest = useCallback(async () => {
+    if (submittingRef.current || activeQuestions.length === 0) return;
+
+      submittingRef.current = true;
+      autoSubmitHandledRef.current = true;
+      stopAllPlayback(true);
+      setConfirmSubmitOpen(false);
+      setSubmittingTest(true);
+      setActionError(null);
+      setAnalysisWarning(null);
+
+      try {
+        const graded = gradeDiagnosticTest(activeQuestions, answers);
+        const latestBand = records.find((r) => isFullBandTestSource(r.testSource));
+        const previousScore = latestBand?.estimatedScore ?? null;
+        const recordId = makeDiagnosticId();
+        const createdAt = Date.now();
+        const questionsSnapshot = [...activeQuestions];
+        const answersSnapshot = { ...answers };
+        const isWeakness = activeTestSource === "weakness";
+
+        const rawDurationSeconds = timedMode
+          ? Math.max(
+              0,
+              Math.min(
+                timeLimitSeconds ?? 7200,
+                Math.round((createdAt - examStartedAtMs) / 1000)
+              )
+            )
+          : Math.max(0, Math.min(7200, elapsedSeconds));
+
+        const resolvedFocusSkill: DiagnosticSkill | null = isWeakness
+          ? activeFocusSkill ??
+            DIAGNOSTIC_SKILLS.find((s) => graded.skillScores[s].total > 0) ??
+            selectedWeakSkill
+          : null;
+        const resolvedFocusSubtopic: string | null = isWeakness
+          ? activeFocusSubtopic
+          : null;
+        const flaggedCount = flaggedIds.size;
+
+        setSessionQuestionBanks((prev) => ({
+          ...prev,
+          [recordId]: questionsSnapshot,
+        }));
+
+        if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+          const demoReport = sanitizeReportForFirestore(
+            buildFallbackReport(graded, targetScore)
+          );
+          const demoRecord: DiagnosticRecord = {
+            id: recordId,
+            targetScore,
+            testSource: activeTestSource,
+            estimatedScore: graded.estimatedScore,
+            skillScores: graded.skillScores,
+            totalCorrect: graded.totalCorrect,
+            totalQuestions: graded.totalQuestions,
+            missedItems: graded.missedItems,
+            aiReport: demoReport,
+            aiStatus: "ready",
+            timedMode,
+            durationSeconds: rawDurationSeconds,
+            timeLimitSeconds: timedMode ? timeLimitSeconds : null,
+            flaggedCount,
+            ...(isWeakness
+              ? {
+                  focusSkill: resolvedFocusSkill,
+                  focusSubtopic: resolvedFocusSubtopic,
+                }
+              : {}),
+            createdAt,
+          };
+
+          // Auto-capture missed questions in Demo Mode
+          try {
+            const loadedById = new Map<string, ToeicMistakeDoc>();
+            for (const item of activeMistakesRef.current) {
+              loadedById.set(item.id, item);
+            }
+            const missedDemo = questionsSnapshot
+              .map((question) => {
+                const rawChoice = answersSnapshot[question.id];
+                const chosenIndex =
+                  typeof rawChoice === "number" &&
+                  Number.isInteger(rawChoice) &&
+                  rawChoice >= 0 &&
+                  rawChoice <= 3
+                    ? rawChoice
+                    : null;
+                return { question, chosenIndex };
+              })
+              .filter(
+                ({ question, chosenIndex }) =>
+                  chosenIndex !== question.correctIndex
+              )
+              .map(({ question, chosenIndex }) => {
+                const mistakeId = buildMistakeId(
+                  "diagnostic",
+                  question.id,
+                  question.prompt
+                );
+                return buildMistakeFromDiagnosticQuestion(
+                  question,
+                  chosenIndex,
+                  loadedById.get(mistakeId),
+                  createdAt
+                );
+              });
+            if (missedDemo.length > 0) {
+              setDemoMistakesState((prev) => mergeMistakeLists(prev, missedDemo));
+            }
+          } catch {
+            // Non-blocking demo mistake capture
+          }
+
+          setRecords((prev) => [demoRecord, ...prev]);
+          setSelectedRecordId(recordId);
+          setReviewOpen(false);
+          setRunnerOpen(false);
+          return;
+        }
+
+        const uid = user.uid;
+        const deterministicWeaknessReport = isWeakness
+          ? sanitizeReportForFirestore(buildFallbackReport(graded, targetScore))
+          : null;
+
+        const baseRecord: DiagnosticRecord = {
+          id: recordId,
+          targetScore,
+          testSource: activeTestSource,
+          estimatedScore: graded.estimatedScore,
+          skillScores: graded.skillScores,
+          totalCorrect: graded.totalCorrect,
+          totalQuestions: graded.totalQuestions,
+          missedItems: graded.missedItems,
+          aiReport: isWeakness ? deterministicWeaknessReport : null,
+          aiStatus: isWeakness ? "ready" : "pending",
+          ...(timedMode ||
+          activeTestSource !== "baseline" ||
+          flaggedCount > 0 ||
+          rawDurationSeconds > 0
+            ? {
+                timedMode,
+                durationSeconds: rawDurationSeconds,
+                timeLimitSeconds: timedMode ? timeLimitSeconds : null,
+                flaggedCount,
+              }
+            : {}),
+          ...(isWeakness
+            ? {
+                focusSkill: resolvedFocusSkill,
+                focusSubtopic: resolvedFocusSubtopic,
+              }
+            : {}),
+          createdAt,
+        };
+
+        try {
+          const db = getFirestoreDb();
+          const docRef = doc(db, "users", uid, "toeicDiagnostics", recordId);
+          // ALWAYS persist deterministic scores BEFORE calling /api/toeic/analyze
+          await setDoc(
+            docRef,
+            buildDiagnosticDocPayload(
+              baseRecord,
+              baseRecord.aiStatus,
+              baseRecord.aiReport
+            )
+          );
+          unpersistedIdsRef.current.delete(recordId);
+        } catch {
+          unpersistedIdsRef.current.add(recordId);
+          if (mountedRef.current) {
+            const localFailedRecord: DiagnosticRecord = {
+              ...baseRecord,
+              aiStatus: isWeakness ? "ready" : "failed",
+            };
+            setRecords((prev) => [localFailedRecord, ...prev]);
+            setSelectedRecordId(recordId);
+            setReviewOpen(false);
+            setRunnerOpen(false);
+            setAnalysisWarning(
+              "Không thể lưu bài làm lên máy chủ lúc này, nhưng điểm 4 kỹ năng vẫn được giữ nguyên trên màn hình."
+            );
+          }
+          return;
+        }
+
+        if (mountedRef.current) {
+          setRecords((prev) => [
+            baseRecord,
+            ...prev.filter((item) => item.id !== recordId),
+          ]);
+          setSelectedRecordId(recordId);
+          setReviewOpen(false);
+          setRunnerOpen(false);
+        }
+
+        // Non-blocking auto-capture into Sổ lỗi sai right after DiagnosticRecord save succeeds
+        void captureDiagnosticMistakes(
+          uid,
+          questionsSnapshot,
+          answersSnapshot,
+          createdAt
+        );
+
+        // Weakness 10-Q drills finish immediately with deterministic single-skill summary
+        if (isWeakness) {
+          return;
+        }
+
+        await runRemoteAnalysis(uid, recordId, targetScore, graded, previousScore);
+      } finally {
+        submittingRef.current = false;
+        if (mountedRef.current) {
+          setSubmittingTest(false);
+        }
+      }
+    },
+    [
+      activeFocusSkill,
+      activeFocusSubtopic,
+      activeQuestions,
+      activeTestSource,
+      answers,
+      captureDiagnosticMistakes,
+      elapsedSeconds,
+      examStartedAtMs,
+      flaggedIds,
+      isDemoMode,
+      records,
+      runRemoteAnalysis,
+      selectedWeakSkill,
+      setDemoMistakesState,
+      stopAllPlayback,
+      targetScore,
+      timeLimitSeconds,
+      timedMode,
+      user?.uid,
+    ]
+  );
+
+  const submitTestRef = useRef(submitTest);
+  submitTestRef.current = submitTest;
+
+  // Drift-resistant timed countdown + visibilitychange sync + single-fire auto-submit
+  useEffect(() => {
+    if (!runnerOpen || !timedMode || examTargetEndAtMs === null) {
       return;
     }
 
-    const uid = user.uid;
-    const pendingRecord: DiagnosticRecord = {
-      id: recordId,
-      targetScore,
-      testSource: activeTestSource,
-      estimatedScore: graded.estimatedScore,
-      skillScores: graded.skillScores,
-      totalCorrect: graded.totalCorrect,
-      totalQuestions: graded.totalQuestions,
-      missedItems: graded.missedItems,
-      aiReport: null,
-      aiStatus: "pending",
-      createdAt,
+    const syncClock = () => {
+      const rem = computeExamRemainingSeconds(examTargetEndAtMs, Date.now());
+      setRemainingSeconds(rem);
+      if (rem <= 0 && !autoSubmitHandledRef.current) {
+        autoSubmitHandledRef.current = true;
+        void submitTestRef.current();
+      }
     };
 
-    try {
-      const db = getFirestoreDb();
-      const docRef = doc(db, "users", uid, "toeicDiagnostics", recordId);
-      // Review Focus #4: ALWAYS persist deterministic scores BEFORE calling /api/toeic/analyze
-      await setDoc(
-        docRef,
-        buildDiagnosticDocPayload(pendingRecord, "pending", null)
-      );
-      unpersistedIdsRef.current.delete(recordId);
-    } catch {
-      unpersistedIdsRef.current.add(recordId);
-      if (mountedRef.current) {
-        const localFailedRecord: DiagnosticRecord = {
-          ...pendingRecord,
-          aiStatus: "failed",
-        };
-        setRecords((prev) => [localFailedRecord, ...prev]);
-        setSelectedRecordId(recordId);
-        setReviewOpen(false);
-        setRunnerOpen(false);
-        setSubmittingTest(false);
-        setAnalysisWarning(
-          "Không thể lưu bài làm lên máy chủ lúc này, nhưng điểm 4 kỹ năng vẫn được giữ nguyên trên màn hình."
-        );
+    syncClock();
+    const intervalId = window.setInterval(syncClock, 500);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        syncClock();
       }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
+  }, [runnerOpen, timedMode, examTargetEndAtMs]);
+
+  const handleManualSubmitClick = useCallback(() => {
+    if (submittingRef.current || activeQuestions.length === 0) return;
+
+    const answeredCount = activeQuestions.reduce(
+      (count, q) => (typeof answers[q.id] === "number" ? count + 1 : count),
+      0
+    );
+    const unansweredCount = activeQuestions.length - answeredCount;
+    const flaggedCount = flaggedIds.size;
+
+    const needsReviewPrompt =
+      flaggedCount > 0 ||
+      ((timedMode ||
+        activeTestSource === "weakness" ||
+        activeTestSource === "mock_mini" ||
+        activeTestSource === "mock_half") &&
+        unansweredCount > 0);
+
+    if (needsReviewPrompt && !confirmSubmitOpen) {
+      setConfirmSubmitOpen(true);
       return;
     }
 
-    if (mountedRef.current) {
-      setRecords((prev) => [
-        pendingRecord,
-        ...prev.filter((item) => item.id !== recordId),
-      ]);
-      setSelectedRecordId(recordId);
-      setReviewOpen(false);
-      setRunnerOpen(false);
-      setSubmittingTest(false);
-    }
-
-    await runRemoteAnalysis(uid, recordId, targetScore, graded, previousScore);
+    void submitTest();
   }, [
     activeQuestions,
     activeTestSource,
     answers,
-    isDemoMode,
-    records,
-    runRemoteAnalysis,
-    stopAllPlayback,
-    submittingTest,
-    targetScore,
-    user?.uid,
+    confirmSubmitOpen,
+    flaggedIds,
+    submitTest,
+    timedMode,
   ]);
+
+  const handleReviewRemainingQuestions = useCallback(() => {
+    setConfirmSubmitOpen(false);
+    const firstFlagIdx = activeQuestions.findIndex((q) => flaggedIds.has(q.id));
+    if (firstFlagIdx >= 0) {
+      setCurrentIndex(firstFlagIdx);
+      return;
+    }
+    const firstUnansweredIdx = activeQuestions.findIndex(
+      (q) => typeof answers[q.id] !== "number"
+    );
+    if (firstUnansweredIdx >= 0) {
+      setCurrentIndex(firstUnansweredIdx);
+    }
+  }, [activeQuestions, answers, flaggedIds]);
+
+  const toggleFlagQuestion = useCallback((questionId: string) => {
+    setFlaggedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(questionId)) {
+        next.delete(questionId);
+      } else {
+        next.add(questionId);
+      }
+      return next;
+    });
+  }, []);
 
   const handleRetryAnalyze = useCallback(
     async (record: DiagnosticRecord) => {
@@ -971,13 +2185,21 @@ export function EvalView({
               item.id === record.id ? { ...item, aiStatus: "pending" } : item
             )
           );
+          setDeepAnalyzedIds((prev) => {
+            const next = new Set(prev);
+            next.add(record.id);
+            return next;
+          });
         }
 
         const idx = records.findIndex((item) => item.id === record.id);
-        const previousScore =
-          idx >= 0 && idx + 1 < records.length
-            ? records[idx + 1].estimatedScore
-            : null;
+        const previousFullBand =
+          idx >= 0
+            ? records
+                .slice(idx + 1)
+                .find((item) => isFullBandTestSource(item.testSource))
+            : undefined;
+        const previousScore = previousFullBand?.estimatedScore ?? null;
 
         await runRemoteAnalysis(
           uid,
@@ -1006,86 +2228,179 @@ export function EvalView({
     [isDemoMode, records, retryingRecordId, runRemoteAnalysis, user?.uid]
   );
 
-  const handlePlaySpeechScript = useCallback(
-    (script: string) => {
+  const handleSelectAccentForQuestion = useCallback(
+    (questionId: string, accent: ToeicAccent) => {
+      stopAllPlayback(false);
+      setTtsNotice(null);
       setSpeechWarning(null);
-      if (
-        typeof window === "undefined" ||
-        !("speechSynthesis" in window) ||
-        typeof SpeechSynthesisUtterance === "undefined"
-      ) {
-        setSpeechWarning(
-          "Trình duyệt chưa hỗ trợ đọc giọng nói tự động. Bạn hãy dùng lời thoại bên dưới để làm câu hỏi."
-        );
-        setShowRunnerScript(true);
+      setSelectedAccentByQId((prev) => ({ ...prev, [questionId]: accent }));
+    },
+    [stopAllPlayback]
+  );
+
+  const handlePlayQuestionAudio = useCallback(
+    async (question: DiagnosticQuestion) => {
+      const script = question.audioScript?.trim() ?? "";
+      setSpeechWarning(null);
+      setTtsNotice(null);
+
+      if (speechPlaying || synthesizingQuestionId === question.id) {
+        stopAllPlayback(false);
         return;
       }
 
+      stopAllPlayback(false);
+
+      const hasExplicitOrAssignedAccent =
+        Boolean(question.accent) || Boolean(selectedAccentByQId[question.id]);
+      const shouldUseNeuralTts =
+        hasExplicitOrAssignedAccent || activeTestSource !== "generated";
+
+      const accent: ToeicAccent =
+        selectedAccentByQId[question.id] ?? question.accent ?? "US";
+
+      const playWebSpeech = () => {
+        const reqSeq = audioReqSeqRef.current;
+        setSpeechPlaying(true);
+        const cancelFn = speakWithWebSpeechFallback(
+          script,
+          accent,
+          playbackRate,
+          {
+            onEnd: () => {
+              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+                webSpeechCancelRef.current = null;
+                setSpeechPlaying(false);
+              }
+            },
+            onError: (msg) => {
+              if (mountedRef.current && audioReqSeqRef.current === reqSeq) {
+                webSpeechCancelRef.current = null;
+                setSpeechPlaying(false);
+                setSpeechWarning(msg);
+                setShowRunnerScript(true);
+              }
+            },
+          }
+        );
+        if (audioReqSeqRef.current === reqSeq && mountedRef.current) {
+          webSpeechCancelRef.current = cancelFn;
+        }
+      };
+
+      if (!shouldUseNeuralTts) {
+        playWebSpeech();
+        return;
+      }
+
+      if (!script) {
+        setSpeechWarning(
+          "Câu hỏi chưa có lời thoại âm thanh. Vui lòng thử câu tiếp theo."
+        );
+        return;
+      }
+
+      const reqSeq = ++audioReqSeqRef.current;
+      const controller = new AbortController();
+      ttsAbortRef.current = controller;
+      setSynthesizingQuestionId(question.id);
+
       try {
-        const synth = window.speechSynthesis;
-        if (speechPlaying) {
-          activeUtteranceRef.current = null;
-          synth.cancel();
-          setSpeechPlaying(false);
+        const cache = getAudioCache();
+        const outcome = await synthesizeOrFallbackSpeech({
+          text: script,
+          accent,
+          isDemoMode,
+          getIdToken,
+          cache,
+          signal: controller.signal,
+        });
+
+        if (!mountedRef.current || audioReqSeqRef.current !== reqSeq) {
+          return;
+        }
+        if (ttsAbortRef.current === controller) {
+          ttsAbortRef.current = null;
+        }
+        setSynthesizingQuestionId(null);
+
+        if (outcome.mode === "aborted") {
           return;
         }
 
-        const voices =
-          typeof synth.getVoices === "function" ? synth.getVoices() : [];
-        activeUtteranceRef.current = null;
-        synth.cancel();
-
-        const utterance = new SpeechSynthesisUtterance(script);
-        activeUtteranceRef.current = utterance;
-        utterance.lang = "en-US";
-        utterance.rate = 0.95;
-        const enVoice = voices.find((v) =>
-          v.lang?.toLowerCase().startsWith("en")
-        );
-        if (enVoice) {
-          utterance.voice = enVoice;
+        if (outcome.mode === "audio_url") {
+          pendingAutoPlayQIdRef.current = question.id;
+          setSynthesizedAudio({ questionId: question.id, url: outcome.url });
+          return;
         }
 
-        utterance.onend = () => {
-          if (activeUtteranceRef.current === utterance) {
-            activeUtteranceRef.current = null;
-            if (mountedRef.current) setSpeechPlaying(false);
-          }
-        };
-        utterance.onerror = (event) => {
-          const errorCode = (event as SpeechSynthesisErrorEvent | undefined)
-            ?.error;
-          if (errorCode === "canceled" || errorCode === "interrupted") {
-            if (activeUtteranceRef.current === utterance) {
-              activeUtteranceRef.current = null;
-              if (mountedRef.current) setSpeechPlaying(false);
-            }
-            return;
-          }
-          if (activeUtteranceRef.current === utterance) {
-            activeUtteranceRef.current = null;
-          }
-          if (mountedRef.current) {
-            setSpeechPlaying(false);
-            setSpeechWarning(
-              "Không thể phát giọng nói trên trình duyệt này. Bạn có thể xem lời thoại bên dưới."
-            );
-            setShowRunnerScript(true);
-          }
-        };
-
-        setSpeechPlaying(true);
-        synth.speak(utterance);
+        if (outcome.fallbackReasonVi) {
+          setTtsNotice(outcome.fallbackReasonVi);
+        }
+        playWebSpeech();
       } catch {
-        activeUtteranceRef.current = null;
-        setSpeechPlaying(false);
+        if (!mountedRef.current || audioReqSeqRef.current !== reqSeq) {
+          return;
+        }
+        setSynthesizingQuestionId(null);
         setSpeechWarning(
-          "Không thể phát giọng nói trên trình duyệt này. Bạn có thể xem lời thoại bên dưới."
+          "Không thể phát giọng nói lúc này. Bạn có thể xem lời thoại bên dưới."
         );
         setShowRunnerScript(true);
       }
     },
-    [speechPlaying]
+    [
+      activeTestSource,
+      getAudioCache,
+      getIdToken,
+      isDemoMode,
+      playbackRate,
+      selectedAccentByQId,
+      speechPlaying,
+      stopAllPlayback,
+      synthesizingQuestionId,
+    ]
+  );
+
+  // Mistake Notebook persistence handlers
+  const handleReviewMistake = useCallback(
+    async (updated: ToeicMistakeDoc) => {
+      if (isLocalDemoActive || !user?.uid) {
+        setDemoMistakesState((prev) => mergeMistakeLists(prev, [updated]));
+        return;
+      }
+      await upsertMistakesToFirestore(user.uid, [updated]);
+      if (mountedRef.current) {
+        setLiveMistakes((prev) => mergeMistakeLists(prev, [updated]));
+      }
+    },
+    [isLocalDemoActive, setDemoMistakesState, user?.uid]
+  );
+
+  const handleDeleteMistake = useCallback(
+    async (mistakeId: string) => {
+      if (isLocalDemoActive || !user?.uid) {
+        setDemoMistakesState((prev) => prev.filter((m) => m.id !== mistakeId));
+        return;
+      }
+      const db = getFirestoreDb();
+      await deleteDoc(doc(db, "users", user.uid, "toeicMistakes", mistakeId));
+      if (mountedRef.current) {
+        setLiveMistakes((prev) => prev.filter((m) => m.id !== mistakeId));
+      }
+    },
+    [isLocalDemoActive, setDemoMistakesState, user?.uid]
+  );
+
+  const handleLaunchWeaknessFromSubtab = useCallback(
+    (skill: DiagnosticSkill, subtopic: string) => {
+      hasManualWeakSkillRef.current = true;
+      setSelectedWeakSkill(skill);
+      setSelectedWeakSubtopic(subtopic);
+      setActiveSubTab("practice");
+      void handleStartWeaknessDrill(skill, subtopic);
+    },
+    [handleStartWeaknessDrill]
   );
 
   const activeRecord = useMemo(() => {
@@ -1103,11 +2418,20 @@ export function EvalView({
   }, [activeRecord, records]);
 
   const previousComparableRecord = useMemo(() => {
-    if (activeRecordIndex < 0 || activeRecordIndex + 1 >= records.length) {
+    if (
+      !activeRecord ||
+      !isFullBandTestSource(activeRecord.testSource) ||
+      activeRecordIndex < 0 ||
+      activeRecordIndex + 1 >= records.length
+    ) {
       return null;
     }
-    return records[activeRecordIndex + 1];
-  }, [activeRecordIndex, records]);
+    return (
+      records
+        .slice(activeRecordIndex + 1)
+        .find((r) => isFullBandTestSource(r.testSource)) ?? null
+    );
+  }, [activeRecord, activeRecordIndex, records]);
 
   const displayReport = useMemo<DiagnosticReport | null>(() => {
     if (!activeRecord) return null;
@@ -1131,22 +2455,51 @@ export function EvalView({
     return null;
   }, [activeRecord, sessionQuestionBanks]);
 
-  // --- Distraction-Free 16-Question Runner ---
+  // --- Distraction-Free Active Exam / Drill Runner ---
   if (runnerOpen && activeQuestions.length > 0) {
     const question = activeQuestions[currentIndex] ?? activeQuestions[0];
     const answeredCount = activeQuestions.reduce(
       (count, q) => (typeof answers[q.id] === "number" ? count + 1 : count),
       0
     );
+    const unansweredCount = activeQuestions.length - answeredCount;
+    const flaggedCount = flaggedIds.size;
+    const isCurrentFlagged = flaggedIds.has(question.id);
     const selectedChoice = answers[question.id];
     const isLastQuestion = currentIndex === activeQuestions.length - 1;
+    const urgencyLevel = timedMode
+      ? getExamUrgencyLevel(remainingSeconds)
+      : "normal";
+
+    const activeAccent: ToeicAccent =
+      selectedAccentByQId[question.id] ?? question.accent ?? "US";
+    const isSynthesizing = synthesizingQuestionId === question.id;
+    const activeSynthUrl =
+      synthesizedAudio?.questionId === question.id
+        ? synthesizedAudio.url
+        : null;
+
+    const timerStyle: React.CSSProperties | undefined =
+      urgencyLevel === "critical"
+        ? {
+            backgroundColor: "var(--status-err-bg)",
+            borderColor: "var(--status-err-border)",
+            color: "var(--status-err)",
+          }
+        : urgencyLevel === "warning"
+          ? {
+              backgroundColor: "var(--status-warn-bg)",
+              borderColor: "var(--status-warn-border)",
+              color: "var(--status-warn)",
+            }
+          : undefined;
 
     return (
       <section className="space-y-4">
-        <div className="ui-card flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="ui-card sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)]">
-              {activeTestSource === "baseline" ? "Đề chuẩn" : "Đề tạo mới"}
+              {getTestSourceLabelVi(activeTestSource)}
             </span>
             <span className="tabular-nums text-sm font-medium text-[var(--text)]">
               Câu {currentIndex + 1}/{activeQuestions.length}
@@ -1154,17 +2507,38 @@ export function EvalView({
             <span className="tabular-nums text-xs text-[var(--text-muted)]">
               Đã chọn {answeredCount}/{activeQuestions.length}
             </span>
+            {flaggedCount > 0 && (
+              <span
+                className="tabular-nums inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
+                style={{
+                  backgroundColor: "var(--status-warn-bg)",
+                  borderColor: "var(--status-warn-border)",
+                  color: "var(--status-warn)",
+                }}
+              >
+                <Flag className="h-3 w-3" strokeWidth={1.65} />
+                <span>Đánh dấu {flaggedCount}</span>
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2.5">
-            <span className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text-muted)]">
+            <span
+              style={timerStyle}
+              className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-semibold text-[var(--text)]"
+            >
               <Clock className="h-3.5 w-3.5" strokeWidth={1.7} />
-              {formatTimer(elapsedSeconds)}
+              <span>
+                {timedMode
+                  ? formatExamClockMMSS(remainingSeconds)
+                  : formatTimer(elapsedSeconds)}
+              </span>
             </span>
             <button
               type="button"
               onClick={() => {
-                stopAllPlayback();
+                stopAllPlayback(true);
+                setConfirmSubmitOpen(false);
                 setRunnerOpen(false);
               }}
               className="ui-btn-outline h-8 px-3 text-xs"
@@ -1174,42 +2548,21 @@ export function EvalView({
           </div>
         </div>
 
-        {/* Question Navigator */}
-        <div className="ui-card p-3.5">
-          <div
-            className="grid grid-cols-8 gap-1.5 sm:grid-cols-16"
-            role="navigation"
-            aria-label="Điều hướng 16 câu hỏi"
-          >
-            {activeQuestions.map((q, idx) => {
-              const isCurrent = idx === currentIndex;
-              const isAnswered = typeof answers[q.id] === "number";
-              return (
-                <button
-                  key={q.id}
-                  type="button"
-                  onClick={() => {
-                    setCurrentIndex(idx);
-                    setRunnerAudioError(false);
-                    setShowRunnerScript(false);
-                    setSpeechWarning(null);
-                  }}
-                  aria-current={isCurrent ? "step" : undefined}
-                  aria-label={`Câu ${idx + 1} — ${SKILL_LABELS_VI[q.skill]}`}
-                  className={`tabular-nums h-8 rounded-md border text-xs font-medium transition-colors ${
-                    isCurrent
-                      ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                      : isAnswered
-                        ? "border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text)]"
-                        : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
-                  }`}
-                >
-                  {idx + 1}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        {/* Question Navigator with Filter & Flag Status */}
+        <ExamNavigator
+          questionIds={activeQuestions.map((q) => q.id)}
+          currentIndex={currentIndex}
+          answers={answers}
+          flaggedIds={flaggedIds}
+          onSelectIndex={(idx) => {
+            setCurrentIndex(idx);
+            setRunnerAudioError(false);
+            setShowRunnerScript(false);
+            setSpeechWarning(null);
+            setTtsNotice(null);
+            setConfirmSubmitOpen(false);
+          }}
+        />
 
         {/* Active Question Card */}
         <div className="ui-card space-y-4 p-5">
@@ -1222,6 +2575,25 @@ export function EvalView({
                 {question.subtopic}
               </span>
             </div>
+
+            <button
+              type="button"
+              aria-pressed={isCurrentFlagged}
+              onClick={() => toggleFlagQuestion(question.id)}
+              style={
+                isCurrentFlagged
+                  ? {
+                      backgroundColor: "var(--status-warn-bg)",
+                      borderColor: "var(--status-warn-border)",
+                      color: "var(--status-warn)",
+                    }
+                  : undefined
+              }
+              className="ui-btn-outline h-8 px-2.5 text-xs"
+            >
+              <Flag className="h-3.5 w-3.5" strokeWidth={1.65} />
+              <span>Đánh dấu phân vân</span>
+            </button>
           </div>
 
           {/* Listening Audio Section */}
@@ -1257,37 +2629,122 @@ export function EvalView({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-medium text-[var(--text)]">
                       <Volume2 className="h-4 w-4" strokeWidth={1.7} />
-                      <span>Nghe đoạn đọc bằng giọng trình duyệt</span>
+                      <span>Nghe đoạn thoại luyện thi</span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handlePlaySpeechScript(question.audioScript ?? "")
-                        }
-                        className="ui-btn-outline h-8 px-3 text-xs"
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div
+                        role="group"
+                        aria-label="Chọn giọng đọc"
+                        className="inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5"
                       >
-                        {speechPlaying ? (
-                          <>
-                            <Pause className="h-3.5 w-3.5" strokeWidth={1.7} />
-                            <span>Dừng đọc</span>
-                          </>
-                        ) : (
-                          <>
-                            <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
-                            <span>Phát đoạn nghe</span>
-                          </>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setShowRunnerScript((prev) => !prev)}
-                        className="ui-btn-ghost h-8 px-2.5 text-xs"
+                        {TOEIC_ACCENTS.map((acc) => {
+                          const selected = activeAccent === acc;
+                          return (
+                            <button
+                              key={acc}
+                              type="button"
+                              aria-pressed={selected}
+                              aria-label={`${acc} — ${ACCENT_LABELS_VI[acc]}`}
+                              onClick={() =>
+                                handleSelectAccentForQuestion(question.id, acc)
+                              }
+                              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                selected
+                                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                              }`}
+                            >
+                              {acc}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div
+                        role="group"
+                        aria-label="Chọn tốc độ phát"
+                        className="inline-flex rounded-md border border-[var(--border)] bg-[var(--surface)] p-0.5"
                       >
-                        {showRunnerScript ? "Ẩn lời thoại" : "Xem lời thoại"}
-                      </button>
+                        {PLAYBACK_RATES.map((rate) => {
+                          const active = playbackRate === rate;
+                          return (
+                            <button
+                              key={rate}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => setPlaybackRate(rate)}
+                              className={`tabular-nums rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors ${
+                                active
+                                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                              }`}
+                            >
+                              {rate.toFixed(1)}x
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={isSynthesizing}
+                      onClick={() => {
+                        void handlePlayQuestionAudio(question);
+                      }}
+                      className="ui-btn-outline h-8 px-3 text-xs"
+                    >
+                      {isSynthesizing ? (
+                        <>
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            strokeWidth={1.7}
+                          />
+                          <span>Đang tải giọng đọc...</span>
+                        </>
+                      ) : speechPlaying ? (
+                        <>
+                          <Pause className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          <span>Dừng đọc</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          <span>Phát đoạn nghe</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRunnerScript((prev) => !prev)}
+                      className="ui-btn-ghost h-8 px-2.5 text-xs"
+                    >
+                      {showRunnerScript ? "Ẩn lời thoại" : "Xem lời thoại"}
+                    </button>
+                  </div>
+
+                  {activeSynthUrl && (
+                    <audio
+                      ref={runnerAudioRef}
+                      key={`${question.id}:${activeSynthUrl}`}
+                      controls
+                      src={activeSynthUrl}
+                      onLoadedMetadata={(e) => {
+                        e.currentTarget.playbackRate = playbackRate;
+                      }}
+                      className="w-full"
+                    />
+                  )}
+
+                  {ttsNotice && (
+                    <p className="text-xs text-[var(--status-warn)]">
+                      {ttsNotice}
+                    </p>
+                  )}
+
                   {speechWarning && (
                     <p className="text-xs text-[var(--status-warn)]" role="alert">
                       {speechWarning}
@@ -1331,12 +2788,13 @@ export function EvalView({
                   <button
                     key={`${question.id}-opt-${optIdx}`}
                     type="button"
-                    onClick={() =>
+                    onClick={() => {
                       setAnswers((prev) => ({
                         ...prev,
                         [question.id]: optIdx,
-                      }))
-                    }
+                      }));
+                      setConfirmSubmitOpen(false);
+                    }}
                     aria-pressed={isSelected}
                     className={`ui-option-hover flex w-full items-start gap-3 px-3.5 py-2.5 text-left text-sm ${
                       isSelected
@@ -1362,6 +2820,42 @@ export function EvalView({
             </div>
           </div>
 
+          {/* Pre-submit inline review confirmation */}
+          {confirmSubmitOpen && (
+            <div
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs"
+              style={{
+                backgroundColor: "var(--status-warn-bg)",
+                borderColor: "var(--status-warn-border)",
+                color: "var(--status-warn)",
+              }}
+            >
+              <span className="tabular-nums font-medium">
+                Còn {unansweredCount} câu chưa chọn · {flaggedCount} câu đánh
+                dấu phân vân. Bạn muốn kiểm tra lại trước khi nộp bài không?
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleReviewRemainingQuestions}
+                  className="ui-btn-outline h-8 px-3 text-xs"
+                >
+                  Rà lại câu đánh dấu / chưa làm
+                </button>
+                <button
+                  type="button"
+                  disabled={submittingTest}
+                  onClick={() => {
+                    void submitTest();
+                  }}
+                  className="ui-btn-primary h-8 px-3 text-xs"
+                >
+                  Nộp bài ngay
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Bottom Controls */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
             <div className="flex items-center gap-2">
@@ -1373,6 +2867,7 @@ export function EvalView({
                   setRunnerAudioError(false);
                   setShowRunnerScript(false);
                   setSpeechWarning(null);
+                  setTtsNotice(null);
                 }}
                 className="ui-btn-outline h-9 px-3 text-xs"
               >
@@ -1389,6 +2884,7 @@ export function EvalView({
                   setRunnerAudioError(false);
                   setShowRunnerScript(false);
                   setSpeechWarning(null);
+                  setTtsNotice(null);
                 }}
                 className="ui-btn-outline h-9 px-3 text-xs"
               >
@@ -1400,9 +2896,7 @@ export function EvalView({
             <button
               type="button"
               disabled={submittingTest}
-              onClick={() => {
-                void handleSubmitTest();
-              }}
+              onClick={handleManualSubmitClick}
               className="ui-btn-primary h-9 px-4 text-xs"
             >
               {submittingTest ? (
@@ -1423,11 +2917,15 @@ export function EvalView({
     );
   }
 
-  // --- Main Report & Diagnostic Dashboard ---
+  // --- Main Report & Integrated Sub-Tab Workspace ---
   const nearestPreset = getNearestPresetValue(targetScore);
   const strengthWeakness = activeRecord
     ? findStrongestAndWeakest(activeRecord.skillScores)
     : null;
+  const isWeaknessRecord = activeRecord?.testSource === "weakness";
+  const activeWeakSkill = activeRecord
+    ? resolveWeaknessSkillFromRecord(activeRecord)
+    : "listening";
   const scoreDelta =
     activeRecord && previousComparableRecord
       ? activeRecord.estimatedScore - previousComparableRecord.estimatedScore
@@ -1435,7 +2933,7 @@ export function EvalView({
 
   return (
     <section className="space-y-5">
-      {/* Header & Target Score Segmented Control */}
+      {/* Header, Target Score Control & Sub-Tab Switcher */}
       <div className="ui-card space-y-4 p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
@@ -1447,41 +2945,71 @@ export function EvalView({
                 Đánh giá năng lực
               </h1>
               <p className="mt-0.5 text-sm text-[var(--text-muted)]">
-                Kiểm tra nhanh 16 câu đủ 4 kỹ năng để đo trình độ hiện tại và
-                nhận kế hoạch 4 tuần theo mục tiêu.
+                Đánh giá trình độ 4 kỹ năng, luyện tập điểm yếu có bấm giờ, ôn
+                tập sổ lỗi sai và theo dõi tiến bộ theo mục tiêu.
               </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+            role="tablist"
+            aria-label="Phân khu đánh giá năng lực TOEIC"
+          >
             <button
               type="button"
-              onClick={handleStartBaselineTest}
-              disabled={generatingTest}
-              className="ui-btn-primary h-9 px-3.5 text-xs"
+              role="tab"
+              aria-selected={activeSubTab === "practice"}
+              onClick={() => setActiveSubTab("practice")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeSubTab === "practice"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
             >
-              <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span>Làm bài kiểm tra</span>
+              <Play className="h-3.5 w-3.5" strokeWidth={1.65} />
+              <span>Luyện & Thi thử</span>
             </button>
+
             <button
               type="button"
-              onClick={() => {
-                void handleGenerateNewTest();
-              }}
-              disabled={generatingTest}
-              className="ui-btn-outline h-9 px-3.5 text-xs"
+              role="tab"
+              aria-selected={activeSubTab === "mistakes"}
+              onClick={() => setActiveSubTab("mistakes")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeSubTab === "mistakes"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
             >
-              {generatingTest ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
-                  <span>Đang tạo đề...</span>
-                </>
-              ) : (
-                <>
-                  <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>Tạo đề mới</span>
-                </>
+              <ListChecks className="h-3.5 w-3.5" strokeWidth={1.65} />
+              <span>Sổ lỗi sai</span>
+              {dueMistakesCount > 0 && (
+                <span
+                  className={`tabular-nums rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    activeSubTab === "mistakes"
+                      ? "bg-[var(--surface)] text-[var(--text)]"
+                      : "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]"
+                  }`}
+                >
+                  {dueMistakesCount}
+                </span>
               )}
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeSubTab === "progress"}
+              onClick={() => setActiveSubTab("progress")}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeSubTab === "progress"
+                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.65} />
+              <span>Tiến bộ</span>
             </button>
           </div>
         </div>
@@ -1547,52 +3075,63 @@ export function EvalView({
         )}
       </div>
 
-      {/* Loading / Empty State */}
-      {loadingRecords ? (
-        <div className="ui-card flex items-center justify-center gap-2 p-8 text-sm text-[var(--text-muted)]">
-          <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
-          <span>Đang tải dữ liệu đánh giá...</span>
-        </div>
-      ) : !activeRecord || !displayReport || !strengthWeakness ? (
-        <div className="ui-card space-y-4 p-6">
-          <div className="space-y-1.5">
-            <h2 className="text-base font-semibold text-[var(--text)]">
-              Chưa có bài kiểm tra nào
-            </h2>
-            <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-              Hoàn thành Đề chuẩn gồm 16 câu (4 Nghe, 4 Ngữ pháp, 4 Từ vựng, 4
-              Đọc hiểu) trong khoảng 12–15 phút để xem band điểm ước lượng và lộ
-              trình 4 tuần hướng tới mốc {getTargetLabel(targetScore)}.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={handleStartBaselineTest}
-              className="ui-btn-primary h-9 px-4 text-xs"
-            >
-              <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span>Bắt đầu Đề chuẩn ngay</span>
-            </button>
-          </div>
-        </div>
-      ) : (
+      {/* Sub-tab 2: Mistake Notebook (SRS) */}
+      {activeSubTab === "mistakes" && (
+        <MistakeNotebookPanel
+          mistakes={activeMistakes}
+          loading={loadingMistakes}
+          isDemoMode={isLocalDemoActive}
+          getIdToken={getIdToken}
+          onReviewMistake={handleReviewMistake}
+          onDeleteMistake={handleDeleteMistake}
+          onStartWeaknessDrill={handleLaunchWeaknessFromSubtab}
+        />
+      )}
+
+      {/* Sub-tab 3: Progress Analytics */}
+      {activeSubTab === "progress" && (
+        <ProgressChartsPanel
+          analytics={analytics}
+          targetScore={targetScore}
+          onStartWeaknessDrill={handleLaunchWeaknessFromSubtab}
+          onStartFirstTest={() => {
+            setActiveSubTab("practice");
+            handleStartBaselineTest();
+          }}
+        />
+      )}
+
+      {/* Sub-tab 1 (Default): Luyện & Thi thử */}
+      {activeSubTab === "practice" && (
         <>
-          {/* Analysis Status Banner */}
-          {activeRecord.aiStatus === "pending" && (
-            <div className="ui-card flex items-center gap-2.5 px-4 py-3 text-xs text-[var(--text-muted)]">
-              <Loader2 className="h-4 w-4 shrink-0 animate-spin" strokeWidth={1.7} />
-              <span>
-                Đang tổng hợp phân tích điểm mạnh, điểm yếu và lộ trình 4 tuần
-                cho bài làm vừa nộp...
-              </span>
+          {/* Generation Progress Banner + Abort */}
+          {generatingMode && generationProgress && (
+            <div className="ui-card flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-xs">
+              <div className="flex items-center gap-2 text-[var(--text)]">
+                <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+                <span>{generationProgress}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCancelGeneration}
+                className="ui-btn-outline h-8 px-3 text-xs"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <span>Hủy</span>
+              </button>
             </div>
           )}
 
-          {activeRecord.aiStatus === "failed" && (
+          {/* Half Mock Batch 2 Resilience Banner */}
+          {retainedBatch1Questions && retainedBatch1Questions.length === 20 && (
             <div
-              role="alert"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs text-[var(--status-warn)]"
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs"
+              style={{
+                backgroundColor: "var(--status-warn-bg)",
+                borderColor: "var(--status-warn-border)",
+                color: "var(--status-warn)",
+              }}
             >
               <div className="flex items-start gap-2">
                 <AlertCircle
@@ -1600,456 +3139,857 @@ export function EvalView({
                   strokeWidth={1.7}
                 />
                 <span>
-                  {analysisWarning ??
-                    "Chưa thể hoàn tất phân tích chi tiết cho lần kiểm tra này. Điểm 4 kỹ năng và kế hoạch nền tảng bên dưới vẫn được giữ nguyên."}
+                  Phần 2 (20 câu cuối) tạm thời gián đoạn, nhưng 20 câu đầu đã
+                  được giữ lại nguyên vẹn để bạn làm ngay.
                 </span>
               </div>
-              {!isDemoMode && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  disabled={retryingRecordId === activeRecord.id}
-                  onClick={() => {
-                    void handleRetryAnalyze(activeRecord);
-                  }}
-                  className="ui-btn-outline h-8 px-3 text-xs"
+                  onClick={handleStartRetainedMiniMock}
+                  className="ui-btn-primary h-8 px-3 text-xs"
                 >
-                  {retryingRecordId === activeRecord.id ? (
+                  <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Bắt đầu Mini Mock 20 câu ngay</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRetainedBatch1Questions(null)}
+                  className="ui-btn-ghost h-8 px-2 text-xs"
+                >
+                  Đóng
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 4 Exam Launchers Grid */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {/* Launcher 1: 16-Q Diagnostic (Baseline + Generated + Optional 12m Timer) */}
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Đánh giá 16 câu (4 kỹ năng)
+                  </h2>
+                  <button
+                    type="button"
+                    aria-pressed={diagnosticTimedToggle}
+                    onClick={() => setDiagnosticTimedToggle((prev) => !prev)}
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                      diagnosticTimedToggle
+                        ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                        : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <Clock className="h-3 w-3" strokeWidth={1.65} />
+                    <span>Bấm giờ 12 phút</span>
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  Kiểm tra cân bằng 4 kỹ năng (Nghe, Ngữ pháp, Từ vựng, Đọc
+                  hiểu) để ước lượng band điểm 0–990 và lộ trình 4 tuần.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleStartBaselineTest}
+                  disabled={generatingMode !== null}
+                  className="ui-btn-primary h-9 px-3.5 text-xs"
+                >
+                  <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Làm bài kiểm tra</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleGenerateNewTest();
+                  }}
+                  disabled={generatingMode !== null}
+                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                >
+                  {generatingMode === "diagnostic_16" ? (
                     <>
                       <Loader2
                         className="h-3.5 w-3.5 animate-spin"
                         strokeWidth={1.7}
                       />
-                      <span>Đang phân tích lại...</span>
+                      <span>Đang tạo đề...</span>
                     </>
                   ) : (
                     <>
-                      <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.7} />
-                      <span>Phân tích lại</span>
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Tạo đề mới</span>
                     </>
                   )}
                 </button>
-              )}
-            </div>
-          )}
-
-          {/* 4 Monochrome KPI Cards */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <div className="ui-card space-y-1.5 p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
-                <span>Ước lượng hiện tại</span>
-                <TrendingUp className="h-3.5 w-3.5" strokeWidth={1.7} />
-              </div>
-              <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
-                {activeRecord.estimatedScore}
-              </div>
-              <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                {activeRecord.totalCorrect}/{activeRecord.totalQuestions} câu đúng
-                {scoreDelta !== null &&
-                  ` · ${scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`}
               </div>
             </div>
 
-            <div className="ui-card space-y-1.5 p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
-                <span>Mục tiêu</span>
-                <Target className="h-3.5 w-3.5" strokeWidth={1.7} />
-              </div>
-              <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
-                {getTargetLabel(activeRecord.targetScore)}
-              </div>
-              <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                {activeRecord.targetScore > activeRecord.estimatedScore
-                  ? `Còn ${activeRecord.targetScore - activeRecord.estimatedScore} điểm để đạt mục tiêu`
-                  : "Đã chạm ngưỡng mục tiêu"}
-              </div>
-            </div>
-
-            <div className="ui-card space-y-1.5 p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
-                <span>Mạnh nhất</span>
-                <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-              </div>
-              <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
-                {SKILL_LABELS_VI[strengthWeakness.strongest]}
-              </div>
-              <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                {activeRecord.skillScores[strengthWeakness.strongest].correct}/
-                {activeRecord.skillScores[strengthWeakness.strongest].total} câu (
-                {getSkillAccuracyPercent(
-                  activeRecord.skillScores[strengthWeakness.strongest]
-                )}
-                %)
-              </div>
-            </div>
-
-            <div className="ui-card space-y-1.5 p-4">
-              <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
-                <span>Cần tập trung</span>
-                <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.7} />
-              </div>
-              <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
-                {SKILL_LABELS_VI[strengthWeakness.weakest]}
-              </div>
-              <div className="tabular-nums text-xs text-[var(--text-muted)]">
-                {activeRecord.skillScores[strengthWeakness.weakest].correct}/
-                {activeRecord.skillScores[strengthWeakness.weakest].total} câu (
-                {getSkillAccuracyPercent(
-                  activeRecord.skillScores[strengthWeakness.weakest]
-                )}
-                %)
-              </div>
-            </div>
-          </div>
-
-          {/* 4-Skill Bars & Strengths / Weaknesses */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            {/* 4-Skill Monochrome Horizontal Bar Chart */}
-            <div className="ui-card space-y-4 p-5 lg:col-span-5">
-              <div className="flex items-center justify-between">
-                <h2 className="text-sm font-semibold text-[var(--text)]">
-                  Kết quả 4 kỹ năng
-                </h2>
-                <span className="text-xs text-[var(--text-subtle)]">
-                  {activeRecord.testSource === "baseline"
-                    ? "Đề chuẩn"
-                    : "Đề tạo mới"}
-                </span>
-              </div>
-
-              <div className="space-y-3.5">
-                {DIAGNOSTIC_SKILLS.map((skill) => {
-                  const bucket = activeRecord.skillScores[skill];
-                  const pct = getSkillAccuracyPercent(bucket);
-                  return (
-                    <div key={skill} className="space-y-1.5">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[var(--text)]">
-                          {SKILL_LABELS_VI[skill]}
-                        </span>
-                        <span className="tabular-nums text-[var(--text-muted)]">
-                          {bucket.correct}/{bucket.total} ({pct}%)
-                        </span>
-                      </div>
-                      <div className="h-2 w-full overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-muted)]">
-                        <div
-                          className="h-full bg-[var(--accent)] transition-all duration-300"
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Strengths, Weaknesses & Quick-Jump Actions */}
-            <div className="ui-card space-y-4 p-5 lg:col-span-7">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-[var(--text)]">
-                  Phân tích điểm mạnh & yếu
-                </h2>
-                <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                  {activeRecord.aiStatus === "ready"
-                    ? "Phân tích chi tiết"
-                    : "Gợi ý nền tảng"}
-                </span>
-              </div>
-
-              <p className="text-sm leading-relaxed text-[var(--text-muted)]">
-                {displayReport.overallSummary}
-              </p>
-
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
-                  <div className="text-xs font-semibold text-[var(--text)]">
-                    Điểm mạnh
-                  </div>
-                  <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                    {displayReport.strengths.map((item, idx) => (
-                      <li key={`str-${idx}`} className="flex items-start gap-2">
-                        <CheckCircle2
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text)]"
-                          strokeWidth={1.7}
-                        />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
-                  <div className="text-xs font-semibold text-[var(--text)]">
-                    Cần cải thiện
-                  </div>
-                  <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
-                    {displayReport.weaknesses.map((item, idx) => (
-                      <li key={`weak-${idx}`} className="flex items-start gap-2">
-                        <XCircle
-                          className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
-                          strokeWidth={1.7}
-                        />
-                        <span>{item}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
-                <button
-                  type="button"
-                  onClick={() => onJumpToVocab?.(displayReport.recommendedTier)}
-                  className="ui-btn-outline h-8 px-3 text-xs"
-                >
-                  <BookOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>
-                    Học từ vựng mốc{" "}
-                    {displayReport.recommendedTier === 900
-                      ? "900+"
-                      : displayReport.recommendedTier}{" "}
-                    →
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onJumpToListening?.()}
-                  className="ui-btn-outline h-8 px-3 text-xs"
-                >
-                  <Headphones className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>Luyện nghe →</span>
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* 4-Week Study Plan Table */}
-          <div className="ui-card space-y-3 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-[var(--text)]">
-                Kế hoạch 4 tuần
-              </h2>
-              <span className="text-xs text-[var(--text-subtle)]">
-                Ưu tiên: {SKILL_LABELS_VI[displayReport.recommendedFocus]}
-              </span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-[var(--border)] text-[var(--text-subtle)]">
-                    <th className="py-2 pr-4 font-medium">Tuần</th>
-                    <th className="py-2 pr-4 font-medium">Trọng tâm</th>
-                    <th className="py-2 pr-4 font-medium">Thời lượng</th>
-                    <th className="py-2 font-medium">Hoạt động đề xuất</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--border)]">
-                  {displayReport.studyPlan.map((weekItem) => (
-                    <tr key={`week-${weekItem.week}`} className="align-top">
-                      <td className="tabular-nums py-3 pr-4 font-semibold text-[var(--text)] whitespace-nowrap">
-                        Tuần {weekItem.week}
-                      </td>
-                      <td className="py-3 pr-4">
-                        <div className="font-medium text-[var(--text)]">
-                          {weekItem.title}
-                        </div>
-                        <div className="mt-0.5 text-[var(--text-subtle)]">
-                          {weekItem.focus}
-                        </div>
-                      </td>
-                      <td className="tabular-nums py-3 pr-4 text-[var(--text-muted)] whitespace-nowrap">
-                        {weekItem.dailyMinutes} phút/ngày
-                      </td>
-                      <td className="py-3">
-                        <ul className="space-y-1 text-[var(--text-muted)]">
-                          {weekItem.actions.map((action, aIdx) => (
-                            <li
-                              key={`w-${weekItem.week}-a-${aIdx}`}
-                              className="flex items-start gap-1.5"
-                            >
-                              <ArrowRight
-                                className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-subtle)]"
-                                strokeWidth={1.7}
-                              />
-                              <span>{action}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {/* Answer Review Section (available for baseline tests & current-session generated tests) */}
-          {activeQuestionBank && (
-            <div className="ui-card p-5">
-              <button
-                type="button"
-                onClick={() => setReviewOpen((prev) => !prev)}
-                aria-expanded={reviewOpen}
-                className="flex w-full items-center justify-between text-left"
-              >
-                <div>
+            {/* Launcher 2: Weakness 10-Q Drill (8 min) */}
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
-                    Xem lại đáp án & giải thích chi tiết
+                    Luyện điểm yếu 10 câu (8 phút)
                   </h2>
-                  <p className="mt-0.5 text-xs text-[var(--text-subtle)]">
-                    Đối chiếu câu đúng, câu sai và phần giải thích từng câu.
-                  </p>
+                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    08:00
+                  </span>
                 </div>
-                {reviewOpen ? (
-                  <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
-                ) : (
-                  <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" />
-                )}
-              </button>
 
-              {reviewOpen && (
-                <div className="mt-4 space-y-3 border-t border-[var(--border)] pt-4">
-                  {activeQuestionBank.map((q, idx) => {
-                    const missed = activeRecord.missedItems.find(
-                      (m) => m.questionId === q.id
-                    );
-                    const isCorrect = !missed;
+                <div
+                  role="group"
+                  aria-label="Chọn kỹ năng luyện điểm yếu"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {DIAGNOSTIC_SKILLS.map((skill) => {
+                    const active = selectedWeakSkill === skill;
                     return (
-                      <div
-                        key={`rev-${q.id}`}
-                        className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5 text-xs"
+                      <button
+                        key={skill}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          hasManualWeakSkillRef.current = true;
+                          setSelectedWeakSkill(skill);
+                          setSelectedWeakSubtopic("");
+                        }}
+                        className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+                        }`}
                       >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="font-semibold text-[var(--text)]">
-                            Câu {idx + 1} · {SKILL_LABELS_VI[q.skill]} —{" "}
-                            {q.subtopic}
-                          </span>
-                          <span
-                            className={`rounded px-2 py-0.5 font-medium ${
-                              isCorrect
-                                ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
-                                : "bg-[var(--status-err-bg)] text-[var(--status-err)]"
-                            }`}
-                          >
-                            {isCorrect ? "Đúng" : "Chưa đúng"}
-                          </span>
-                        </div>
-                        <p className="text-[var(--text)]">{q.prompt}</p>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[var(--text-muted)]">
-                          <span>
-                            Đáp án đúng:{" "}
-                            <strong className="text-[var(--text)]">
-                              {OPTION_LETTERS[q.correctIndex]}.{" "}
-                              {q.options[q.correctIndex]}
-                            </strong>
-                          </span>
-                          {!isCorrect && (
-                            <span>
-                              Bạn chọn:{" "}
-                              {missed.chosen !== null
-                                ? `${OPTION_LETTERS[missed.chosen]}. ${q.options[missed.chosen]}`
-                                : "Bỏ trống"}
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[var(--text-muted)]">
-                          {q.explanationVi}
-                        </p>
-                      </div>
+                        {SKILL_LABELS_VI[skill]}
+                      </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
-          )}
 
-          {/* Test History List */}
-          <div className="ui-card space-y-3 p-5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-[var(--text-muted)]" strokeWidth={1.7} />
-                <h2 className="text-sm font-semibold text-[var(--text)]">
-                  Lịch sử kiểm tra
-                </h2>
+                <input
+                  type="text"
+                  value={selectedWeakSubtopic}
+                  onChange={(e) => {
+                    hasManualWeakSkillRef.current = true;
+                    setSelectedWeakSubtopic(e.target.value.slice(0, 160));
+                  }}
+                  aria-label="Chủ điểm trọng tâm (tùy chọn)"
+                  placeholder="Chủ điểm cần xoáy sâu (tùy chọn, vd: Mệnh đề quan hệ)"
+                  className="ui-input h-8 px-2.5 text-xs"
+                />
               </div>
-              <button
-                type="button"
-                onClick={handleStartBaselineTest}
-                className="ui-btn-ghost h-8 px-2.5 text-xs"
-              >
-                <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
-                <span>Làm lại bài mới</span>
-              </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleStartWeaknessDrill();
+                  }}
+                  disabled={generatingMode !== null}
+                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                >
+                  {generatingMode === "weakness_10" ? (
+                    <>
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                      <span>Đang tạo 10 câu...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Target className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Luyện điểm yếu 10 câu</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
-            <div className="divide-y divide-[var(--border)]">
-              {records.map((rec, idx) => {
-                const isSelected = rec.id === activeRecord.id;
-                const older =
-                  idx + 1 < records.length ? records[idx + 1] : null;
-                const diff = older ? rec.estimatedScore - older.estimatedScore : null;
-                return (
-                  <button
-                    key={rec.id}
-                    type="button"
-                    onClick={() => {
-                      if (rec.id !== activeRecord.id) {
-                        setAnalysisWarning(null);
-                      }
-                      setSelectedRecordId(rec.id);
-                      setReviewOpen(false);
-                    }}
-                    aria-current={isSelected ? "true" : undefined}
-                    className={`ui-row-hover flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-xs ${
-                      isSelected
-                        ? "bg-[var(--surface-muted)] text-[var(--text)]"
-                        : "text-[var(--text-muted)]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="tabular-nums text-sm font-semibold text-[var(--text)]">
-                        {rec.estimatedScore}
-                      </span>
-                      <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px]">
-                        {rec.testSource === "baseline"
-                          ? "Đề chuẩn"
-                          : "Đề tạo mới"}
-                      </span>
-                      <span className="tabular-nums">
-                        {rec.totalCorrect}/{rec.totalQuestions} câu
-                      </span>
-                      {diff !== null && (
-                        <span className="tabular-nums text-[var(--text-subtle)]">
-                          ({diff >= 0 ? `+${diff}` : diff})
-                        </span>
-                      )}
-                    </div>
+            {/* Launcher 3: Mini Mock 20-Q (15 min) */}
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Mini Mock 20 câu (15 phút)
+                  </h2>
+                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    15:00
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  Đề thi thử thu gọn 20 câu (5 câu mỗi kỹ năng), bấm giờ 15 phút
+                  với đánh dấu câu phân vân và tự nộp khi hết giờ.
+                </p>
+              </div>
 
-                    <div className="flex items-center gap-2.5">
-                      <span
-                        className={`rounded px-2 py-0.5 text-[11px] font-medium ${
-                          rec.aiStatus === "ready"
-                            ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
-                            : rec.aiStatus === "pending"
-                              ? "bg-[var(--surface)] text-[var(--text-muted)]"
-                              : "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
-                        }`}
-                      >
-                        {rec.aiStatus === "ready"
-                          ? "Đã phân tích"
-                          : rec.aiStatus === "pending"
-                            ? "Đang phân tích"
-                            : "Chưa phân tích"}
-                      </span>
-                      <span className="tabular-nums text-[var(--text-subtle)]">
-                        {formatDateTimeVi(rec.createdAt)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleStartMiniMock();
+                  }}
+                  disabled={generatingMode !== null}
+                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                >
+                  {generatingMode === "mock_mini" ? (
+                    <>
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                      <span>Đang tạo Mini Mock...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Bắt đầu Mini Mock</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Launcher 4: Half Mock 40-Q (30 min) */}
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Half Mock 40 câu (30 phút)
+                  </h2>
+                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    30:00
+                  </span>
+                </div>
+                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  Mô phỏng nửa đề thi thực tế 40 câu (10 câu mỗi kỹ năng) tạo
+                  theo 2 phần liên tiếp với bảng điều hướng câu phân vân.
+                </p>
+              </div>
+
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleStartHalfMock();
+                  }}
+                  disabled={generatingMode !== null}
+                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                >
+                  {generatingMode === "mock_half" ? (
+                    <>
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                      <span>Đang tạo Half Mock...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Clock className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Bắt đầu Half Mock</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
+
+          {/* Loading / Empty State */}
+          {loadingRecords ? (
+            <div className="ui-card flex items-center justify-center gap-2 p-8 text-sm text-[var(--text-muted)]">
+              <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+              <span>Đang tải dữ liệu đánh giá...</span>
+            </div>
+          ) : !activeRecord || !displayReport || !strengthWeakness ? (
+            <div className="ui-card space-y-4 p-6">
+              <div className="space-y-1.5">
+                <h2 className="text-base font-semibold text-[var(--text)]">
+                  Chưa có bài kiểm tra nào
+                </h2>
+                <p className="text-sm leading-relaxed text-[var(--text-muted)]">
+                  Hoàn thành Đề chuẩn gồm 16 câu (4 Nghe, 4 Ngữ pháp, 4 Từ vựng,
+                  4 Đọc hiểu) trong khoảng 12–15 phút để xem band điểm ước lượng
+                  và lộ trình 4 tuần hướng tới mốc {getTargetLabel(targetScore)}.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handleStartBaselineTest}
+                  className="ui-btn-primary h-9 px-4 text-xs"
+                >
+                  <Play className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Bắt đầu Đề chuẩn ngay</span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Analysis Status Banner */}
+              {activeRecord.aiStatus === "pending" && (
+                <div className="ui-card flex items-center gap-2.5 px-4 py-3 text-xs text-[var(--text-muted)]">
+                  <Loader2
+                    className="h-4 w-4 shrink-0 animate-spin"
+                    strokeWidth={1.7}
+                  />
+                  <span>
+                    Đang tổng hợp phân tích điểm mạnh, điểm yếu và lộ trình 4
+                    tuần cho bài làm vừa nộp...
+                  </span>
+                </div>
+              )}
+
+              {activeRecord.aiStatus === "failed" && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-4 py-3 text-xs text-[var(--status-warn)]"
+                >
+                  <div className="flex items-start gap-2">
+                    <AlertCircle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      strokeWidth={1.7}
+                    />
+                    <span>
+                      {analysisWarning ??
+                        "Chưa thể hoàn tất phân tích chi tiết cho lần kiểm tra này. Điểm 4 kỹ năng và kế hoạch nền tảng bên dưới vẫn được giữ nguyên."}
+                    </span>
+                  </div>
+                  {!isDemoMode && (
+                    <button
+                      type="button"
+                      disabled={retryingRecordId === activeRecord.id}
+                      onClick={() => {
+                        void handleRetryAnalyze(activeRecord);
+                      }}
+                      className="ui-btn-outline h-8 px-3 text-xs"
+                    >
+                      {retryingRecordId === activeRecord.id ? (
+                        <>
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            strokeWidth={1.7}
+                          />
+                          <span>Đang phân tích lại...</span>
+                        </>
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          <span>Phân tích lại</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {/* 4 Monochrome KPI Cards */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="ui-card space-y-1.5 p-4">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                    <span>
+                      {isWeaknessRecord
+                        ? "Kết quả bài luyện"
+                        : "Ước lượng hiện tại"}
+                    </span>
+                    <TrendingUp className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  </div>
+                  <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+                    {isWeaknessRecord
+                      ? `${activeRecord.totalCorrect}/${activeRecord.totalQuestions}`
+                      : activeRecord.estimatedScore}
+                  </div>
+                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                    {isWeaknessRecord
+                      ? `${SKILL_LABELS_VI[activeWeakSkill]}${
+                          activeRecord.focusSubtopic
+                            ? ` · ${activeRecord.focusSubtopic}`
+                            : ""
+                        }`
+                      : `${activeRecord.totalCorrect}/${activeRecord.totalQuestions} câu đúng${
+                          scoreDelta !== null
+                            ? ` · ${scoreDelta >= 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`
+                            : ""
+                        }`}
+                  </div>
+                </div>
+
+                <div className="ui-card space-y-1.5 p-4">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                    <span>Mục tiêu</span>
+                    <Target className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  </div>
+                  <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+                    {getTargetLabel(activeRecord.targetScore)}
+                  </div>
+                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                    {isWeaknessRecord
+                      ? `Chính xác ${getSkillAccuracyPercent(
+                          activeRecord.skillScores[activeWeakSkill]
+                        )}%`
+                      : activeRecord.targetScore > activeRecord.estimatedScore
+                        ? `Còn ${activeRecord.targetScore - activeRecord.estimatedScore} điểm để đạt mục tiêu`
+                        : "Đã chạm ngưỡng mục tiêu"}
+                  </div>
+                </div>
+
+                <div className="ui-card space-y-1.5 p-4">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                    <span>
+                      {isWeaknessRecord ? "Kỹ năng luyện tập" : "Mạnh nhất"}
+                    </span>
+                    <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  </div>
+                  <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                    {SKILL_LABELS_VI[strengthWeakness.strongest]}
+                  </div>
+                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                    {activeRecord.skillScores[strengthWeakness.strongest].correct}/
+                    {activeRecord.skillScores[strengthWeakness.strongest].total}{" "}
+                    câu (
+                    {getSkillAccuracyPercent(
+                      activeRecord.skillScores[strengthWeakness.strongest]
+                    )}
+                    %)
+                  </div>
+                </div>
+
+                <div className="ui-card space-y-1.5 p-4">
+                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                    <span>
+                      {isWeaknessRecord
+                        ? "Số câu chưa đúng"
+                        : "Cần tập trung"}
+                    </span>
+                    <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  </div>
+                  <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                    {isWeaknessRecord
+                      ? `${activeRecord.missedItems.length} câu`
+                      : SKILL_LABELS_VI[strengthWeakness.weakest]}
+                  </div>
+                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                    {isWeaknessRecord
+                      ? "Đã tự động lưu vào Sổ lỗi sai"
+                      : `${activeRecord.skillScores[strengthWeakness.weakest].correct}/${activeRecord.skillScores[strengthWeakness.weakest].total} câu (${getSkillAccuracyPercent(activeRecord.skillScores[strengthWeakness.weakest])}%)`}
+                  </div>
+                </div>
+              </div>
+
+              {/* 4-Skill Bars & Strengths / Weaknesses */}
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                {/* 4-Skill Monochrome Horizontal Bar Chart */}
+                <div className="ui-card space-y-4 p-5 lg:col-span-5">
+                  <div className="flex items-center justify-between">
+                    <h2 className="text-sm font-semibold text-[var(--text)]">
+                      Kết quả 4 kỹ năng
+                    </h2>
+                    <span className="text-xs text-[var(--text-subtle)]">
+                      {getTestSourceLabelVi(activeRecord.testSource)}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3.5">
+                    {DIAGNOSTIC_SKILLS.map((skill) => {
+                      const bucket = activeRecord.skillScores[skill];
+                      const untested = bucket.total <= 0;
+                      const pct = untested ? 0 : getSkillAccuracyPercent(bucket);
+                      return (
+                        <div key={skill} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium text-[var(--text)]">
+                              {SKILL_LABELS_VI[skill]}
+                            </span>
+                            <span className="tabular-nums text-[var(--text-muted)]">
+                              {untested
+                                ? "Chưa kiểm tra"
+                                : `${bucket.correct}/${bucket.total} (${pct}%)`}
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full border border-[var(--border)] bg-[var(--surface-muted)]">
+                            <div
+                              className="h-full bg-[var(--accent)] transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Strengths, Weaknesses & Quick-Jump Actions */}
+                <div className="ui-card space-y-4 p-5 lg:col-span-7">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-sm font-semibold text-[var(--text)]">
+                      Phân tích điểm mạnh & yếu
+                    </h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isWeaknessRecord &&
+                        !isDemoMode &&
+                        activeRecord.aiStatus === "ready" &&
+                        !deepAnalyzedIds.has(activeRecord.id) && (
+                          <button
+                            type="button"
+                            disabled={retryingRecordId === activeRecord.id}
+                            onClick={() => {
+                              void handleRetryAnalyze(activeRecord);
+                            }}
+                            className="ui-btn-outline h-7 px-2.5 text-[11px]"
+                          >
+                            {retryingRecordId === activeRecord.id ? (
+                              <>
+                                <Loader2
+                                  className="h-3 w-3 animate-spin"
+                                  strokeWidth={1.7}
+                                />
+                                <span>Đang phân tích...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Sparkles
+                                  className="h-3 w-3"
+                                  strokeWidth={1.7}
+                                />
+                                <span>Phân tích chuyên sâu</span>
+                              </>
+                            )}
+                          </button>
+                        )}
+                      <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                        {activeRecord.aiStatus === "ready"
+                          ? "Phân tích chi tiết"
+                          : "Gợi ý nền tảng"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="text-sm leading-relaxed text-[var(--text-muted)]">
+                    {displayReport.overallSummary}
+                  </p>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
+                      <div className="text-xs font-semibold text-[var(--text)]">
+                        Điểm mạnh
+                      </div>
+                      <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                        {displayReport.strengths.map((item, idx) => (
+                          <li
+                            key={`str-${idx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <CheckCircle2
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text)]"
+                              strokeWidth={1.7}
+                            />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div className="space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
+                      <div className="text-xs font-semibold text-[var(--text)]">
+                        Cần cải thiện
+                      </div>
+                      <ul className="space-y-1.5 text-xs leading-relaxed text-[var(--text-muted)]">
+                        {displayReport.weaknesses.map((item, idx) => (
+                          <li
+                            key={`weak-${idx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <XCircle
+                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]"
+                              strokeWidth={1.7}
+                            />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 border-t border-[var(--border)] pt-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onJumpToVocab?.(displayReport.recommendedTier)
+                      }
+                      className="ui-btn-outline h-8 px-3 text-xs"
+                    >
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>
+                        Học từ vựng mốc{" "}
+                        {displayReport.recommendedTier === 900
+                          ? "900+"
+                          : displayReport.recommendedTier}{" "}
+                        →
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onJumpToListening?.()}
+                      className="ui-btn-outline h-8 px-3 text-xs"
+                    >
+                      <Headphones className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Luyện nghe →</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* 4-Week Study Plan Table */}
+              <div className="ui-card space-y-3 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                    Kế hoạch 4 tuần
+                  </h2>
+                  <span className="text-xs text-[var(--text-subtle)]">
+                    Ưu tiên: {SKILL_LABELS_VI[displayReport.recommendedFocus]}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--border)] text-[var(--text-subtle)]">
+                        <th className="py-2 pr-4 font-medium">Tuần</th>
+                        <th className="py-2 pr-4 font-medium">Trọng tâm</th>
+                        <th className="py-2 pr-4 font-medium">Thời lượng</th>
+                        <th className="py-2 font-medium">Hoạt động đề xuất</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--border)]">
+                      {displayReport.studyPlan.map((weekItem) => (
+                        <tr key={`week-${weekItem.week}`} className="align-top">
+                          <td className="tabular-nums py-3 pr-4 font-semibold text-[var(--text)] whitespace-nowrap">
+                            Tuần {weekItem.week}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <div className="font-medium text-[var(--text)]">
+                              {weekItem.title}
+                            </div>
+                            <div className="mt-0.5 text-[var(--text-subtle)]">
+                              {weekItem.focus}
+                            </div>
+                          </td>
+                          <td className="tabular-nums py-3 pr-4 text-[var(--text-muted)] whitespace-nowrap">
+                            {weekItem.dailyMinutes} phút/ngày
+                          </td>
+                          <td className="py-3">
+                            <ul className="space-y-1 text-[var(--text-muted)]">
+                              {weekItem.actions.map((action, aIdx) => (
+                                <li
+                                  key={`w-${weekItem.week}-a-${aIdx}`}
+                                  className="flex items-start gap-1.5"
+                                >
+                                  <ArrowRight
+                                    className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-subtle)]"
+                                    strokeWidth={1.7}
+                                  />
+                                  <span>{action}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Answer Review Section (available for baseline tests & current-session tests) */}
+              {activeQuestionBank && (
+                <div className="ui-card p-5">
+                  <button
+                    type="button"
+                    onClick={() => setReviewOpen((prev) => !prev)}
+                    aria-expanded={reviewOpen}
+                    className="flex w-full items-center justify-between text-left"
+                  >
+                    <div>
+                      <h2 className="text-sm font-semibold text-[var(--text)]">
+                        Xem lại đáp án & giải thích chi tiết
+                      </h2>
+                      <p className="mt-0.5 text-xs text-[var(--text-subtle)]">
+                        Đối chiếu câu đúng, câu sai và phần giải thích từng câu.
+                      </p>
+                    </div>
+                    {reviewOpen ? (
+                      <ChevronUp className="h-4 w-4 text-[var(--text-muted)]" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 text-[var(--text-muted)]" />
+                    )}
+                  </button>
+
+                  {reviewOpen && (
+                    <div className="mt-4 space-y-3 border-t border-[var(--border)] pt-4">
+                      {activeQuestionBank.map((q, idx) => {
+                        const missed = activeRecord.missedItems.find(
+                          (m) => m.questionId === q.id
+                        );
+                        const isCorrect = !missed;
+                        return (
+                          <div
+                            key={`rev-${q.id}`}
+                            className="space-y-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5 text-xs"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-semibold text-[var(--text)]">
+                                Câu {idx + 1} · {SKILL_LABELS_VI[q.skill]} —{" "}
+                                {q.subtopic}
+                              </span>
+                              <span
+                                className={`rounded px-2 py-0.5 font-medium ${
+                                  isCorrect
+                                    ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
+                                    : "bg-[var(--status-err-bg)] text-[var(--status-err)]"
+                                }`}
+                              >
+                                {isCorrect ? "Đúng" : "Chưa đúng"}
+                              </span>
+                            </div>
+                            <p className="text-[var(--text)]">{q.prompt}</p>
+                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-[var(--text-muted)]">
+                              <span>
+                                Đáp án đúng:{" "}
+                                <strong className="text-[var(--text)]">
+                                  {OPTION_LETTERS[q.correctIndex]}.{" "}
+                                  {q.options[q.correctIndex]}
+                                </strong>
+                              </span>
+                              {!isCorrect && (
+                                <span>
+                                  Bạn chọn:{" "}
+                                  {missed.chosen !== null
+                                    ? `${OPTION_LETTERS[missed.chosen]}. ${q.options[missed.chosen]}`
+                                    : "Bỏ trống"}
+                                </span>
+                              )}
+                            </div>
+                            <p className="text-[var(--text-muted)]">
+                              {q.explanationVi}
+                            </p>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Test History List */}
+              <div className="ui-card space-y-3 p-5">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <History
+                      className="h-4 w-4 text-[var(--text-muted)]"
+                      strokeWidth={1.7}
+                    />
+                    <h2 className="text-sm font-semibold text-[var(--text)]">
+                      Lịch sử kiểm tra
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleStartBaselineTest}
+                    className="ui-btn-ghost h-8 px-2.5 text-xs"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Làm lại bài mới</span>
+                  </button>
+                </div>
+
+                <div className="divide-y divide-[var(--border)]">
+                  {records.map((rec, idx) => {
+                    const isSelected = rec.id === activeRecord.id;
+                    const isWeakRow = rec.testSource === "weakness";
+                    const weakSkillForRow = resolveWeaknessSkillFromRecord(rec);
+                    const olderFullBand = !isWeakRow
+                      ? records
+                          .slice(idx + 1)
+                          .find((r) => isFullBandTestSource(r.testSource))
+                      : undefined;
+                    const diff = olderFullBand
+                      ? rec.estimatedScore - olderFullBand.estimatedScore
+                      : null;
+
+                    return (
+                      <button
+                        key={rec.id}
+                        type="button"
+                        onClick={() => {
+                          if (rec.id !== activeRecord.id) {
+                            setAnalysisWarning(null);
+                          }
+                          setSelectedRecordId(rec.id);
+                          setReviewOpen(false);
+                        }}
+                        aria-current={isSelected ? "true" : undefined}
+                        className={`ui-row-hover flex w-full flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-left text-xs ${
+                          isSelected
+                            ? "bg-[var(--surface-muted)] text-[var(--text)]"
+                            : "text-[var(--text-muted)]"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          {isWeakRow ? (
+                            <span className="tabular-nums text-sm font-semibold text-[var(--text)]">
+                              {rec.totalCorrect}/{rec.totalQuestions} câu ·{" "}
+                              {SKILL_LABELS_VI[weakSkillForRow]}
+                            </span>
+                          ) : (
+                            <span className="tabular-nums text-sm font-semibold text-[var(--text)]">
+                              {rec.estimatedScore}
+                            </span>
+                          )}
+                          <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px]">
+                            {getTestSourceLabelVi(rec.testSource)}
+                          </span>
+                          {!isWeakRow && (
+                            <span className="tabular-nums">
+                              {rec.totalCorrect}/{rec.totalQuestions} câu
+                            </span>
+                          )}
+                          {diff !== null && (
+                            <span className="tabular-nums text-[var(--text-subtle)]">
+                              ({diff >= 0 ? `+${diff}` : diff})
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span
+                            className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                              rec.aiStatus === "ready"
+                                ? "bg-[var(--status-ok-bg)] text-[var(--status-ok)]"
+                                : rec.aiStatus === "pending"
+                                  ? "bg-[var(--surface)] text-[var(--text-muted)]"
+                                  : "bg-[var(--status-warn-bg)] text-[var(--status-warn)]"
+                            }`}
+                          >
+                            {rec.aiStatus === "ready"
+                              ? "Đã phân tích"
+                              : rec.aiStatus === "pending"
+                                ? "Đang phân tích"
+                                : "Chưa phân tích"}
+                          </span>
+                          <span className="tabular-nums text-[var(--text-subtle)]">
+                            {formatDateTimeVi(rec.createdAt)}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </>
+          )}
         </>
       )}
     </section>

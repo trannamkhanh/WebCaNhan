@@ -9,8 +9,17 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TOEIC_BASELINE_TEST } from "@/data/toeic-baseline-test";
-import type { DiagnosticReport, UserProfile } from "@/types/domain";
+import type {
+  DiagnosticQuestion,
+  DiagnosticReport,
+  DiagnosticSkill,
+  ToeicAccent,
+  UserProfile,
+} from "@/types/domain";
 import { EvalView } from "./eval-view";
+
+const BANNED_JARGON_REGEX =
+  /\b(gemini|tts|pcm|wav|lcs|firestore|api|model|vercel|blob)\b/i;
 
 const authState = vi.hoisted(() => ({
   isDemoMode: false,
@@ -37,9 +46,25 @@ const firestoreMocks = vi.hoisted(() => ({
       }) => void)
     | null,
   diagnosticsError: null as ((err: Error) => void) | null,
+  mistakesNext: null as
+    | ((snap: {
+        docs: Array<{ id: string; data: () => Record<string, unknown> }>;
+      }) => void)
+    | null,
+  mistakesError: null as ((err: Error) => void) | null,
   unsub: vi.fn(),
+  mistakesUnsub: vi.fn(),
   setDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
   updateDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  deleteDoc: vi.fn<(...args: unknown[]) => Promise<void>>(async () => {}),
+  getDoc: vi.fn<(...args: unknown[]) => Promise<{ exists: () => boolean; data: () => Record<string, unknown> | undefined }>>(async () => ({
+    exists: () => false,
+    data: () => undefined,
+  })),
+  batches: [] as Array<{
+    sets: Array<{ path: string; data: Record<string, unknown> }>;
+    commit: ReturnType<typeof vi.fn>;
+  }>,
 }));
 
 vi.mock("@/components/auth/auth-provider", () => ({
@@ -77,6 +102,7 @@ vi.mock("firebase/firestore", () => ({
   }),
   query: (colRef: { path: string }) => ({ path: colRef.path }),
   orderBy: () => ({}),
+  limit: () => ({}),
   onSnapshot: (
     target: { path: string },
     onNext: (snap: {
@@ -89,10 +115,29 @@ vi.mock("firebase/firestore", () => ({
       firestoreMocks.diagnosticsError = onError ?? null;
       return firestoreMocks.unsub;
     }
+    if (target.path.endsWith("/toeicMistakes")) {
+      firestoreMocks.mistakesNext = onNext;
+      firestoreMocks.mistakesError = onError ?? null;
+      return firestoreMocks.mistakesUnsub;
+    }
     return () => {};
   },
   setDoc: (...args: unknown[]) => firestoreMocks.setDoc(...args),
   updateDoc: (...args: unknown[]) => firestoreMocks.updateDoc(...args),
+  deleteDoc: (...args: unknown[]) => firestoreMocks.deleteDoc(...args),
+  getDoc: (...args: unknown[]) => firestoreMocks.getDoc(...args),
+  writeBatch: () => {
+    const sets: Array<{ path: string; data: Record<string, unknown> }> = [];
+    const commit = vi.fn(async () => {});
+    const record = { sets, commit };
+    firestoreMocks.batches.push(record);
+    return {
+      set: (docRef: { path: string }, data: Record<string, unknown>) => {
+        sets.push({ path: docRef.path, data });
+      },
+      commit,
+    };
+  },
 }));
 
 function makeAiReport(overrides?: Partial<DiagnosticReport>): DiagnosticReport {
@@ -159,9 +204,19 @@ describe("EvalView", () => {
     authState.getIdToken.mockClear();
     firestoreMocks.diagnosticsNext = null;
     firestoreMocks.diagnosticsError = null;
+    firestoreMocks.mistakesNext = null;
+    firestoreMocks.mistakesError = null;
     firestoreMocks.unsub.mockClear();
+    firestoreMocks.mistakesUnsub.mockClear();
     firestoreMocks.setDoc.mockClear();
     firestoreMocks.updateDoc.mockClear();
+    firestoreMocks.deleteDoc.mockClear();
+    firestoreMocks.getDoc.mockReset();
+    firestoreMocks.getDoc.mockImplementation(async () => ({
+      exists: () => false,
+      data: () => undefined,
+    }));
+    firestoreMocks.batches.length = 0;
 
     vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(
       async () => {}
@@ -171,6 +226,7 @@ describe("EvalView", () => {
 
   afterEach(() => {
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     globalThis.fetch = originalFetch;
   });
@@ -724,6 +780,592 @@ describe("EvalView", () => {
       expect(screen.queryByRole("alert")).toBeNull();
       expect(screen.queryByText(/Hidden transcript 1/i)).toBeNull();
     } finally {
+      if (originalSpeech) {
+        Object.defineProperty(window, "speechSynthesis", originalSpeech);
+      } else {
+        delete (window as unknown as Record<string, unknown>).speechSynthesis;
+      }
+      if (originalUtterance !== undefined) {
+        (
+          globalThis as { SpeechSynthesisUtterance?: unknown }
+        ).SpeechSynthesisUtterance = originalUtterance;
+      } else {
+        delete (globalThis as { SpeechSynthesisUtterance?: unknown })
+          .SpeechSynthesisUtterance;
+      }
+    }
+  });
+
+  function makeQuestionSet(
+    count: number,
+    options?: {
+      idPrefix?: string;
+      singleSkill?: DiagnosticSkill;
+      accent?: ToeicAccent;
+    }
+  ): DiagnosticQuestion[] {
+    const skills: DiagnosticSkill[] = [
+      "listening",
+      "grammar",
+      "vocabulary",
+      "reading",
+    ];
+    const idPrefix = options?.idPrefix ?? "q";
+    return Array.from({ length: count }, (_, idx) => {
+      const skill =
+        options?.singleSkill ?? skills[Math.floor((idx * 4) / count) % 4];
+      const base: DiagnosticQuestion = {
+        id: `${idPrefix}-${idx + 1}`,
+        skill,
+        subtopic: `${skill === "grammar" ? "Câu điều kiện" : "Chủ điểm mẫu"} ${idx + 1}`,
+        prompt: `Sample TOEIC question ${idPrefix}-${idx + 1}?`,
+        options: [
+          `Option A ${idPrefix}-${idx + 1}`,
+          `Option B ${idPrefix}-${idx + 1}`,
+          `Option C ${idPrefix}-${idx + 1}`,
+          `Option D ${idPrefix}-${idx + 1}`,
+        ],
+        correctIndex: 1,
+        explanationVi: `Giải thích chi tiết cho câu ${idPrefix}-${idx + 1}.`,
+      };
+      if (skill === "listening") {
+        base.audioScript = `Sophie: Listening script for ${idPrefix}-${idx + 1}.`;
+        base.accent = options?.accent ?? "US";
+      }
+      if (skill === "reading") {
+        base.passage = `Memo for ${idPrefix}-${idx + 1}: Please review the weekly schedule.`;
+      }
+      return base;
+    });
+  }
+
+  it("switches across Luyện & Thi thử, Sổ lỗi sai (with Demo seed), and Tiến bộ sub-tabs", async () => {
+    authState.isDemoMode = true;
+    const { container } = render(<EvalView />);
+
+    // Default tab is Luyện & Thi thử
+    const practiceTab = screen.getByRole("tab", { name: /Luyện & Thi thử/i });
+    const mistakesTab = screen.getByRole("tab", { name: /Sổ lỗi sai/i });
+    const progressTab = screen.getByRole("tab", { name: /Tiến bộ/i });
+
+    expect(practiceTab.getAttribute("aria-selected")).toBe("true");
+    expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+
+    // Switch to Sổ lỗi sai -> sees seeded Demo mistakes and due counter
+    fireEvent.click(mistakesTab);
+    expect(mistakesTab.getAttribute("aria-selected")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: /Bắt đầu ôn \(2 câu đến hạn\)/i })
+    ).toBeTruthy();
+    expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+
+    // Switch to Tiến bộ -> renders ProgressChartsPanel empty CTA
+    fireEvent.click(progressTab);
+    expect(progressTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText(/Chưa có dữ liệu tiến độ/i)).toBeTruthy();
+    expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+  });
+
+  it("retains Half Mock Batch 1 as Mini Mock 20-Q on Batch 2 failure, supports flagging, pre-submit review prompt, and single-fire timed auto-submit", async () => {
+    const batch1Questions = makeQuestionSet(20, { idPrefix: "dup" });
+    const batch2Questions = makeQuestionSet(20, { idPrefix: "dup" });
+    let mockCallCount = 0;
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        const parsedBody = JSON.parse(String(init?.body ?? "{}")) as {
+          mode?: string;
+          batchIndex?: number;
+        };
+        mockCallCount += 1;
+        if (parsedBody.mode === "mock_batch_20" && parsedBody.batchIndex === 1) {
+          return new Response(
+            JSON.stringify({ questions: batch1Questions }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        if (parsedBody.mode === "mock_batch_20" && parsedBody.batchIndex === 2) {
+          // First Half Mock attempt: Batch 2 hits 429; second attempt succeeds
+          if (mockCallCount === 2) {
+            return new Response(
+              JSON.stringify({
+                error: "Hệ thống đang tạm bận.",
+                code: "RATE_LIMITED",
+              }),
+              { status: 429, headers: { "Content-Type": "application/json" } }
+            );
+          }
+          return new Response(
+            JSON.stringify({ questions: batch2Questions }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+      }
+      if (url === "/api/toeic/analyze") {
+        return new Response(JSON.stringify({ report: makeAiReport() }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    render(<EvalView />);
+
+    await act(async () => {
+      firestoreMocks.diagnosticsNext?.({ docs: [] });
+      firestoreMocks.mistakesNext?.({ docs: [] });
+    });
+
+    // 1) Half Mock Batch 2 failure retains Batch 1's 20 questions with Mini Mock CTA
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Bắt đầu Half Mock/i })
+      );
+    });
+
+    const miniFallbackBtn = await screen.findByRole("button", {
+      name: /Bắt đầu Mini Mock 20 câu ngay/i,
+    });
+    expect(miniFallbackBtn).toBeTruthy();
+
+    // Clicking "Bắt đầu Mini Mock 20 câu ngay" immediately starts the retained 20-Q exam
+    fireEvent.click(miniFallbackBtn);
+    expect(screen.getByText(/Câu 1\/20/i)).toBeTruthy();
+    expect(screen.getByText("15:00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Thoát bài làm/i }));
+
+    // Verify Hủy aborts an in-flight Half Mock generation cleanly
+    let halfMockAbortSignal: AbortSignal | undefined;
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        halfMockAbortSignal = init?.signal ?? undefined;
+        return new Promise<Response>(() => {});
+      }
+      return prevFetch(input, init);
+    }) as unknown as typeof fetch;
+
+    fireEvent.click(screen.getByRole("button", { name: /Bắt đầu Half Mock/i }));
+    await waitFor(() => {
+      expect(halfMockAbortSignal).toBeDefined();
+    });
+    expect(screen.getByText(/Đang tạo phần 1\/2/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /^Hủy$/i }));
+    expect(halfMockAbortSignal?.aborted).toBe(true);
+    globalThis.fetch = prevFetch;
+
+    // Also verify 40-Q Half Mock succeeds with deduplicated IDs when Batch 2 succeeds
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Bắt đầu Half Mock/i })
+      );
+    });
+    expect(await screen.findByText(/Câu 1\/40/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Thoát bài làm/i }));
+
+    // 2) Switch to fake timers for deterministic timed countdown & single-fire auto-submit
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 10, 9, 0, 0));
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Bắt đầu Mini Mock/i })
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText(/Câu 1\/20/i)).toBeTruthy();
+    expect(screen.getByText("15:00")).toBeTruthy();
+
+    // Toggle flag on Q1 -> updates navigator & counters
+    fireEvent.click(
+      screen.getByRole("button", { name: /Đánh dấu phân vân/i })
+    );
+    expect(
+      screen.getByRole("button", { name: /Đã đánh dấu \(1\)/i })
+    ).toBeTruthy();
+
+    // Manual submit with unanswered/flagged items shows inline confirmation banner
+    fireEvent.click(
+      screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+    );
+    expect(
+      screen.getByRole("button", { name: /Rà lại câu đánh dấu \/ chưa làm/i })
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: /Nộp bài ngay/i })
+    ).toBeTruthy();
+
+    // Dismiss via "Rà lại"
+    fireEvent.click(
+      screen.getByRole("button", { name: /Rà lại câu đánh dấu \/ chưa làm/i })
+    );
+    expect(
+      screen.queryByRole("button", { name: /Nộp bài ngay/i })
+    ).toBeNull();
+
+    // Advance fake timers past 15:00 across multiple ticks -> auto-submit fires EXACTLY ONCE!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(910_000);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+    const [, savedMockDoc] = firestoreMocks.setDoc.mock.calls[0] as [
+      { path: string },
+      Record<string, unknown>,
+    ];
+    expect(savedMockDoc).toMatchObject({
+      testSource: "mock_mini",
+      timedMode: true,
+      timeLimitSeconds: 900,
+      flaggedCount: 1,
+      totalQuestions: 20,
+    });
+  });
+
+  it("isolates weakness_10 drills from onLatestScoreChange badge, captures missed items to toeicMistakes (even when >=200), and supports on-demand deep analysis", async () => {
+    const weaknessQuestions = makeQuestionSet(10, {
+      idPrefix: "wk",
+      singleSkill: "grammar",
+    });
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        return new Response(JSON.stringify({ questions: weaknessQuestions }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/toeic/analyze") {
+        return new Response(
+          JSON.stringify({
+            report: makeAiReport({
+              overallSummary: "Phân tích chuyên sâu kỹ năng Ngữ pháp.",
+            }),
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const onLatestScoreChange = vi.fn();
+    render(<EvalView onLatestScoreChange={onLatestScoreChange} />);
+
+    // Emit existing baseline record (650) and 200 existing mistakes (forcing getDoc fallback check)
+    const full200Mistakes = Array.from({ length: 200 }, (_, i) => ({
+      id: `mk_existing_${i}`,
+      data: () => ({
+        id: `mk_existing_${i}`,
+        source: "diagnostic",
+        skill: "vocabulary",
+        subtopic: "Từ vựng",
+        prompt: `Existing prompt ${i}`,
+        passage: null,
+        audioUrl: null,
+        audioScript: null,
+        accent: null,
+        options: ["A", "B", "C", "D"],
+        correctIndex: 0,
+        lastChosenIndex: 1,
+        explanationVi: "Giải thích.",
+        status: "learning",
+        correctStreak: 0,
+        wrongCount: 1,
+        nextReviewAt: 1_700_000_000_000,
+        lastReviewedAt: 1_700_000_000_000,
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+      }),
+    }));
+
+    firestoreMocks.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ createdAt: 1_650_000_000_000, wrongCount: 2 }),
+    });
+
+    await act(async () => {
+      firestoreMocks.diagnosticsNext?.({
+        docs: [
+          {
+            id: "diag_base_650",
+            data: () => ({
+              id: "diag_base_650",
+              targetScore: 750,
+              testSource: "baseline",
+              estimatedScore: 650,
+              skillScores: {
+                listening: { correct: 3, total: 4 },
+                grammar: { correct: 2, total: 4 },
+                vocabulary: { correct: 3, total: 4 },
+                reading: { correct: 2, total: 4 },
+              },
+              totalCorrect: 10,
+              totalQuestions: 16,
+              missedItems: [],
+              aiReport: makeAiReport({ estimatedScore: 650 }),
+              aiStatus: "ready",
+              createdAt: 1_700_000_100_000,
+            }),
+          },
+        ],
+      });
+      firestoreMocks.mistakesNext?.({ docs: full200Mistakes });
+    });
+
+    expect(onLatestScoreChange).toHaveBeenLastCalledWith(650);
+
+    // Select "Ngữ pháp" explicitly and launch weakness_10 drill
+    const skillGroup = screen.getByRole("group", {
+      name: /Chọn kỹ năng luyện điểm yếu/i,
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ngữ pháp" })
+    );
+    expect(skillGroup).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Luyện điểm yếu 10 câu/i })
+      );
+    });
+
+    expect(screen.getByText(/Câu 1\/10/i)).toBeTruthy();
+
+    // Answer first 7 correctly (index 1), leave last 3 unanswered -> 3 missed items
+    for (let i = 0; i < 7; i += 1) {
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: new RegExp(`Option B wk-${i + 1}`),
+        })
+      );
+      if (i < 6) {
+        fireEvent.click(screen.getByRole("button", { name: /Câu tiếp theo/i }));
+      }
+    }
+
+    // Manual submit -> inline confirm -> Nộp bài ngay
+    fireEvent.click(
+      screen.getByRole("button", { name: /Nộp bài & xem kết quả/i })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Nộp bài ngay/i }));
+    });
+
+    // Should save deterministic record WITHOUT auto-calling /api/toeic/analyze
+    expect(firestoreMocks.setDoc).toHaveBeenCalledTimes(1);
+    const [, savedWeakness] = firestoreMocks.setDoc.mock.calls[0] as [
+      unknown,
+      Record<string, unknown>,
+    ];
+    expect(savedWeakness).toMatchObject({
+      testSource: "weakness",
+      aiStatus: "ready",
+      totalCorrect: 7,
+      totalQuestions: 10,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1); // Only generate-test so far!
+
+    // Sidebar badge MUST STILL be 650 (NOT overwritten by weakness drill score!)
+    expect(onLatestScoreChange).toHaveBeenLastCalledWith(650);
+
+    // History row displays "7/10 câu · Ngữ pháp" instead of 0..990 band
+    expect(screen.getByText(/7\/10 câu · Ngữ pháp/i)).toBeTruthy();
+
+    // Auto-capture wrote 3 missed questions to toeicMistakes using getDoc lookup (since 200 loaded)
+    await waitFor(() => {
+      expect(firestoreMocks.batches).toHaveLength(1);
+    });
+    expect(firestoreMocks.getDoc).toHaveBeenCalledTimes(3);
+    expect(firestoreMocks.batches[0].sets).toHaveLength(3);
+    expect(firestoreMocks.batches[0].sets[0].data).toMatchObject({
+      source: "diagnostic",
+      skill: "grammar",
+      createdAt: 1_650_000_000_000,
+      wrongCount: 3,
+    });
+
+    // Optional on-demand "Phân tích chuyên sâu" button triggers /api/toeic/analyze
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /Phân tích chuyên sâu/i })
+      );
+    });
+    await waitFor(() => {
+      expect(
+        screen.getByText("Phân tích chuyên sâu kỹ năng Ngữ pháp.")
+      ).toBeTruthy();
+    });
+  });
+
+  it("plays multi-accent US/UK/AU/CA listening audio via /api/toeic/tts, falls back on 429, and revokes Blob URLs on unmount", async () => {
+    const originalCreateObjectURL = URL.createObjectURL;
+    const originalRevokeObjectURL = URL.revokeObjectURL;
+    const originalSpeech = Object.getOwnPropertyDescriptor(
+      window,
+      "speechSynthesis"
+    );
+    const originalUtterance = (
+      globalThis as { SpeechSynthesisUtterance?: unknown }
+    ).SpeechSynthesisUtterance;
+
+    let blobSeq = 0;
+    URL.createObjectURL = vi.fn(() => `blob:nook-eval-audio-${++blobSeq}`);
+    URL.revokeObjectURL = vi.fn();
+
+    const speakSpy = vi.fn();
+    const cancelSpy = vi.fn();
+    class MockUtterance {
+      text: string;
+      lang = "";
+      rate = 1;
+      voice: unknown = null;
+      onend: (() => void) | null = null;
+      onerror: ((event?: { error?: string }) => void) | null = null;
+      constructor(text: string) {
+        this.text = text;
+      }
+    }
+    Object.defineProperty(window, "speechSynthesis", {
+      configurable: true,
+      value: { speak: speakSpy, cancel: cancelSpy, getVoices: () => [] },
+    });
+    (
+      globalThis as { SpeechSynthesisUtterance: typeof MockUtterance }
+    ).SpeechSynthesisUtterance = MockUtterance;
+
+    const listeningQuestions = makeQuestionSet(10, {
+      idPrefix: "lis",
+      singleSkill: "listening",
+      accent: "US",
+    });
+
+    let ttsCalls = 0;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url === "/api/toeic/generate-test") {
+        return new Response(JSON.stringify({ questions: listeningQuestions }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url === "/api/toeic/tts") {
+        ttsCalls += 1;
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          accent?: string;
+        };
+        if (body.accent === "UK") {
+          return new Response(new Uint8Array([1, 2, 3, 4]), {
+            status: 200,
+            headers: { "Content-Type": "audio/wav" },
+          });
+        }
+        return new Response(
+          JSON.stringify({ error: "Tạm bận.", code: "RATE_LIMITED" }),
+          { status: 429, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      throw new Error(`Unexpected fetch ${url}`);
+    }) as unknown as typeof fetch;
+
+    try {
+      const { container, unmount } = render(<EvalView />);
+
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({ docs: [] });
+        firestoreMocks.mistakesNext?.({ docs: [] });
+      });
+
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Luyện điểm yếu 10 câu/i })
+        );
+      });
+
+      // Accent selector renders US/UK/AU/CA -> choose UK and play
+      fireEvent.click(screen.getByRole("button", { name: /^UK/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      });
+
+      await waitFor(() => {
+        expect(ttsCalls).toBe(1);
+      });
+      const audioEl = container.querySelector("audio") as HTMLAudioElement | null;
+      expect(audioEl?.getAttribute("src")).toBe("blob:nook-eval-audio-1");
+
+      // Switch accent to AU -> /api/toeic/tts returns 429 -> gracefully falls back to Web Speech
+      fireEvent.click(screen.getByRole("button", { name: /^AU/i }));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+      });
+
+      await waitFor(() => {
+        expect(speakSpy).toHaveBeenCalledTimes(1);
+      });
+      const utt = speakSpy.mock.calls[0]?.[0] as MockUtterance;
+      expect(utt.lang).toBe("en-AU");
+      expect(container.textContent).not.toMatch(BANNED_JARGON_REGEX);
+
+      // Unmount revokes cached Blob URLs & cancels playback
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith(
+        "blob:nook-eval-audio-1"
+      );
+      expect(cancelSpy).toHaveBeenCalled();
+
+      // Also verify in-flight TTS request aborts cleanly on unmount
+      let inFlightTtsSignal: AbortSignal | undefined;
+      globalThis.fetch = vi.fn(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url === "/api/toeic/generate-test") {
+            return Promise.resolve(
+              new Response(JSON.stringify({ questions: listeningQuestions }), {
+                status: 200,
+                headers: { "Content-Type": "application/json" },
+              })
+            );
+          }
+          if (url === "/api/toeic/tts") {
+            inFlightTtsSignal = init?.signal ?? undefined;
+            return new Promise<Response>(() => {});
+          }
+          throw new Error(`Unexpected fetch ${url}`);
+        }
+      ) as unknown as typeof fetch;
+
+      const secondRender = render(<EvalView />);
+      await act(async () => {
+        firestoreMocks.diagnosticsNext?.({ docs: [] });
+        firestoreMocks.mistakesNext?.({ docs: [] });
+      });
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: /Luyện điểm yếu 10 câu/i })
+        );
+      });
+      fireEvent.click(screen.getByRole("button", { name: /^CA/i }));
+      fireEvent.click(screen.getByRole("button", { name: /1\.2x/i }));
+      fireEvent.click(screen.getByRole("button", { name: /Phát đoạn nghe/i }));
+
+      await waitFor(() => {
+        expect(inFlightTtsSignal).toBeDefined();
+      });
+      expect(inFlightTtsSignal?.aborted).toBe(false);
+      secondRender.unmount();
+      expect(inFlightTtsSignal?.aborted).toBe(true);
+    } finally {
+      URL.createObjectURL = originalCreateObjectURL;
+      URL.revokeObjectURL = originalRevokeObjectURL;
       if (originalSpeech) {
         Object.defineProperty(window, "speechSynthesis", originalSpeech);
       } else {
