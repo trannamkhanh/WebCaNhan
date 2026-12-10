@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider, useTheme } from "../layout/theme-provider";
 import {
+  DARK_PARTICLE_PALETTE,
+  LIGHT_PARTICLE_PALETTE,
   ParticleCanvas,
   stepParticle,
   type CursorState,
@@ -52,6 +54,38 @@ describe("stepParticle", () => {
     }
 
     expect(Math.abs(settled.x - settled.bx)).toBeLessThan(initialOffset);
+  });
+
+  it("keeps anchors stationary while still repelling on cursor move when allowDrift is false", () => {
+    const p: ParticleState = {
+      x: 100,
+      y: 100,
+      bx: 100,
+      by: 100,
+      vx: 0,
+      vy: 0,
+      angle: 0,
+      driftAngle: 0.4,
+      driftSpeed: 0.3,
+    };
+
+    const idle = stepParticle(
+      p,
+      { x: -9999, y: -9999, vx: 0, vy: 0, active: false },
+      bounds,
+      { allowDrift: false }
+    );
+    expect(idle.bx).toBe(100);
+    expect(idle.by).toBe(100);
+
+    const pushed = stepParticle(
+      p,
+      { x: 115, y: 100, vx: -4, vy: 0, active: true },
+      bounds,
+      { allowDrift: false }
+    );
+    expect(pushed.bx).toBe(100);
+    expect(pushed.x).toBeLessThan(100);
   });
 
   it("wraps particles and home anchors cleanly around viewport bounds", () => {
@@ -111,25 +145,31 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
     document.documentElement.removeAttribute("data-theme");
   });
 
-  it("toggles theme via effect without resetting ParticleCanvas listeners and registers pointerleave on document", () => {
-    const strokeStyles: string[] = [];
+  it("renders vibrant Antigravity palette across theme switches without resetting listeners and still reacts to pointermove when reduced motion is enabled", () => {
+    const fillStyles: string[] = [];
     const mockCtx = {
       setTransform: vi.fn(),
       clearRect: vi.fn(),
+      save: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
       beginPath: vi.fn(),
-      moveTo: vi.fn(),
-      lineTo: vi.fn(),
-      stroke: vi.fn(() => {
-        strokeStyles.push(mockCtx.strokeStyle);
+      roundRect: vi.fn(),
+      fill: vi.fn(() => {
+        fillStyles.push(mockCtx.fillStyle);
       }),
-      lineCap: "butt",
-      lineWidth: 1,
-      strokeStyle: "",
+      restore: vi.fn(),
+      globalAlpha: 1,
+      fillStyle: "",
     };
 
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
       mockCtx as unknown as CanvasRenderingContext2D
     );
+
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 42);
 
     Object.defineProperty(window, "matchMedia", {
       writable: true,
@@ -181,7 +221,16 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
     expect(winPointerLeaveAdds).toBe(0);
     expect(docPointerLeaveAdds).toBe(1);
     expect(document.documentElement.getAttribute("data-theme")).toBe("light");
-    expect(strokeStyles.some((s) => s.includes("24, 24, 27"))).toBe(true);
+    expect(fillStyles.some((s) => LIGHT_PARTICLE_PALETTE.includes(s as (typeof LIGHT_PARTICLE_PALETTE)[number]))).toBe(true);
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    // Pointer move wakes interactive spring response even under prefers-reduced-motion
+    act(() => {
+      window.dispatchEvent(
+        new MouseEvent("pointermove", { clientX: 120, clientY: 140 })
+      );
+    });
+    expect(rafSpy).toHaveBeenCalledTimes(1);
 
     act(() => {
       fireEvent.click(getByTestId("toggle"));
@@ -193,6 +242,6 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
     expect(resizeAddsAfter).toBe(1);
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(window.localStorage.getItem("nook-theme")).toBe("dark");
-    expect(strokeStyles.some((s) => s.includes("244, 244, 245"))).toBe(true);
+    expect(fillStyles.some((s) => DARK_PARTICLE_PALETTE.includes(s as (typeof DARK_PARTICLE_PALETTE)[number]))).toBe(true);
   });
 });

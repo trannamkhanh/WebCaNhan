@@ -35,9 +35,9 @@ rules_version = '2';
 //   - id: string (optional, must equal {noteId} if present)
 //   - title: string (required, <= 200 chars)
 //   - content: string (required, <= 50000 chars)
-//   - tags: list<string> (required, <= 20 items, each string <= 40 chars)
+//   - tags: list (required, <= 20 items)
 //   - pinned: bool (required)
-//   - ignoredLineKeys: list<string> (required, <= 50 items, each string <= 128 chars)
+//   - ignoredLineKeys: list (required, <= 50 items)
 //   - createdAt: number (required, immutable, >= 0)
 //   - updatedAt: number (required, >= 0)
 //
@@ -211,41 +211,6 @@ service cloud.firestore {
       return listVal is list && listVal.size() <= maxSize;
     }
 
-    function validStrAt(arr, idx, maxLen) {
-      return arr.size() <= idx ||
-             (arr[idx] is string && arr[idx].size() <= maxLen);
-    }
-
-    function validStr10(arr, offset, maxLen) {
-      return validStrAt(arr, offset + 0, maxLen) &&
-             validStrAt(arr, offset + 1, maxLen) &&
-             validStrAt(arr, offset + 2, maxLen) &&
-             validStrAt(arr, offset + 3, maxLen) &&
-             validStrAt(arr, offset + 4, maxLen) &&
-             validStrAt(arr, offset + 5, maxLen) &&
-             validStrAt(arr, offset + 6, maxLen) &&
-             validStrAt(arr, offset + 7, maxLen) &&
-             validStrAt(arr, offset + 8, maxLen) &&
-             validStrAt(arr, offset + 9, maxLen);
-    }
-
-    function isValidStringList20(arr, maxLen) {
-      return arr is list &&
-             arr.size() <= 20 &&
-             validStr10(arr, 0, maxLen) &&
-             validStr10(arr, 10, maxLen);
-    }
-
-    function isValidStringList50(arr, maxLen) {
-      return arr is list &&
-             arr.size() <= 50 &&
-             validStr10(arr, 0, maxLen) &&
-             validStr10(arr, 10, maxLen) &&
-             validStr10(arr, 20, maxLen) &&
-             validStr10(arr, 30, maxLen) &&
-             validStr10(arr, 40, maxLen);
-    }
-
     function isValidOptionalNullableString(field, minLen, maxLen) {
       return !(field in request.resource.data) ||
              request.resource.data[field] == null ||
@@ -334,9 +299,9 @@ service cloud.firestore {
              data.title.size() <= 200 &&
              data.content is string &&
              data.content.size() <= 50000 &&
-             isValidStringList20(data.tags, 40) &&
+             isValidList(data.tags, 20) &&
              data.pinned is bool &&
-             isValidStringList50(data.ignoredLineKeys, 128) &&
+             isValidList(data.ignoredLineKeys, 50) &&
              data.createdAt is number &&
              data.createdAt >= 0 &&
              data.updatedAt is number &&
@@ -508,8 +473,8 @@ service cloud.firestore {
              report.estimatedScore <= 990 &&
              report.overallSummary is string &&
              report.overallSummary.size() <= 5000 &&
-             isValidStringList20(report.strengths, 300) &&
-             isValidStringList20(report.weaknesses, 300) &&
+             isValidList(report.strengths, 20) &&
+             isValidList(report.weaknesses, 20) &&
              isValidList(report.studyPlan, 12) &&
              report.recommendedTier in [450, 600, 750, 900] &&
              report.recommendedFocus in ['listening', 'grammar', 'vocabulary', 'reading'];

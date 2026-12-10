@@ -91,7 +91,7 @@ export function LoginScreen() {
       </div>
 
       <main className="relative z-10 w-full max-w-md">
-        <div className="ui-card p-7 sm:p-8">
+        <div className="ui-card-interactive p-7 sm:p-8">
           <div className="mb-6 flex items-baseline justify-between">
             <div className="text-[26px] font-bold tracking-[-0.045em] text-[var(--text)]">
               nook<span className="text-[var(--text-subtle)]">.</span>

@@ -14,6 +14,8 @@ export interface ParticleState {
   driftAngle: number;
   driftSpeed: number;
   length?: number;
+  thickness?: number;
+  colorIdx?: number;
   opacity?: number;
 }
 
@@ -25,10 +27,30 @@ export interface CursorState {
   active: boolean;
 }
 
-const REPEL_RADIUS = 135;
-const REPEL_STRENGTH = 2.8;
-const SPRING_K = 0.045;
-const DAMPING = 0.85;
+export const LIGHT_PARTICLE_PALETTE = [
+  "#2563eb",
+  "#4f46e5",
+  "#7c3aed",
+  "#db2777",
+  "#ea580c",
+  "#0284c7",
+  "#52525b",
+] as const;
+
+export const DARK_PARTICLE_PALETTE = [
+  "#60a5fa",
+  "#818cf8",
+  "#a78bfa",
+  "#f472b6",
+  "#fb923c",
+  "#38bdf8",
+  "#a1a1aa",
+] as const;
+
+const REPEL_RADIUS = 155;
+const REPEL_STRENGTH = 4.6;
+const SPRING_K = 0.038;
+const DAMPING = 0.86;
 
 function wrapCoord(val: number, max: number): number {
   if (max <= 0) return 0;
@@ -44,21 +66,34 @@ function toroidalDelta(target: number, current: number, max: number): number {
   return delta;
 }
 
+function shortestAngleDelta(target: number, current: number): number {
+  let diff = (target - current) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
 export function stepParticle(
   p: ParticleState,
   cursor: CursorState,
-  bounds: { width: number; height: number }
+  bounds: { width: number; height: number },
+  options?: { allowDrift?: boolean }
 ): ParticleState {
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);
+  const allowDrift = options?.allowDrift ?? true;
 
-  const rawBx = p.bx + Math.cos(p.driftAngle) * p.driftSpeed;
-  const rawBy = p.by + Math.sin(p.driftAngle) * p.driftSpeed;
+  const driftAngle = allowDrift ? p.driftAngle + 0.004 : p.driftAngle;
+  const effectiveDriftSpeed = allowDrift ? p.driftSpeed : 0;
+
+  const rawBx = p.bx + Math.cos(driftAngle) * effectiveDriftSpeed;
+  const rawBy = p.by + Math.sin(driftAngle) * effectiveDriftSpeed;
   const bx = wrapCoord(rawBx, width);
   const by = wrapCoord(rawBy, height);
 
   let vx = p.vx;
   let vy = p.vy;
+  let targetAngle = driftAngle;
 
   if (cursor.active) {
     const dx = toroidalDelta(p.x, cursor.x, width);
@@ -69,11 +104,12 @@ export function stepParticle(
       const dist = Math.sqrt(distSq);
       const falloff = 1 - dist / REPEL_RADIUS;
       const force = falloff * falloff * REPEL_STRENGTH;
-      vx += (dx / dist) * force + cursor.vx * 0.035 * falloff;
-      vy += (dy / dist) * force + cursor.vy * 0.035 * falloff;
+      vx += (dx / dist) * force + cursor.vx * 0.065 * falloff;
+      vy += (dy / dist) * force + cursor.vy * 0.065 * falloff;
+      targetAngle = Math.atan2(dy, dx) + Math.PI * 0.5;
     } else if (distSq <= 0.0001) {
-      vx += Math.cos(p.driftAngle) * REPEL_STRENGTH;
-      vy += Math.sin(p.driftAngle) * REPEL_STRENGTH;
+      vx += Math.cos(driftAngle) * REPEL_STRENGTH;
+      vy += Math.sin(driftAngle) * REPEL_STRENGTH;
     }
   }
 
@@ -87,8 +123,10 @@ export function stepParticle(
   const y = wrapCoord(p.y + vy, height);
 
   const speedSq = vx * vx + vy * vy;
-  const angle =
-    speedSq > 0.04 ? Math.atan2(vy, vx) : p.angle + (p.driftSpeed > 0 ? 0.002 : 0);
+  if (speedSq > 0.06) {
+    targetAngle = Math.atan2(vy, vx);
+  }
+  const angle = p.angle + shortestAngleDelta(targetAngle, p.angle) * 0.16;
 
   return {
     ...p,
@@ -99,6 +137,7 @@ export function stepParticle(
     vx,
     vy,
     angle,
+    driftAngle,
   };
 }
 
@@ -110,10 +149,10 @@ function createParticles(
   const area = width * height;
   const baseCount =
     intensity === "full"
-      ? Math.round(area / 15000)
-      : Math.round(area / 32000);
-  const minCount = intensity === "full" ? 44 : 20;
-  const maxCount = intensity === "full" ? 110 : 48;
+      ? Math.round(area / 11500)
+      : Math.round(area / 14500);
+  const minCount = intensity === "full" ? 70 : 55;
+  const maxCount = intensity === "full" ? 140 : 115;
   const count = Math.max(minCount, Math.min(maxCount, baseCount));
 
   const particles: ParticleState[] = [];
@@ -130,9 +169,20 @@ function createParticles(
       vy: 0,
       angle: driftAngle,
       driftAngle,
-      driftSpeed: intensity === "full" ? 0.16 + Math.random() * 0.22 : 0.1 + Math.random() * 0.14,
-      length: intensity === "full" ? 6 + Math.random() * 6 : 5 + Math.random() * 4,
-      opacity: intensity === "full" ? 0.28 + Math.random() * 0.24 : 0.14 + Math.random() * 0.14,
+      driftSpeed:
+        intensity === "full"
+          ? 0.14 + Math.random() * 0.22
+          : 0.1 + Math.random() * 0.16,
+      length:
+        intensity === "full"
+          ? 4.5 + Math.random() * 5.0
+          : 4.0 + Math.random() * 4.5,
+      thickness:
+        intensity === "full"
+          ? 1.8 + Math.random() * 1.1
+          : 1.5 + Math.random() * 0.9,
+      colorIdx: i % LIGHT_PARTICLE_PALETTE.length,
+      opacity: 0.48 + Math.random() * 0.4,
     });
   }
   return particles;
@@ -147,13 +197,10 @@ export function ParticleCanvas({
   const { theme } = useTheme();
   const themeRef = useRef(theme);
   const drawFrameRef = useRef<(() => void) | null>(null);
-  const reducedMotionRef = useRef(false);
 
   useEffect(() => {
     themeRef.current = theme;
-    if (reducedMotionRef.current) {
-      drawFrameRef.current?.();
-    }
+    drawFrameRef.current?.();
   }, [theme]);
 
   useEffect(() => {
@@ -164,7 +211,6 @@ export function ParticleCanvas({
 
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = motionQuery.matches;
-    reducedMotionRef.current = reducedMotion;
 
     let width = window.innerWidth;
     let height = window.innerHeight;
@@ -193,57 +239,115 @@ export function ParticleCanvas({
 
     const drawFrame = () => {
       ctx.clearRect(0, 0, width, height);
-      const rgb = themeRef.current === "dark" ? "244, 244, 245" : "24, 24, 27";
-      ctx.lineCap = "round";
+      const isDark = themeRef.current === "dark";
+      const palette = isDark ? DARK_PARTICLE_PALETTE : LIGHT_PARTICLE_PALETTE;
+      const globalAlphaMult =
+        intensity === "full" ? 0.92 : isDark ? 0.56 : 0.66;
+      const supportsRoundRect =
+        typeof ctx.save === "function" &&
+        typeof ctx.translate === "function" &&
+        typeof ctx.rotate === "function" &&
+        typeof ctx.roundRect === "function" &&
+        typeof ctx.fill === "function" &&
+        typeof ctx.restore === "function";
+
+      if (!supportsRoundRect) {
+        ctx.lineCap = "round";
+      }
 
       for (let i = 0; i < particles.length; i += 1) {
         const p = particles[i];
-        const halfLen = (p.length ?? 7) * 0.5;
-        let alpha = p.opacity ?? (intensity === "full" ? 0.36 : 0.18);
+        let boost = 0;
 
-        if (cursor.active && !reducedMotion) {
+        if (cursor.active) {
           const dx = p.x - cursor.x;
           const dy = p.y - cursor.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
+          const dist = Math.hypot(dx, dy);
           if (dist < REPEL_RADIUS) {
-            const boost = (1 - dist / REPEL_RADIUS) * (intensity === "full" ? 0.36 : 0.2);
-            alpha = Math.min(0.82, alpha + boost);
+            boost = (1 - dist / REPEL_RADIUS) * (intensity === "full" ? 0.42 : 0.36);
           }
         }
 
-        const cos = Math.cos(p.angle);
-        const sin = Math.sin(p.angle);
+        const baseLen = p.length ?? 6;
+        const len = baseLen + boost * 4.5;
+        const thick = p.thickness ?? (intensity === "full" ? 2.1 : 1.75);
+        const alpha = Math.min(
+          1,
+          (p.opacity ?? 0.65) * globalAlphaMult + boost
+        );
+        const color =
+          palette[(p.colorIdx ?? i) % palette.length];
 
-        ctx.strokeStyle = `rgba(${rgb}, ${alpha.toFixed(3)})`;
-        ctx.lineWidth = intensity === "full" ? 1.65 : 1.35;
-        ctx.beginPath();
-        ctx.moveTo(p.x - cos * halfLen, p.y - sin * halfLen);
-        ctx.lineTo(p.x + cos * halfLen, p.y + sin * halfLen);
-        ctx.stroke();
+        if (supportsRoundRect) {
+          ctx.save();
+          ctx.translate(p.x, p.y);
+          ctx.rotate(p.angle);
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.roundRect(-len / 2, -thick / 2, len, thick, thick / 2);
+          ctx.fill();
+          ctx.restore();
+        } else {
+          const halfLen = len * 0.5;
+          const cos = Math.cos(p.angle);
+          const sin = Math.sin(p.angle);
+          ctx.globalAlpha = alpha;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = thick;
+          ctx.beginPath();
+          ctx.moveTo(p.x - cos * halfLen, p.y - sin * halfLen);
+          ctx.lineTo(p.x + cos * halfLen, p.y + sin * halfLen);
+          ctx.stroke();
+        }
       }
+      ctx.globalAlpha = 1;
     };
 
     drawFrameRef.current = drawFrame;
 
     let rafId = 0;
+    let rafRunning = false;
+
+    const scheduleNextFrame = () => {
+      if (rafRunning) return;
+      rafRunning = true;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
     const tick = () => {
-      if (!reducedMotion) {
-        const bounds = { width, height };
-        for (let i = 0; i < particles.length; i += 1) {
-          particles[i] = stepParticle(particles[i], cursor, bounds);
+      rafRunning = false;
+      const bounds = { width, height };
+      let maxSpeed = 0;
+
+      for (let i = 0; i < particles.length; i += 1) {
+        const next = stepParticle(particles[i], cursor, bounds, {
+          allowDrift: !reducedMotion,
+        });
+        particles[i] = next;
+        if (reducedMotion) {
+          const speed = Math.abs(next.vx) + Math.abs(next.vy);
+          if (speed > maxSpeed) {
+            maxSpeed = speed;
+          }
         }
-        cursor.vx *= 0.8;
-        cursor.vy *= 0.8;
       }
 
+      cursor.vx *= 0.8;
+      cursor.vy *= 0.8;
       drawFrame();
-      if (!reducedMotion) {
-        rafId = window.requestAnimationFrame(tick);
+
+      const cursorSpeed = Math.abs(cursor.vx) + Math.abs(cursor.vy);
+      if (!reducedMotion || maxSpeed > 0.04 || cursorSpeed > 0.05) {
+        scheduleNextFrame();
       }
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (reducedMotion) return;
+      if (typeof e.clientX !== "number" || typeof e.clientY !== "number") {
+        scheduleNextFrame();
+        return;
+      }
       if (cursor.active) {
         cursor.vx = e.clientX - cursor.x;
         cursor.vy = e.clientY - cursor.y;
@@ -251,30 +355,30 @@ export function ParticleCanvas({
       cursor.x = e.clientX;
       cursor.y = e.clientY;
       cursor.active = true;
+      scheduleNextFrame();
     };
 
     const onPointerLeave = () => {
       cursor.active = false;
       cursor.vx = 0;
       cursor.vy = 0;
+      scheduleNextFrame();
     };
 
     const onResize = () => {
       resize();
       particles = createParticles(width, height, intensity);
-      if (reducedMotion) {
-        drawFrame();
-      }
+      drawFrame();
     };
 
     const onMotionChange = (e: MediaQueryListEvent) => {
       reducedMotion = e.matches;
-      reducedMotionRef.current = reducedMotion;
       window.cancelAnimationFrame(rafId);
+      rafRunning = false;
       if (reducedMotion) {
         drawFrame();
       } else {
-        rafId = window.requestAnimationFrame(tick);
+        scheduleNextFrame();
       }
     };
 
@@ -287,12 +391,13 @@ export function ParticleCanvas({
     if (reducedMotion) {
       drawFrame();
     } else {
-      rafId = window.requestAnimationFrame(tick);
+      scheduleNextFrame();
     }
 
     return () => {
       drawFrameRef.current = null;
       window.cancelAnimationFrame(rafId);
+      rafRunning = false;
       window.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", onPointerLeave);
       window.removeEventListener("blur", onPointerLeave);

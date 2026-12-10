@@ -1,5 +1,4 @@
-import { webcrypto } from "node:crypto";
-import { SignJWT, jwtVerify } from "jose";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   AuthError,
   verifyAllowedRequest,
@@ -20,22 +19,33 @@ export interface ConverterTokenRouteDeps {
   converterBaseUrl: string;
 }
 
-async function getSecretKey(
-  secret: string,
-  usage: "sign" | "verify"
-): Promise<webcrypto.CryptoKey> {
+function assertValidSecret(secret: string): Buffer {
   if (typeof secret !== "string" || secret.trim().length < MIN_SECRET_LENGTH) {
     throw new Error(
       `Converter shared secret must be at least ${MIN_SECRET_LENGTH} characters.`
     );
   }
-  return webcrypto.subtle.importKey(
-    "raw",
-    Buffer.from(secret, "utf8"),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    [usage]
-  );
+  return Buffer.from(secret, "utf8");
+}
+
+function encodeBase64UrlJson(value: unknown): string {
+  return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function decodeBase64UrlJson(segment: string): Record<string, unknown> {
+  if (!/^[A-Za-z0-9_-]+$/.test(segment)) {
+    throw new Error("Invalid base64url segment in converter token.");
+  }
+  const raw = Buffer.from(segment, "base64url").toString("utf8");
+  const parsed: unknown = JSON.parse(raw);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    throw new Error("Converter token segment must decode to a JSON object.");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function signHs256(signingInput: string, secretBuf: Buffer): Buffer {
+  return createHmac("sha256", secretBuf).update(signingInput, "utf8").digest();
 }
 
 function jsonResponse(body: unknown, status: number): Response {
@@ -63,15 +73,21 @@ export async function mintConverterToken(
     throw new Error("Converter token TTL must be a finite number.");
   }
 
-  const key = await getSecretKey(secret, "sign");
+  const secretBuf = assertValidSecret(secret);
   const nowSec = Math.floor(Date.now() / 1000);
   const expSec = nowSec + Math.trunc(ttlSeconds);
 
-  return new SignJWT({ uid: payload.uid, email: payload.email })
-    .setProtectedHeader({ alg: "HS256", typ: "JWT" })
-    .setIssuedAt(nowSec)
-    .setExpirationTime(expSec)
-    .sign(key);
+  const headerPart = encodeBase64UrlJson({ alg: "HS256", typ: "JWT" });
+  const payloadPart = encodeBase64UrlJson({
+    uid: payload.uid,
+    email: payload.email,
+    iat: nowSec,
+    exp: expSec,
+  });
+  const signingInput = `${headerPart}.${payloadPart}`;
+  const signaturePart = signHs256(signingInput, secretBuf).toString("base64url");
+
+  return `${signingInput}.${signaturePart}`;
 }
 
 /**
@@ -81,14 +97,44 @@ export async function verifyConverterToken(
   token: string,
   secret: string
 ): Promise<ConverterTokenPayload> {
-  const key = await getSecretKey(secret, "verify");
+  const secretBuf = assertValidSecret(secret);
   if (typeof token !== "string" || !token.trim()) {
     throw new Error("Converter token is required.");
   }
 
-  const { payload } = await jwtVerify(token, key, {
-    algorithms: ["HS256"],
-  });
+  const parts = token.trim().split(".");
+  if (parts.length !== 3 || parts.some((p) => p.length === 0)) {
+    throw new Error("Malformed converter JWT.");
+  }
+
+  const [headerPart, payloadPart, signaturePart] = parts;
+  if (!/^[A-Za-z0-9_-]+$/.test(signaturePart)) {
+    throw new Error("Malformed converter JWT signature.");
+  }
+
+  const header = decodeBase64UrlJson(headerPart);
+  if (header.alg !== "HS256") {
+    throw new Error("Unsupported converter JWT algorithm.");
+  }
+
+  const expectedSig = signHs256(`${headerPart}.${payloadPart}`, secretBuf);
+  const providedSig = Buffer.from(signaturePart, "base64url");
+  if (
+    providedSig.length !== expectedSig.length ||
+    !timingSafeEqual(expectedSig, providedSig) ||
+    expectedSig.toString("base64url") !== signaturePart
+  ) {
+    throw new Error("Invalid converter token signature.");
+  }
+
+  const payload = decodeBase64UrlJson(payloadPart);
+  const nowSec = Math.floor(Date.now() / 1000);
+  if (typeof payload.exp !== "number" || !Number.isFinite(payload.exp)) {
+    throw new Error("Converter token is missing exp claim.");
+  }
+  if (nowSec >= payload.exp) {
+    throw new Error("Converter token has expired.");
+  }
 
   if (
     typeof payload.uid !== "string" ||
