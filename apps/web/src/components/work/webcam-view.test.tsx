@@ -266,6 +266,99 @@ describe("WebcamView", () => {
     });
     expect(screen.getByRole("button", { name: /Tắt camera/i })).toBeTruthy();
   });
+
+  it("renders portrait-first mobile viewfinder and toggles front/back camera with Đổi camera", async () => {
+    const first = createMockStream(2, "front-cam");
+    const second = createMockStream(2, "back-cam");
+    const third = createMockStream(2, "front-cam");
+    getUserMediaMock
+      .mockResolvedValueOnce(first.stream)
+      .mockResolvedValueOnce(second.stream)
+      .mockResolvedValueOnce(third.stream);
+
+    const { container } = render(<WebcamView />);
+
+    const video = container.querySelector("video") as HTMLVideoElement;
+    const viewfinder = video.parentElement as HTMLElement;
+    expect(viewfinder.className).toContain("aspect-[3/4]");
+    expect(viewfinder.className).toContain("sm:aspect-video");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: true,
+      audio: false,
+    });
+
+    const toggleBtn = screen.getByRole("button", { name: /Đổi camera/i });
+    await act(async () => {
+      fireEvent.click(toggleBtn);
+    });
+
+    for (const track of first.tracks) {
+      expect(track.stop).toHaveBeenCalledTimes(1);
+    }
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Đổi camera/i }));
+    });
+
+    for (const track of second.tracks) {
+      expect(track.stop).toHaveBeenCalledTimes(1);
+    }
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "user" } },
+      audio: false,
+    });
+  });
+
+  it("preserves environment facingMode across stop and restart when track.getSettings().deviceId is empty", async () => {
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "front-cam", label: "Camera Trước" },
+      { kind: "videoinput", deviceId: "back-cam", label: "Camera Sau" },
+    ]);
+    const first = createMockStream(1, "");
+    const second = createMockStream(1, "");
+    const third = createMockStream(1, "");
+    getUserMediaMock
+      .mockResolvedValueOnce(first.stream)
+      .mockResolvedValueOnce(second.stream)
+      .mockResolvedValueOnce(third.stream);
+
+    render(<WebcamView />);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: true,
+      audio: false,
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Đổi camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+    expect(screen.getByLabelText(/Thiết bị/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenLastCalledWith({
+      video: { facingMode: { ideal: "environment" } },
+      audio: false,
+    });
+  });
 });
 
 describe("WebcamView countdown and flipped webm recording", () => {
@@ -1126,5 +1219,46 @@ describe("WebcamView countdown and flipped webm recording", () => {
     );
     expect(micTrack.stop).toHaveBeenCalledTimes(1);
     expect(env.recorders).toHaveLength(0);
+  });
+
+  it("disables Đổi camera while counting down or recording", async () => {
+    vi.useFakeTimers();
+    const env = setupBrowserRecordingMocks();
+    const camStream = createMockStream(1, "cam-1");
+    getUserMediaMock.mockResolvedValue(camStream.stream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    const toggleBtn = screen.getByRole("button", {
+      name: /Đổi camera/i,
+    }) as HTMLButtonElement;
+    expect(toggleBtn.disabled).toBe(false);
+
+    // Disabled during countdown
+    fireEvent.click(screen.getByRole("button", { name: "3s" }));
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    expect(toggleBtn.disabled).toBe(true);
+
+    // Re-enabled after cancelling countdown
+    fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+    expect(toggleBtn.disabled).toBe(false);
+
+    // Disabled during recording
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    expect(screen.getByText("00:00 / 05:00")).toBeTruthy();
+    expect(toggleBtn.disabled).toBe(true);
+
+    // Re-enabled after stopping recording
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dừng & lưu/i }));
+    });
+    expect(toggleBtn.disabled).toBe(false);
+    expect(env.downloadClicks).toHaveLength(1);
   });
 });

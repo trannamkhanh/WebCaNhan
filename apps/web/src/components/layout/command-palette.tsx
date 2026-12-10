@@ -682,7 +682,7 @@ export function CommandPalette({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
+    <div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[calc(1rem+env(safe-area-inset-top))] sm:px-4 sm:pt-[12vh]">
       <div
         className="fixed inset-0 bg-black/45"
         onClick={onClose}
@@ -703,7 +703,7 @@ export function CommandPalette({
             onClose();
           }
         }}
-        className="ui-card relative z-10 flex max-h-[72vh] w-full max-w-xl flex-col overflow-hidden shadow-xl"
+        className="ui-card relative z-10 flex max-h-[84dvh] w-full max-w-xl flex-col overflow-hidden shadow-xl sm:max-h-[72vh]"
       >
         <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-3.5 py-2.5">
           <Search
@@ -724,7 +724,7 @@ export function CommandPalette({
             onChange={(e) => setQueryText(e.target.value)}
             onKeyDown={handleInputKeyDown}
             placeholder="Tìm trang, ghi chú, sự kiện, từ vựng TOEIC..."
-            className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:outline-none"
+            className="w-full bg-transparent text-base text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-sm"
           />
           {loadingRemote && (
             <Loader2
@@ -749,7 +749,7 @@ export function CommandPalette({
             type="button"
             onClick={onClose}
             aria-label="Đóng tìm kiếm nhanh"
-            className="ui-btn-ghost h-7 px-2 font-mono text-[11px] text-[var(--text-subtle)]"
+            className="ui-btn-ghost h-8 px-2 font-mono text-[11px] text-[var(--text-subtle)] sm:h-7"
           >
             Esc
           </button>
@@ -797,7 +797,7 @@ export function CommandPalette({
                           aria-selected={isSelected}
                           onMouseEnter={() => setActiveIndex(flatIndex)}
                           onClick={() => executeAndClose(item.execute)}
-                          className={`flex w-full items-center justify-between gap-3 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg border px-2.5 py-2.5 text-left text-xs transition-colors sm:py-2 ${
                             isSelected
                               ? "border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text)]"
                               : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-muted)]/60"
@@ -836,7 +836,7 @@ export function CommandPalette({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-muted)]/50 px-3.5 py-2 text-[11px] text-[var(--text-subtle)]">
+        <div className="hidden items-center justify-between border-t border-[var(--border)] bg-[var(--surface-muted)]/50 px-3.5 py-2 text-[11px] text-[var(--text-subtle)] sm:flex">
           <span>Dùng ↑ ↓ để chọn · Enter để mở</span>
           <span className="font-mono">Ctrl K</span>
         </div>

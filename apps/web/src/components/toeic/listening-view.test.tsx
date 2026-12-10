@@ -778,4 +778,31 @@ describe("ListeningView", () => {
       window.removeEventListener("unhandledrejection", onUnhandled);
     }
   });
+
+  it("collapses drill selector behind a mobile 'Chọn bài nghe' toggle by default and auto-collapses when selecting another drill", async () => {
+    render(<ListeningView />);
+    await act(async () => {
+      firestoreMocks.sessionsNext?.({ docs: [] });
+    });
+
+    const toggleBtn = screen.getByRole("button", { name: /Chọn bài nghe/i });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(toggleBtn.closest(".lg\\:hidden")).toBeTruthy();
+
+    const drillList = screen.getByTestId("listening-drill-list");
+    expect(drillList.className).toContain("hidden");
+    expect(drillList.className).toContain("lg:block");
+
+    // Expand mobile drill picker
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+    expect(drillList.className).not.toContain("hidden");
+    expect(drillList.className).toContain("lg:block");
+
+    // Selecting another drill auto-collapses mobile picker while keeping lg:block intact
+    fireEvent.click(screen.getByRole("button", { name: /Hỏi đáp gián tiếp/i }));
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(drillList.className).toContain("hidden");
+    expect(drillList.className).toContain("lg:block");
+  });
 });

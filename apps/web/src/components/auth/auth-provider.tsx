@@ -10,13 +10,22 @@ import React, {
   useState,
 } from "react";
 import {
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
 import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
+import {
+  detectInAppBrowser,
+  detectMobilePlatform,
+  mapAuthErrorMessageVi,
+  shouldFallbackToRedirect,
+  type MobilePlatform,
+} from "@/lib/auth/browser-env";
 import { checkSelfAllowed } from "@/lib/firebase/allowlist-client";
 import {
   getFirebaseAuth,
@@ -39,6 +48,12 @@ export interface AuthUser {
   photoURL: string | null;
 }
 
+export const REDIRECT_PENDING_STORAGE_KEY = "nook_google_redirect_pending";
+export const REDIRECT_PENDING_TTL_MS = 5 * 60 * 1000;
+
+const SILENT_REDIRECT_RECOVERY_HINT_VI =
+  "Trình duyệt không giữ được phiên sau khi chuyển trang (thường gặp khi bật chặn theo dõi hoặc chế độ ẩn danh). Hãy bấm Tiếp tục với Google và cho phép cửa sổ đăng nhập, hoặc mở bằng Safari/Chrome thường.";
+
 export interface AuthContextValue {
   status: AuthStatus;
   user: AuthUser | null;
@@ -47,12 +62,65 @@ export interface AuthContextValue {
   errorMessage: string | null;
   getIdToken: () => Promise<string>;
   signInWithGoogle: () => Promise<void>;
+  signInWithGoogleRedirect?: () => Promise<void>;
   signOutUser: () => Promise<void>;
   enterDemoPreview: () => void;
   isDemoMode: boolean;
+  inAppBrowserName?: string | null;
+  mobilePlatform?: MobilePlatform;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
+
+function getAuthErrorCode(err: unknown): string {
+  return typeof err === "object" && err !== null && "code" in err
+    ? String((err as { code?: unknown }).code)
+    : "";
+}
+
+function writeRedirectPendingMarker(): void {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      window.sessionStorage.setItem(
+        REDIRECT_PENDING_STORAGE_KEY,
+        String(Date.now())
+      );
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+function clearRedirectPendingMarker(): void {
+  try {
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      window.sessionStorage.removeItem(REDIRECT_PENDING_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted browsing contexts.
+  }
+}
+
+function consumeFreshRedirectPendingMarker(): boolean {
+  try {
+    if (typeof window === "undefined" || !window.sessionStorage) {
+      return false;
+    }
+    const raw = window.sessionStorage.getItem(REDIRECT_PENDING_STORAGE_KEY);
+    if (raw === null) {
+      return false;
+    }
+    window.sessionStorage.removeItem(REDIRECT_PENDING_STORAGE_KEY);
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= 0) {
+      return false;
+    }
+    const elapsed = Date.now() - ts;
+    return elapsed >= 0 && elapsed <= REDIRECT_PENDING_TTL_MS;
+  } catch {
+    return false;
+  }
+}
 
 function sanitizeDisplayName(raw: string | null | undefined): string {
   const trimmed = (raw ?? "").trim();
@@ -158,9 +226,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isOwner, setIsOwner] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
+  const [inAppBrowserName, setInAppBrowserName] = useState<string | null>(null);
+  const [mobilePlatform, setMobilePlatform] =
+    useState<MobilePlatform>("desktop");
 
   const profileUnsubRef = useRef<(() => void) | null>(null);
   const authRunIdRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof navigator === "undefined") {
+      return;
+    }
+    const ua = navigator.userAgent ?? "";
+    const touchPoints = navigator.maxTouchPoints ?? 0;
+    const inAppInfo = detectInAppBrowser(ua);
+    setInAppBrowserName(inAppInfo.isInApp ? inAppInfo.appName : null);
+    setMobilePlatform(detectMobilePlatform(ua, touchPoints));
+  }, []);
 
   const cleanupProfileListener = useCallback(() => {
     if (profileUnsubRef.current) {
@@ -189,18 +271,100 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .toLowerCase();
 
     const auth = getFirebaseAuth();
+    let disposed = false;
+    let authStateResolved = false;
+    let redirectSettled = false;
+    let currentAuthUser: User | null = null;
+    let pendingRedirectError: string | null = null;
+    let shouldCheckSilentRedirectHint = false;
+
+    const finalizeSignedOutIfReady = () => {
+      if (
+        disposed ||
+        !authStateResolved ||
+        !redirectSettled ||
+        currentAuthUser !== null
+      ) {
+        return;
+      }
+
+      if (pendingRedirectError) {
+        const message = pendingRedirectError;
+        pendingRedirectError = null;
+        shouldCheckSilentRedirectHint = false;
+        setErrorMessage(message);
+      } else if (shouldCheckSilentRedirectHint) {
+        shouldCheckSilentRedirectHint = false;
+        if (!auth.currentUser && consumeFreshRedirectPendingMarker()) {
+          setErrorMessage(SILENT_REDIRECT_RECOVERY_HINT_VI);
+        }
+      }
+
+      setUser(null);
+      setProfile(null);
+      setIsOwner(false);
+      setStatus("signed_out");
+    };
+
+    let redirectPromise: Promise<{ user?: User } | null>;
+    try {
+      redirectPromise = Promise.resolve(getRedirectResult(auth));
+    } catch (err) {
+      redirectPromise = Promise.reject(err);
+    }
+
+    redirectPromise
+      .then((result) => {
+        if (disposed) return;
+        redirectSettled = true;
+        if (result?.user) {
+          clearRedirectPendingMarker();
+          shouldCheckSilentRedirectHint = false;
+        } else {
+          shouldCheckSilentRedirectHint =
+            currentAuthUser === null && !auth.currentUser;
+        }
+        finalizeSignedOutIfReady();
+      })
+      .catch((err) => {
+        if (disposed) return;
+        clearRedirectPendingMarker();
+        redirectSettled = true;
+        shouldCheckSilentRedirectHint = false;
+        const code = getAuthErrorCode(err);
+        if (
+          currentAuthUser === null &&
+          !auth.currentUser &&
+          code !== "auth/popup-closed-by-user" &&
+          code !== "auth/cancelled-popup-request"
+        ) {
+          pendingRedirectError = mapAuthErrorMessageVi(code);
+        }
+        finalizeSignedOutIfReady();
+      });
+
     const unsubAuth = onAuthStateChanged(auth, async (firebaseUser) => {
       const runId = ++authRunIdRef.current;
       cleanupProfileListener();
+      currentAuthUser = firebaseUser;
 
       if (!firebaseUser) {
-        if (runId !== authRunIdRef.current) return;
-        setUser(null);
-        setProfile(null);
-        setIsOwner(false);
-        setStatus("signed_out");
+        if (runId !== authRunIdRef.current || disposed) return;
+        authStateResolved = true;
+        if (!redirectSettled) {
+          setUser(null);
+          setProfile(null);
+          setIsOwner(false);
+          return;
+        }
+        finalizeSignedOutIfReady();
         return;
       }
+
+      authStateResolved = true;
+      pendingRedirectError = null;
+      shouldCheckSilentRedirectHint = false;
+      clearRedirectPendingMarker();
 
       setStatus("loading");
       setErrorMessage(null);
@@ -287,11 +451,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     return () => {
+      disposed = true;
       authRunIdRef.current += 1;
       cleanupProfileListener();
       unsubAuth();
     };
   }, [cleanupProfileListener, isDemoMode]);
+
+  const signInWithGoogleRedirect = useCallback(async () => {
+    if (!isFirebaseConfigured()) {
+      setStatus("unconfigured");
+      return;
+    }
+
+    setErrorMessage(null);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    writeRedirectPendingMarker();
+
+    try {
+      await signInWithRedirect(getFirebaseAuth(), provider);
+    } catch (err) {
+      clearRedirectPendingMarker();
+      setErrorMessage(mapAuthErrorMessageVi(getAuthErrorCode(err)));
+    }
+  }, []);
 
   const signInWithGoogle = useCallback(async () => {
     if (!isFirebaseConfigured()) {
@@ -302,32 +486,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setErrorMessage(null);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
+    const startedAt = Date.now();
 
     try {
       await signInWithPopup(getFirebaseAuth(), provider);
     } catch (err) {
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { code?: unknown }).code)
-          : "";
-      if (
-        code === "auth/popup-closed-by-user" ||
-        code === "auth/cancelled-popup-request"
-      ) {
+      const code = getAuthErrorCode(err);
+      if (shouldFallbackToRedirect(code)) {
+        await signInWithGoogleRedirect();
         return;
       }
-      if (code === "auth/popup-blocked") {
-        setErrorMessage(
-          "Trình duyệt đang chặn cửa sổ đăng nhập. Vui lòng cho phép popup và thử lại."
-        );
+      if (code === "auth/cancelled-popup-request") {
         return;
       }
-      setErrorMessage("Không thể đăng nhập bằng Google. Vui lòng thử lại.");
+      if (code === "auth/popup-closed-by-user") {
+        const ua =
+          typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
+        const touchPoints =
+          typeof navigator !== "undefined" ? (navigator.maxTouchPoints ?? 0) : 0;
+        if (
+          detectMobilePlatform(ua, touchPoints) !== "desktop" &&
+          Date.now() - startedAt < 1500
+        ) {
+          setErrorMessage(
+            "Cửa sổ đăng nhập vừa tự đóng quá nhanh. Bạn hãy bấm thử lại hoặc dùng nút Đăng nhập chuyển trang bên dưới."
+          );
+        }
+        return;
+      }
+      setErrorMessage(mapAuthErrorMessageVi(code));
     }
-  }, []);
+  }, [signInWithGoogleRedirect]);
 
   const signOutUser = useCallback(async () => {
     cleanupProfileListener();
+    clearRedirectPendingMarker();
     setErrorMessage(null);
 
     if (isDemoMode) {
@@ -375,9 +568,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       errorMessage,
       getIdToken,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       signOutUser,
       enterDemoPreview,
       isDemoMode,
+      inAppBrowserName,
+      mobilePlatform,
     }),
     [
       status,
@@ -387,9 +583,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       errorMessage,
       getIdToken,
       signInWithGoogle,
+      signInWithGoogleRedirect,
       signOutUser,
       enterDemoPreview,
       isDemoMode,
+      inAppBrowserName,
+      mobilePlatform,
     ]
   );
 

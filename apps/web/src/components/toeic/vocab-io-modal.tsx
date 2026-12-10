@@ -379,7 +379,7 @@ export function VocabIoModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
       <div
         data-testid="vocab-io-backdrop"
         className="fixed inset-0 bg-black/45"
@@ -395,10 +395,10 @@ export function VocabIoModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="ui-card relative z-10 max-h-[90vh] w-full max-w-2xl overflow-y-auto shadow-lg"
+        className="ui-card relative z-10 max-h-[88dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
       >
         {/* Modal Header */}
-        <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
             <h2
               id={titleId}
@@ -422,7 +422,7 @@ export function VocabIoModal({
         </div>
 
         {/* Modal Tab Switcher */}
-        <div className="border-b border-[var(--border)] px-5 py-3">
+        <div className="border-b border-[var(--border)] px-4 py-2.5 sm:px-5 sm:py-3">
           <div
             role="tablist"
             aria-label="Chọn thao tác nhập hoặc xuất"
@@ -463,7 +463,7 @@ export function VocabIoModal({
 
         {/* Body */}
         {activeTab === "import" ? (
-          <div className="space-y-4 p-5">
+          <div className="space-y-4 p-4 sm:p-5">
             {/* File Upload + Default Tier */}
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2">
@@ -482,7 +482,7 @@ export function VocabIoModal({
                     onChange={(e) => {
                       void handleFileChange(e);
                     }}
-                    className="ui-input h-9 cursor-pointer px-2.5 py-1.5 text-xs file:mr-2.5 file:cursor-pointer file:rounded file:border file:border-[var(--border)] file:bg-[var(--surface-muted)] file:px-2 file:py-0.5 file:text-[11px] file:font-medium file:text-[var(--text)]"
+                    className="ui-input h-10 min-w-0 flex-1 cursor-pointer px-2.5 py-2 text-xs file:mr-2.5 file:cursor-pointer file:rounded file:border file:border-[var(--border)] file:bg-[var(--surface-muted)] file:px-2 file:py-0.5 file:text-[11px] file:font-medium file:text-[var(--text)] sm:h-9 sm:py-1.5"
                   />
                   {hasText && (
                     <button
@@ -490,7 +490,7 @@ export function VocabIoModal({
                       disabled={importing}
                       onClick={handleClearInput}
                       aria-label="Xóa nội dung đã nhập"
-                      className="ui-btn-outline h-9 shrink-0 px-2.5 text-xs"
+                      className="ui-btn-outline h-10 shrink-0 px-2.5 text-xs sm:h-9"
                     >
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                     </button>
@@ -517,7 +517,7 @@ export function VocabIoModal({
                   onChange={(e) =>
                     setImportTier(Number(e.target.value) as VocabTier)
                   }
-                  className="ui-input h-9 px-2.5 text-sm"
+                  className="ui-input h-10 px-2.5 text-sm sm:h-9"
                 >
                   {TIER_OPTIONS.map((t) => (
                     <option key={t} value={t}>
@@ -701,12 +701,12 @@ export function VocabIoModal({
             )}
 
             {/* Footer Actions */}
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] pt-3">
+            <div className="flex flex-col-reverse gap-2 border-t border-[var(--border)] pt-3 sm:flex-row sm:items-center sm:justify-end">
               <button
                 type="button"
                 disabled={importing}
                 onClick={onClose}
-                className="ui-btn-outline h-9 px-3.5 text-xs"
+                className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
               >
                 Hủy
               </button>
@@ -716,7 +716,7 @@ export function VocabIoModal({
                 onClick={() => {
                   void handleImportSubmit();
                 }}
-                className="ui-btn-primary h-9 px-4 text-xs"
+                className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
               >
                 {importing ? (
                   <>
@@ -738,7 +738,7 @@ export function VocabIoModal({
           </div>
         ) : (
           /* EXPORT TAB */
-          <div className="space-y-4 p-5">
+          <div className="space-y-4 p-4 sm:p-5">
             <fieldset className="space-y-2">
               <legend className="text-xs font-medium text-[var(--text-muted)]">
                 Chọn phạm vi từ vựng muốn xuất
@@ -822,21 +822,21 @@ export function VocabIoModal({
               </p>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
+            <div className="flex flex-col-reverse gap-2 border-t border-[var(--border)] pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <button
                 type="button"
                 onClick={onClose}
-                className="ui-btn-outline h-9 px-3.5 text-xs"
+                className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
               >
                 Đóng
               </button>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <button
                   type="button"
                   disabled={exportWords.length === 0}
                   onClick={handleExportCsv}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>Tải CSV (Excel)</span>
@@ -845,7 +845,7 @@ export function VocabIoModal({
                   type="button"
                   disabled={exportWords.length === 0}
                   onClick={handleExportAnki}
-                  className="ui-btn-primary h-9 px-3.5 text-xs"
+                  className="ui-btn-primary h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                 >
                   <FileText className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>Tải Anki (.txt)</span>

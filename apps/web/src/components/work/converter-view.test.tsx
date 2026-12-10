@@ -965,4 +965,46 @@ describe("ConverterView", () => {
       "Dịch vụ trích xuất văn bản đang tạm quá tải."
     );
   });
+
+  it("renders a single-row horizontally scrollable 6-tab rail on mobile with shrink-0 tabs and full-width mobile CTAs", () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(new Response(JSON.stringify({ status: "ok" }), { status: 200 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    render(<ConverterView />);
+
+    const tablist = screen.getByRole("tablist", {
+      name: "Công cụ chuyển đổi file",
+    });
+    expect(tablist.className).toContain("overflow-x-auto");
+    expect(tablist.className).toContain("no-scrollbar");
+    expect(tablist.className).toContain("sm:grid");
+    expect(tablist.className).not.toContain("grid-cols-2");
+
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs).toHaveLength(6);
+    for (const tab of tabs) {
+      expect(tab.className).toContain("shrink-0");
+      expect(tab.className).toContain("whitespace-nowrap");
+    }
+
+    const expectedCtas: Array<{ tab: RegExp; cta: RegExp }> = [
+      { tab: /PDF → Word/i, cta: /Chuyển sang Word/i },
+      { tab: /Word → PDF/i, cta: /Chuyển sang PDF/i },
+      { tab: /Ảnh ↔ PDF/i, cta: /Tạo file PDF/i },
+      { tab: /Gộp \/ Tách PDF/i, cta: /Gộp thành 1 PDF/i },
+      { tab: /Nén & Đóng dấu/i, cta: /Nén file PDF/i },
+      { tab: /Trích chữ \(OCR\)/i, cta: /Trích xuất chữ/i },
+    ];
+
+    for (const entry of expectedCtas) {
+      const tabBtn = screen.getByRole("tab", { name: entry.tab });
+      fireEvent.click(tabBtn);
+      expect(tabBtn.getAttribute("aria-selected")).toBe("true");
+      const ctaBtn = screen.getByRole("button", { name: entry.cta });
+      expect(ctaBtn.className).toContain("w-full");
+      expect(ctaBtn.className).toContain("sm:w-auto");
+    }
+  });
 });

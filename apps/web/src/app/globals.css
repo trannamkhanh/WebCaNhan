@@ -71,11 +71,13 @@
     margin: 0;
     padding: 0;
     min-height: 100%;
+    overflow-x: clip;
     background-color: var(--bg);
     color: var(--text);
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    -webkit-tap-highlight-color: transparent;
   }
 }
 
@@ -284,5 +286,37 @@
     .ui-option-hover:hover:not(:disabled) {
       transform: none;
     }
+  }
+
+  @media (hover: none) {
+    .ui-card-interactive:hover,
+    .ui-btn-primary:hover:not(:disabled),
+    .ui-btn-outline:hover:not(:disabled),
+    .ui-option-hover:hover:not(:disabled) {
+      transform: none;
+    }
+  }
+}
+
+@utility no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@utility pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+@utility pt-safe {
+  padding-top: env(safe-area-inset-top);
+}
+
+@media (max-width: 639px) {
+  .ui-input {
+    font-size: 16px;
   }
 }

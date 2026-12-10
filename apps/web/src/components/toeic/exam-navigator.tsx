@@ -59,7 +59,7 @@ export function ExamNavigator({
         <div
           role="group"
           aria-label="Lọc câu hỏi trong bảng điều hướng"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar sm:flex-wrap sm:pb-0"
         >
           {(
             [
@@ -75,7 +75,7 @@ export function ExamNavigator({
                 type="button"
                 aria-pressed={active}
                 onClick={() => setFilter(pill.id)}
-                className={`tabular-nums rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                className={`tabular-nums shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1 ${
                   active
                     ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
@@ -162,7 +162,7 @@ export function ExamNavigator({
                 aria-current={item.isCurrent ? "step" : undefined}
                 aria-label={labelParts.join(" · ")}
                 style={inlineStyle}
-                className={`tabular-nums relative flex h-8 items-center justify-center rounded-md border text-xs font-medium transition-colors ${stateClass}`}
+                className={`tabular-nums relative flex h-9 items-center justify-center rounded-md border text-xs font-medium transition-colors sm:h-8 ${stateClass}`}
               >
                 {item.index + 1}
                 {item.isFlagged && (

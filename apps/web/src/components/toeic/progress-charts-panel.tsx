@@ -118,7 +118,7 @@ export function ProgressChartsPanel({
 
   if (analytics.totalAttempts === 0) {
     return (
-      <section className="ui-card space-y-4 p-6 text-center">
+      <section className="ui-card space-y-4 p-4 text-center sm:p-6">
         <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)]">
           <BarChart3 className="h-5 w-5" strokeWidth={1.65} />
         </div>
@@ -153,16 +153,16 @@ export function ProgressChartsPanel({
   return (
     <section className="space-y-5">
       {/* 4 Monochrome KPI Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="ui-card space-y-1.5 p-4">
-          <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Điểm gần nhất</span>
-            <TrendingUp className="h-3.5 w-3.5" strokeWidth={1.65} />
+            <TrendingUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
           </div>
-          <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+          <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
             {analytics.latestScore !== null ? analytics.latestScore : "—"}
           </div>
-          <div className="tabular-nums text-xs text-[var(--text-muted)]">
+          <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
             {analytics.scoreDelta !== null
               ? `${analytics.scoreDelta > 0 ? `+${analytics.scoreDelta}` : analytics.scoreDelta} điểm so với lần trước`
               : analytics.latestScore !== null
@@ -171,48 +171,48 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-4">
-          <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Điểm cao nhất</span>
-            <Award className="h-3.5 w-3.5" strokeWidth={1.65} />
+            <Award className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
           </div>
-          <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+          <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
             {analytics.bestScore !== null ? analytics.bestScore : "—"}
           </div>
-          <div className="text-xs text-[var(--text-muted)]">
+          <div className="text-[11px] text-[var(--text-muted)] sm:text-xs">
             {analytics.bandAttempts > 0
               ? `Mục tiêu đang đặt: ${targetLabel}`
               : "Hoàn thành bài 4 kỹ năng để đo mốc điểm"}
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-4">
-          <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Tổng lượt làm bài</span>
-            <ListChecks className="h-3.5 w-3.5" strokeWidth={1.65} />
+            <ListChecks className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
           </div>
-          <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+          <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
             {analytics.totalAttempts}
           </div>
-          <div className="tabular-nums text-xs text-[var(--text-muted)]">
+          <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
             {analytics.bandAttempts} bài 4 kỹ năng · {drillAttempts} bài luyện
             điểm yếu
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-4">
-          <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+          <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Khoảng cách mục tiêu</span>
-            <Target className="h-3.5 w-3.5" strokeWidth={1.65} />
+            <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
           </div>
-          <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+          <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
             {analytics.gapToTarget === null
               ? "—"
               : analytics.gapToTarget === 0
                 ? "0 điểm"
                 : `${analytics.gapToTarget} điểm`}
           </div>
-          <div className="text-xs text-[var(--text-muted)]">
+          <div className="text-[11px] text-[var(--text-muted)] sm:text-xs">
             {analytics.gapToTarget === null
               ? `Mục tiêu: ${targetLabel}`
               : analytics.gapToTarget === 0
@@ -223,7 +223,7 @@ export function ProgressChartsPanel({
       </div>
 
       {/* Monochrome SVG Score Trend Line Chart */}
-      <div className="ui-card space-y-3 p-5">
+      <div className="ui-card space-y-3 p-3.5 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -257,7 +257,7 @@ export function ProgressChartsPanel({
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
             role="img"
             aria-label="Biểu đồ xu hướng điểm TOEIC theo thời gian"
-            className="h-auto w-full min-w-[440px]"
+            className="h-auto w-full min-w-[380px] sm:min-w-[440px]"
           >
             {/* Horizontal gridlines & Y-axis labels */}
             {Y_GRID_VALUES.map((val) => {
@@ -327,7 +327,7 @@ export function ProgressChartsPanel({
                     <circle
                       cx={x}
                       cy={y}
-                      r={8}
+                      r={9}
                       fill="none"
                       stroke="var(--border-strong)"
                       strokeWidth={1.5}
@@ -339,7 +339,7 @@ export function ProgressChartsPanel({
                     tabIndex={0}
                     cx={x}
                     cy={y}
-                    r={isActive ? 5 : 4}
+                    r={isActive ? 6 : 5}
                     fill={isActive ? "var(--text)" : "var(--surface)"}
                     stroke="var(--text)"
                     strokeWidth={2}
@@ -394,7 +394,7 @@ export function ProgressChartsPanel({
 
       {/* 4-Skill Accuracy Bars & Top 6 Weak Subtopics */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="ui-card space-y-4 p-5 lg:col-span-6">
+        <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-6">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-[var(--text)]">
               Độ chính xác theo 4 kỹ năng
@@ -450,8 +450,8 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-4 p-5 lg:col-span-6">
-          <div className="flex items-center justify-between">
+        <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-6">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
             <h2 className="text-sm font-semibold text-[var(--text)]">
               Chủ điểm cần ưu tiên
             </h2>
@@ -498,7 +498,7 @@ export function ProgressChartsPanel({
                     onClick={() =>
                       onStartWeaknessDrill(item.skill, item.subtopic)
                     }
-                    className="ui-btn-outline h-8 shrink-0 px-2.5 text-xs"
+                    className="ui-btn-outline h-9 shrink-0 px-2.5 text-xs sm:h-8"
                   >
                     <Target className="h-3.5 w-3.5" strokeWidth={1.65} />
                     <span>Luyện 10 câu</span>

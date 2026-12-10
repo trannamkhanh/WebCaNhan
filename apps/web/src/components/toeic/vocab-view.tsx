@@ -933,7 +933,7 @@ export function VocabView({
   );
 
   const handleCardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (prefersReducedMotion) return;
+    if (prefersReducedMotion || e.pointerType === "touch") return;
     const rect = e.currentTarget.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const dx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1316,7 +1316,7 @@ export function VocabView({
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-5">
+      <div className="ui-card p-3.5 sm:p-5">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1346,7 +1346,7 @@ export function VocabView({
                 setAddModalOpen(false);
                 setIoModalOpen(true);
               }}
-              className="ui-btn-outline h-8 px-3 text-xs"
+              className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
             >
               <ArrowUpDown className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Nhập / Xuất</span>
@@ -1354,7 +1354,7 @@ export function VocabView({
             <button
               type="button"
               onClick={handleOpenAddModal}
-              className="ui-btn-primary h-8 px-3 text-xs"
+              className="ui-btn-primary h-9 px-3 text-xs sm:h-8"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Thêm từ</span>
@@ -1367,7 +1367,7 @@ export function VocabView({
           <div
             role="tablist"
             aria-label="Mốc từ vựng TOEIC"
-            className="grid grid-cols-5 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 sm:inline-grid sm:grid-cols-5"
+            className="flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:inline-grid sm:grid-cols-5"
           >
             {TIER_TABS.map((tab) => {
               const selected = activeTab === tab.id;
@@ -1378,7 +1378,7 @@ export function VocabView({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => handleSelectTab(tab.id)}
-                  className={`flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  className={`flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${
                     selected
                       ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                       : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -1599,7 +1599,7 @@ export function VocabView({
                       {/* Front Face */}
                       <div
                         aria-hidden={flipped}
-                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6 ${
+                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
                           flipped ? "pointer-events-none" : ""
                         }`}
                         style={{
@@ -1644,7 +1644,7 @@ export function VocabView({
                           </button>
                         </div>
 
-                        <div className="pointer-events-none relative z-10 my-6 text-center">
+                        <div className="pointer-events-none relative z-10 my-4 text-center sm:my-6">
                           <div className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
                             {currentWord.word}
                           </div>
@@ -1674,7 +1674,7 @@ export function VocabView({
                       {/* Back Face */}
                       <div
                         aria-hidden={!flipped}
-                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[270px] flex-col justify-between p-6 ${
+                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
                           !flipped ? "pointer-events-none" : ""
                         }`}
                         style={{
@@ -1774,20 +1774,24 @@ export function VocabView({
 
                 {/* SRS Controls & Card Navigation */}
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center justify-between gap-2 sm:justify-start sm:gap-1.5">
                     <button
                       type="button"
                       onClick={handlePrevCard}
                       aria-label="Thẻ trước"
-                      className="ui-btn-outline h-9 w-9 p-0"
+                      className="ui-btn-outline h-10 w-10 p-0 sm:h-9 sm:w-9"
                     >
                       <ChevronLeft className="h-4 w-4" strokeWidth={1.7} />
                     </button>
+                    <span className="tabular-nums text-xs font-medium text-[var(--text-muted)] sm:hidden">
+                      {Math.min(cardIndex + 1, sessionQueueIds.length)} /{" "}
+                      {sessionQueueIds.length}
+                    </span>
                     <button
                       type="button"
                       onClick={handleNextCard}
                       aria-label="Thẻ tiếp theo"
-                      className="ui-btn-outline h-9 w-9 p-0"
+                      className="ui-btn-outline h-10 w-10 p-0 sm:h-9 sm:w-9"
                     >
                       <ChevronRight className="h-4 w-4" strokeWidth={1.7} />
                     </button>
@@ -1799,7 +1803,7 @@ export function VocabView({
                       onClick={() => {
                         void handleRateCard("again");
                       }}
-                      className="ui-btn-outline h-10 flex-col gap-0.5 px-2.5 py-1.5 text-xs"
+                      className="ui-btn-outline min-h-12 flex-col gap-0.5 px-2 py-1.5 text-xs sm:h-10 sm:min-h-0 sm:px-2.5"
                     >
                       <span className="font-medium">Chưa nhớ</span>
                       <span className="tabular-nums text-[10px] text-[var(--text-subtle)]">
@@ -1811,7 +1815,7 @@ export function VocabView({
                       onClick={() => {
                         void handleRateCard("good");
                       }}
-                      className="ui-btn-outline h-10 flex-col gap-0.5 px-2.5 py-1.5 text-xs"
+                      className="ui-btn-outline min-h-12 flex-col gap-0.5 px-2 py-1.5 text-xs sm:h-10 sm:min-h-0 sm:px-2.5"
                     >
                       <span className="font-medium">Hơi nhớ</span>
                       <span className="tabular-nums text-[10px] text-[var(--text-subtle)]">
@@ -1823,7 +1827,7 @@ export function VocabView({
                       onClick={() => {
                         void handleRateCard("easy");
                       }}
-                      className="ui-btn-primary h-10 flex-col gap-0.5 px-2.5 py-1.5 text-xs"
+                      className="ui-btn-primary min-h-12 flex-col gap-0.5 px-2 py-1.5 text-xs sm:h-10 sm:min-h-0 sm:px-2.5"
                     >
                       <span className="font-medium">Đã thuộc</span>
                       <span className="tabular-nums text-[10px] opacity-80">
@@ -1982,7 +1986,7 @@ export function VocabView({
               </span>
             </div>
 
-            <div className="ui-card p-5">
+            <div className="ui-card p-3.5 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex items-baseline gap-2">
@@ -2047,7 +2051,7 @@ export function VocabView({
                         }))
                       }
                       style={style}
-                      className="ui-option-hover flex items-center justify-between gap-2 px-3.5 py-2.5 text-left text-xs font-medium text-[var(--text)] disabled:cursor-default"
+                      className="ui-option-hover flex min-h-12 items-center justify-between gap-2 px-3.5 py-3 text-left text-xs font-medium text-[var(--text)] disabled:cursor-default sm:min-h-0 sm:py-2.5"
                     >
                       <span>{opt}</span>
                       {answered && isCorrect && (
@@ -2095,7 +2099,7 @@ export function VocabView({
 
       {/* Word Directory for Active Tab */}
       {!loading && activePool.length > 0 && (
-        <div className="ui-card p-5">
+        <div className="ui-card p-3.5 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-[var(--text)]">
               Danh sách từ trong mục hiện tại
@@ -2183,7 +2187,7 @@ export function VocabView({
 
       {/* "+ Thêm từ" Dialog */}
       {addModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
           <div
             className="fixed inset-0 bg-black/45"
             onClick={() => {
@@ -2199,9 +2203,9 @@ export function VocabView({
             role="dialog"
             aria-modal="true"
             aria-labelledby={modalTitleId}
-            className="ui-card relative z-10 max-h-[90vh] w-full max-w-lg overflow-y-auto shadow-lg"
+            className="ui-card relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
           >
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
               <div>
                 <h2
                   id={modalTitleId}
@@ -2227,7 +2231,7 @@ export function VocabView({
               </button>
             </div>
 
-            <form onSubmit={handleSaveCustomWord} className="space-y-3.5 p-5">
+            <form onSubmit={handleSaveCustomWord} className="space-y-3.5 p-4 sm:p-5">
               <div className="grid gap-3 sm:grid-cols-3">
                 <div className="sm:col-span-2">
                   <label
@@ -2246,7 +2250,7 @@ export function VocabView({
                     }
                     placeholder="onboarding"
                     disabled={savingCustom}
-                    className="ui-input h-9 px-3 text-sm"
+                    className="ui-input h-10 px-3 text-sm sm:h-9"
                   />
                 </div>
 
@@ -2267,7 +2271,7 @@ export function VocabView({
                       }))
                     }
                     disabled={savingCustom}
-                    className="ui-input h-9 px-2.5 text-sm"
+                    className="ui-input h-10 px-2.5 text-sm sm:h-9"
                   >
                     {TIER_OPTIONS.map((t) => (
                       <option key={t} value={t}>
@@ -2297,7 +2301,7 @@ export function VocabView({
                   }
                   placeholder="quy trình hội nhập nhân viên mới"
                   disabled={savingCustom}
-                  className="ui-input h-9 px-3 text-sm"
+                  className="ui-input h-10 px-3 text-sm sm:h-9"
                 />
               </div>
 
@@ -2318,7 +2322,7 @@ export function VocabView({
                     }
                     placeholder="/ˈɑːn.bɔːr.dɪŋ/"
                     disabled={savingCustom}
-                    className="ui-input h-9 px-3 font-mono text-xs"
+                    className="ui-input h-10 px-3 font-mono text-xs sm:h-9"
                   />
                 </div>
 
@@ -2338,7 +2342,7 @@ export function VocabView({
                     }
                     placeholder="n., v., adj."
                     disabled={savingCustom}
-                    className="ui-input h-9 px-3 text-xs"
+                    className="ui-input h-10 px-3 text-xs sm:h-9"
                   />
                 </div>
 
@@ -2361,7 +2365,7 @@ export function VocabView({
                     }
                     placeholder="Nhân sự"
                     disabled={savingCustom}
-                    className="ui-input h-9 px-3 text-xs"
+                    className="ui-input h-10 px-3 text-xs sm:h-9"
                   />
                 </div>
               </div>
@@ -2385,7 +2389,7 @@ export function VocabView({
                   }
                   placeholder="HR updated the onboarding guide for new staff."
                   disabled={savingCustom}
-                  className="ui-input h-9 px-3 text-xs"
+                  className="ui-input h-10 px-3 text-xs sm:h-9"
                 />
               </div>
 
@@ -2408,7 +2412,7 @@ export function VocabView({
                   }
                   placeholder="Bộ phận nhân sự đã cập nhật tài liệu hội nhập cho nhân viên mới."
                   disabled={savingCustom}
-                  className="ui-input h-9 px-3 text-xs"
+                  className="ui-input h-10 px-3 text-xs sm:h-9"
                 />
               </div>
 
@@ -2422,7 +2426,7 @@ export function VocabView({
                 </p>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:items-center sm:justify-end">
                 <button
                   type="button"
                   disabled={savingCustom}
@@ -2430,14 +2434,14 @@ export function VocabView({
                     setAddModalOpen(false);
                     setFormError(null);
                   }}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={savingCustom}
-                  className="ui-btn-primary h-9 px-4 text-xs"
+                  className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                 >
                   {savingCustom ? (
                     <Loader2

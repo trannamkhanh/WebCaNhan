@@ -72,6 +72,7 @@ export interface NotesCalendarViewProps {
 }
 
 type CalendarMode = "month" | "week" | "agenda";
+type MobilePane = "notes" | "calendar";
 type RecurrenceChoice = "none" | RecurrenceFrequency;
 
 interface EventFormState {
@@ -635,6 +636,7 @@ export function NotesCalendarView({
   const [savingNote, setSavingNote] = useState(false);
 
   // Calendar pane state
+  const [mobilePane, setMobilePane] = useState<MobilePane>("notes");
   const [calendarMode, setCalendarMode] = useState<CalendarMode>("month");
   const [selectedDate, setSelectedDate] = useState<Date>(() =>
     startOfLocalDay(new Date())
@@ -1438,6 +1440,15 @@ export function NotesCalendarView({
 
     if (navigationToken !== handledNavTokenRef.current) {
       handledNavTokenRef.current = navigationToken;
+      if (pendingAction === "new-note" || initialSelectedNoteId) {
+        setMobilePane("notes");
+      } else if (
+        pendingAction === "new-event" ||
+        (typeof initialSelectedDateMs === "number" &&
+          Number.isFinite(initialSelectedDateMs))
+      ) {
+        setMobilePane("calendar");
+      }
       let targetDate: Date | null = null;
       if (
         typeof initialSelectedDateMs === "number" &&
@@ -1807,9 +1818,9 @@ export function NotesCalendarView({
     return (
       <div
         key={occ.occurrenceKey}
-        className="ui-row-hover flex items-start justify-between gap-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
+        className="ui-row-hover flex flex-wrap items-start justify-between gap-2 border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 sm:flex-nowrap sm:gap-3"
       >
-        <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <div className="flex min-w-[200px] flex-1 items-start gap-2.5">
           <span
             className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
               isCompleted
@@ -1836,7 +1847,7 @@ export function NotesCalendarView({
                     : formatTimeHHMM(occ.occurrenceStartAt)}
               </span>
               <span
-                className={`truncate text-sm font-medium ${
+                className={`break-words text-sm font-medium ${
                   isCompleted
                     ? "line-through text-[var(--text-subtle)]"
                     : "text-[var(--text)]"
@@ -1861,7 +1872,10 @@ export function NotesCalendarView({
                       const target = notes.find(
                         (n) => n.id === ev.sourceNoteId
                       );
-                      if (target) void handleSelectNote(target);
+                      if (target) {
+                        void handleSelectNote(target);
+                        setMobilePane("notes");
+                      }
                     }}
                     className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                   >
@@ -2055,11 +2069,60 @@ export function NotesCalendarView({
           <span>Đang tải ghi chú và lịch trình...</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-          {/* LEFT PANE: Notes List + Editor + Live Schedule Line Extraction */}
-          <div className="space-y-4 xl:col-span-5">
-            {/* Notes Collection Card */}
-            <div className="ui-card p-4">
+        <>
+          <div
+            role="tablist"
+            aria-label="Chuyển giữa ghi chú và lịch"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 xl:hidden"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === "notes"}
+              onClick={() => setMobilePane("notes")}
+              className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                mobilePane === "notes"
+                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Ghi chú</span>
+              <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.25 text-[11px] text-[var(--text-muted)]">
+                {notes.length}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === "calendar"}
+              onClick={() => setMobilePane("calendar")}
+              className={`inline-flex min-h-10 items-center justify-center gap-2 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                mobilePane === "calendar"
+                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)]"
+                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+              }`}
+            >
+              <CalendarIcon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Lịch</span>
+              <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.25 text-[11px] text-[var(--text-muted)]">
+                {selectedDayOccurrences.length}
+              </span>
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+            {/* LEFT PANE: Notes List + Editor + Live Schedule Line Extraction */}
+            <div
+              data-testid="notes-pane"
+              className={
+                mobilePane === "notes"
+                  ? "space-y-4 xl:col-span-5"
+                  : "hidden space-y-4 xl:col-span-5 xl:block"
+              }
+            >
+              {/* Notes Collection Card */}
+              <div className="ui-card p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h1 className="text-sm font-semibold tracking-tight text-[var(--text)]">
@@ -2192,7 +2255,7 @@ export function NotesCalendarView({
             </div>
 
             {/* Note Editor Card */}
-            <div className="ui-card p-4">
+            <div className="ui-card p-3.5 sm:p-4">
               {selectedNote ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2483,8 +2546,15 @@ export function NotesCalendarView({
           </div>
 
           {/* RIGHT PANE: Calendar (Month / Week / Agenda) + Selected-Day Agenda */}
-          <div className="space-y-4 xl:col-span-7">
-            <div className="ui-card p-4">
+          <div
+            data-testid="calendar-pane"
+            className={
+              mobilePane === "calendar"
+                ? "space-y-4 xl:col-span-7"
+                : "hidden space-y-4 xl:col-span-7 xl:block"
+            }
+          >
+            <div className="ui-card p-3.5 sm:p-4">
               {/* Calendar Top Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
@@ -2640,7 +2710,7 @@ export function NotesCalendarView({
                           onClick={() => setSelectedDate(day)}
                           aria-label={`Chọn ngày ${formatDateVi(day)}`}
                           aria-pressed={isSelected}
-                          className={`flex min-h-[58px] flex-col items-start justify-between rounded-lg border p-1.5 text-left transition-colors ${
+                          className={`flex min-h-[46px] flex-col items-start justify-between rounded-lg border p-1 text-left transition-colors sm:min-h-[68px] sm:p-1.5 ${
                             isSelected
                               ? "border-[var(--ring)] bg-[var(--surface-muted)]"
                               : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]"
@@ -2690,7 +2760,8 @@ export function NotesCalendarView({
               )}
 
               {calendarMode === "week" && (
-                <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-7">
+                <div className="mt-4 overflow-x-auto pb-1">
+                  <div className="grid min-w-[560px] grid-cols-7 gap-2">
                   {weekDays.map((day, idx) => {
                     const key = toDayKey(day);
                     const isSelected = key === selectedDayKey;
@@ -2758,6 +2829,7 @@ export function NotesCalendarView({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
               )}
 
@@ -2800,7 +2872,7 @@ export function NotesCalendarView({
 
             {/* Selected-Day Chronological Agenda (shown beneath Month & Week views) */}
             {calendarMode !== "agenda" && (
-              <div className="ui-card p-4">
+              <div className="ui-card p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <h3 className="text-sm font-semibold tracking-tight text-[var(--text)]">
@@ -2841,11 +2913,12 @@ export function NotesCalendarView({
             )}
           </div>
         </div>
+        </>
       )}
 
       {/* Standalone / Event Edit Modal */}
       {eventModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
           <div
             className="fixed inset-0 bg-black/45"
             onClick={() => {
@@ -2859,9 +2932,9 @@ export function NotesCalendarView({
             role="dialog"
             aria-modal="true"
             aria-labelledby={modalTitleId}
-            className="ui-card relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto shadow-lg"
+            className="ui-card relative z-10 max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:max-h-[90vh] sm:rounded-[10px] sm:border-b sm:pb-0"
           >
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
               <div className="flex items-center gap-2.5">
                 <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
                   <CalendarIcon className="h-4 w-4" strokeWidth={1.7} />
@@ -2894,7 +2967,7 @@ export function NotesCalendarView({
               onSubmit={(e) => {
                 void handleSaveEventModal(e);
               }}
-              className="space-y-3.5 p-5"
+              className="space-y-3.5 p-4 sm:p-5"
             >
               {eventModal.editingEvent?.autoDetected && (
                 <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--text-muted)]">
@@ -3230,7 +3303,7 @@ export function NotesCalendarView({
                       href={buildGoogleCalendarUrl(eventModal.editingEvent)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="ui-btn-outline h-8 px-2.5 text-xs"
+                      className="ui-btn-outline h-9 px-2.5 text-xs sm:h-8"
                     >
                       <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span>Google Calendar</span>
@@ -3248,7 +3321,7 @@ export function NotesCalendarView({
                           );
                         }
                       }}
-                      className="ui-btn-outline h-8 px-2.5 text-xs"
+                      className="ui-btn-outline h-9 px-2.5 text-xs sm:h-8"
                     >
                       <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span>Tải .ics</span>
@@ -3265,14 +3338,14 @@ export function NotesCalendarView({
                       setEventModal(null);
                       setEventModalError(null);
                     }}
-                    className="ui-btn-outline h-8.5 px-3 text-xs"
+                    className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
                   >
                     Hủy
                   </button>
                   <button
                     type="submit"
                     disabled={savingEvent}
-                    className="ui-btn-primary h-8.5 px-4 text-xs"
+                    className="ui-btn-primary h-10 px-4 text-xs sm:h-9"
                   >
                     {savingEvent && (
                       <Loader2

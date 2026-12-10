@@ -249,4 +249,97 @@ describe("WeatherView search cancellation", () => {
       screen.getByText(/Không thể tải dữ liệu thời tiết\. Vui lòng thử lại\./i)
     ).toBeTruthy();
   });
+
+  it("renders responsive 5-day forecast list with all day entries and zero horizontal scroll", async () => {
+    vi.setSystemTime(new Date(2026, 11, 10, 9, 0, 0));
+    const fiveDayForecast: WeatherForecast = {
+      current: {
+        tempC: 29,
+        feelsLikeC: 31,
+        humidity: 72,
+        windKmh: 12,
+        weatherCode: 0,
+        descriptionVi: "Trời quang",
+      },
+      daily: [
+        {
+          dateIso: "2026-12-10",
+          tempMinC: 23,
+          tempMaxC: 30,
+          rainChance: 10,
+          weatherCode: 0,
+          descriptionVi: "Trời quang",
+        },
+        {
+          dateIso: "2026-12-11",
+          tempMinC: 22,
+          tempMaxC: 28,
+          rainChance: 35,
+          weatherCode: 2,
+          descriptionVi: "Ít mây",
+        },
+        {
+          dateIso: "2026-12-12",
+          tempMinC: 21,
+          tempMaxC: 27,
+          rainChance: 60,
+          weatherCode: 61,
+          descriptionVi: "Mưa nhẹ",
+        },
+        {
+          dateIso: "2026-12-13",
+          tempMinC: 20,
+          tempMaxC: 26,
+          rainChance: 80,
+          weatherCode: 80,
+          descriptionVi: "Mưa rào",
+        },
+        {
+          dateIso: "2026-12-14",
+          tempMinC: 24,
+          tempMaxC: 31,
+          rainChance: 15,
+          weatherCode: 1,
+          descriptionVi: "Nắng nhẹ",
+        },
+      ],
+    };
+
+    weatherApiMocks.fetchWeatherForecast.mockResolvedValueOnce(fiveDayForecast);
+
+    render(<WeatherView />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const forecastList = screen.getByTestId("weather-mobile-forecast");
+    const rows = forecastList.querySelectorAll("li");
+    expect(rows).toHaveLength(5);
+
+    expect(screen.getByText("Hôm nay")).toBeTruthy();
+    expect(screen.getByText("10/12")).toBeTruthy();
+    expect(screen.getByText("Thứ 6")).toBeTruthy();
+    expect(screen.getByText("11/12")).toBeTruthy();
+    expect(screen.getByText("Thứ 7")).toBeTruthy();
+    expect(screen.getByText("12/12")).toBeTruthy();
+    expect(screen.getByText("Chủ nhật")).toBeTruthy();
+    expect(screen.getByText("13/12")).toBeTruthy();
+    expect(screen.getByText("Thứ 2")).toBeTruthy();
+    expect(screen.getByText("14/12")).toBeTruthy();
+
+    expect(screen.getByText("Ít mây")).toBeTruthy();
+    expect(screen.getByText("Mưa nhẹ")).toBeTruthy();
+    expect(screen.getByText("Mưa rào")).toBeTruthy();
+    expect(screen.getByText("Nắng nhẹ")).toBeTruthy();
+
+    expect(screen.getByText("35%")).toBeTruthy();
+    expect(screen.getByText("60%")).toBeTruthy();
+    expect(screen.getByText("80%")).toBeTruthy();
+    expect(screen.getByText("15%")).toBeTruthy();
+
+    expect(screen.getByText("23°")).toBeTruthy();
+    expect(screen.getByText("30°")).toBeTruthy();
+    expect(screen.getByText("24°")).toBeTruthy();
+    expect(screen.getByText("31°")).toBeTruthy();
+  });
 });

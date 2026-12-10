@@ -138,11 +138,21 @@ describe("stepParticle", () => {
 });
 
 describe("ThemeProvider and ParticleCanvas integration", () => {
+  const originalMatchMediaDescriptor = Object.getOwnPropertyDescriptor(
+    window,
+    "matchMedia"
+  );
+
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     window.localStorage.clear();
     document.documentElement.removeAttribute("data-theme");
+    if (originalMatchMediaDescriptor) {
+      Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
+    } else {
+      Reflect.deleteProperty(window, "matchMedia");
+    }
   });
 
   it("renders vibrant Antigravity palette across theme switches without resetting listeners and still reacts to pointermove when reduced motion is enabled", () => {
@@ -243,5 +253,97 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(window.localStorage.getItem("nook-theme")).toBe("dark");
     expect(fillStyles.some((s) => DARK_PARTICLE_PALETTE.includes(s as (typeof DARK_PARTICLE_PALETTE)[number]))).toBe(true);
+  });
+
+  it("caps particles and skips requestAnimationFrame loop on compact/touch viewports while redrawing on theme change", () => {
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 390,
+    });
+
+    const fillMock = vi.fn();
+    const mockCtx = {
+      setTransform: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      fill: fillMock,
+      restore: vi.fn(),
+      globalAlpha: 1,
+      fillStyle: "",
+    };
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D
+    );
+
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 99);
+
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(pointer: coarse)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    function TouchHarness() {
+      const { theme, toggleTheme } = useTheme();
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(ParticleCanvas, { intensity: "subtle" }),
+        React.createElement(
+          "button",
+          { type: "button", onClick: toggleTheme, "data-testid": "toggle-touch" },
+          theme
+        )
+      );
+    }
+
+    try {
+      const { getByTestId } = render(
+        React.createElement(ThemeProvider, null, React.createElement(TouchHarness))
+      );
+
+      // Subtle intensity on touch/compact caps at 20 particles for the initial static frame
+      expect(fillMock).toHaveBeenCalledTimes(20);
+      expect(rafSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        window.dispatchEvent(
+          new MouseEvent("pointermove", { clientX: 100, clientY: 120 })
+        );
+      });
+      expect(rafSpy).not.toHaveBeenCalled();
+
+      // Theme switch redraws a static frame with the capped particle count
+      fillMock.mockClear();
+      act(() => {
+        fireEvent.click(getByTestId("toggle-touch"));
+      });
+      expect(fillMock).toHaveBeenCalledTimes(20);
+      expect(rafSpy).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: origInnerWidth,
+      });
+    }
   });
 });

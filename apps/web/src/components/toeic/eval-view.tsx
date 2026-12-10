@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -803,6 +804,7 @@ export function EvalView({
   onDemoMistakesChange,
 }: EvalViewProps) {
   const { user, profile, getIdToken, isDemoMode } = useAuth();
+  const confirmDialogTitleId = useId();
   const mountedRef = useRef(true);
   const onLatestScoreRef = useRef(onLatestScoreChange);
 
@@ -898,6 +900,19 @@ export function EvalView({
   );
   const [confirmSubmitOpen, setConfirmSubmitOpen] = useState(false);
   const [submittingTest, setSubmittingTest] = useState(false);
+
+  useEffect(() => {
+    if (!confirmSubmitOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !submittingTest) {
+        setConfirmSubmitOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [confirmSubmitOpen, submittingTest]);
   const submittingRef = useRef(false);
   const submitSeqRef = useRef(0);
   const autoSubmitHandledRef = useRef(false);
@@ -2548,20 +2563,20 @@ export function EvalView({
 
     return (
       <section className="space-y-4">
-        <div className="ui-card sticky top-14 z-10 flex flex-wrap items-center justify-between gap-3 p-4">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)]">
+        <div className="ui-card sticky top-[calc(3.25rem+env(safe-area-inset-top))] z-10 flex items-center justify-between gap-2 p-3 sm:flex-wrap sm:gap-3 sm:p-4 lg:top-14">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2.5">
+            <span className="hidden rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-medium text-[var(--text)] sm:inline-flex">
               {getTestSourceLabelVi(activeTestSource)}
             </span>
-            <span className="tabular-nums text-sm font-medium text-[var(--text)]">
+            <span className="tabular-nums shrink-0 text-sm font-semibold text-[var(--text)] sm:font-medium">
               Câu {currentIndex + 1}/{activeQuestions.length}
             </span>
-            <span className="tabular-nums text-xs text-[var(--text-muted)]">
+            <span className="tabular-nums hidden text-xs text-[var(--text-muted)] sm:inline">
               Đã chọn {answeredCount}/{activeQuestions.length}
             </span>
             {flaggedCount > 0 && (
               <span
-                className="tabular-nums inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-medium"
+                className="tabular-nums inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium sm:px-2"
                 style={{
                   backgroundColor: "var(--status-warn-bg)",
                   borderColor: "var(--status-warn-border)",
@@ -2569,15 +2584,16 @@ export function EvalView({
                 }}
               >
                 <Flag className="h-3 w-3" strokeWidth={1.65} />
-                <span>Đánh dấu {flaggedCount}</span>
+                <span className="hidden sm:inline">Đánh dấu</span>
+                <span>{flaggedCount}</span>
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
             <span
               style={timerStyle}
-              className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-xs font-semibold text-[var(--text)]"
+              className="tabular-nums inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-1 text-xs font-semibold text-[var(--text)] sm:gap-1.5 sm:px-2.5"
             >
               <Clock className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>
@@ -2593,7 +2609,7 @@ export function EvalView({
                 setConfirmSubmitOpen(false);
                 setRunnerOpen(false);
               }}
-              className="ui-btn-outline h-8 px-3 text-xs"
+              className="ui-btn-outline h-9 px-2.5 text-xs sm:h-8 sm:px-3"
             >
               Thoát bài làm
             </button>
@@ -2610,7 +2626,7 @@ export function EvalView({
         />
 
         {/* Active Question Card */}
-        <div className="ui-card space-y-4 p-5">
+        <div className="ui-card space-y-4 p-3.5 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--text)]">
@@ -2634,7 +2650,7 @@ export function EvalView({
                     }
                   : undefined
               }
-              className="ui-btn-outline h-8 px-2.5 text-xs"
+              className="ui-btn-outline h-9 px-2.5 text-xs sm:h-8"
             >
               <Flag className="h-3.5 w-3.5" strokeWidth={1.65} />
               <span>Đánh dấu phân vân</span>
@@ -2643,7 +2659,7 @@ export function EvalView({
 
           {/* Listening Audio Section */}
           {question.skill === "listening" && (
-            <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4">
+            <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
               {question.audioUrl ? (
                 <div className="space-y-2">
                   <div className="flex items-center gap-2 text-xs font-medium text-[var(--text)]">
@@ -2831,7 +2847,7 @@ export function EvalView({
 
           {/* Reading / Part 6 Passage */}
           {question.passage && (
-            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-4">
+            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5 sm:p-4">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-[var(--text-subtle)]">
                 <FileText className="h-3.5 w-3.5" strokeWidth={1.7} />
                 <span>Đoạn văn bản tham khảo</span>
@@ -2863,7 +2879,7 @@ export function EvalView({
                       setConfirmSubmitOpen(false);
                     }}
                     aria-pressed={isSelected}
-                    className={`ui-option-hover flex w-full items-start gap-3 px-3.5 py-2.5 text-left text-sm ${
+                    className={`ui-option-hover flex min-h-12 w-full items-start gap-3 px-3.5 py-3 text-left text-sm sm:min-h-0 sm:py-2.5 ${
                       isSelected
                         ? "border-[var(--accent)] bg-[var(--surface-muted)] text-[var(--text)]"
                         : "text-[var(--text-muted)]"
@@ -2887,50 +2903,83 @@ export function EvalView({
             </div>
           </div>
 
-          {/* Pre-submit inline review confirmation */}
+          {/* Pre-submit confirmation modal (bottom-sheet on mobile) */}
           {confirmSubmitOpen && (
-            <div
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs"
-              style={{
-                backgroundColor: "var(--status-warn-bg)",
-                borderColor: "var(--status-warn-border)",
-                color: "var(--status-warn)",
-              }}
-            >
-              <span className="tabular-nums font-medium">
-                Còn {unansweredCount} câu chưa chọn · {flaggedCount} câu đánh
-                dấu phân vân. Bạn muốn kiểm tra lại trước khi nộp bài không?
-              </span>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleReviewRemainingQuestions}
-                  className="ui-btn-outline h-8 px-3 text-xs"
-                >
-                  Rà lại câu đánh dấu / chưa làm
-                </button>
-                <button
-                  type="button"
-                  disabled={submittingTest}
-                  onClick={() => {
-                    void submitTest();
-                  }}
-                  className="ui-btn-primary h-8 px-3 text-xs"
-                >
-                  Nộp bài ngay
-                </button>
+            <div className="fixed inset-0 z-50 flex items-end justify-center p-0 sm:items-center sm:p-4">
+              <div
+                className="fixed inset-0 bg-black/45"
+                onClick={() => {
+                  if (!submittingTest) {
+                    setConfirmSubmitOpen(false);
+                  }
+                }}
+                aria-hidden="true"
+              />
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby={confirmDialogTitleId}
+                className="ui-card relative z-10 max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+              >
+                <div className="space-y-4 p-4 sm:p-5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <h3
+                        id={confirmDialogTitleId}
+                        className="text-sm font-semibold text-[var(--text)]"
+                      >
+                        Xác nhận nộp bài
+                      </h3>
+                      <p className="tabular-nums text-xs leading-relaxed text-[var(--text-muted)]">
+                        Còn {unansweredCount} câu chưa chọn · {flaggedCount} câu
+                        đánh dấu phân vân. Bạn muốn kiểm tra lại trước khi nộp
+                        bài không?
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={submittingTest}
+                      onClick={() => setConfirmSubmitOpen(false)}
+                      aria-label="Đóng xác nhận nộp bài"
+                      className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
+                    >
+                      <X className="h-4 w-4" strokeWidth={1.7} />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+                    <button
+                      type="button"
+                      disabled={submittingTest}
+                      onClick={handleReviewRemainingQuestions}
+                      className="ui-btn-outline h-10 w-full px-3 text-xs sm:h-9 sm:w-auto"
+                    >
+                      Rà lại câu đánh dấu / chưa làm
+                    </button>
+                    <button
+                      type="button"
+                      disabled={submittingTest}
+                      onClick={() => {
+                        void submitTest();
+                      }}
+                      className="ui-btn-primary h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
+                    >
+                      Nộp bài ngay
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           )}
 
           {/* Bottom Controls */}
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
-            <div className="flex items-center gap-2">
+          <div className="flex flex-col gap-2.5 border-t border-[var(--border)] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <button
                 type="button"
                 disabled={currentIndex === 0}
                 onClick={() => navigateToQuestion(Math.max(0, currentIndex - 1))}
-                className="ui-btn-outline h-9 px-3 text-xs"
+                className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
               >
                 <ChevronLeft className="h-4 w-4" strokeWidth={1.7} />
                 <span>Câu trước</span>
@@ -2943,7 +2992,7 @@ export function EvalView({
                     Math.min(activeQuestions.length - 1, currentIndex + 1)
                   )
                 }
-                className="ui-btn-outline h-9 px-3 text-xs"
+                className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
               >
                 <span>Câu tiếp theo</span>
                 <ChevronRight className="h-4 w-4" strokeWidth={1.7} />
@@ -2954,7 +3003,7 @@ export function EvalView({
               type="button"
               disabled={submittingTest}
               onClick={handleManualSubmitClick}
-              className="ui-btn-primary h-9 px-4 text-xs"
+              className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
             >
               {submittingTest ? (
                 <>
@@ -2991,7 +3040,7 @@ export function EvalView({
   return (
     <section className="space-y-5">
       {/* Header, Target Score Control & Sub-Tab Switcher */}
-      <div className="ui-card space-y-4 p-5">
+      <div className="ui-card space-y-4 p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
@@ -3009,7 +3058,7 @@ export function EvalView({
           </div>
 
           <div
-            className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+            className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:inline-grid sm:grid-cols-3"
             role="tablist"
             aria-label="Phân khu đánh giá năng lực TOEIC"
           >
@@ -3018,7 +3067,7 @@ export function EvalView({
               role="tab"
               aria-selected={activeSubTab === "practice"}
               onClick={() => setActiveSubTab("practice")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "practice"
                   ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -3033,7 +3082,7 @@ export function EvalView({
               role="tab"
               aria-selected={activeSubTab === "mistakes"}
               onClick={() => setActiveSubTab("mistakes")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "mistakes"
                   ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -3059,7 +3108,7 @@ export function EvalView({
               role="tab"
               aria-selected={activeSubTab === "progress"}
               onClick={() => setActiveSubTab("progress")}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "progress"
                   ? "bg-[var(--accent)] text-[var(--accent-fg)]"
                   : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -3223,7 +3272,7 @@ export function EvalView({
           {/* 4 Exam Launchers Grid */}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {/* Launcher 1: 16-Q Diagnostic (Baseline + Generated + Optional 12m Timer) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -3286,7 +3335,7 @@ export function EvalView({
             </div>
 
             {/* Launcher 2: Weakness 10-Q Drill (8 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -3300,7 +3349,7 @@ export function EvalView({
                 <div
                   role="group"
                   aria-label="Chọn kỹ năng luyện điểm yếu"
-                  className="flex flex-wrap items-center gap-1.5"
+                  className="flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar sm:w-auto sm:flex-wrap sm:pb-0"
                 >
                   {DIAGNOSTIC_SKILLS.map((skill) => {
                     const active = selectedWeakSkill === skill;
@@ -3314,7 +3363,7 @@ export function EvalView({
                           setSelectedWeakSkill(skill);
                           setSelectedWeakSubtopic("");
                         }}
-                        className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                        className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1 ${
                           active
                             ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
                             : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
@@ -3335,7 +3384,7 @@ export function EvalView({
                   }}
                   aria-label="Chủ điểm trọng tâm (tùy chọn)"
                   placeholder="Chủ điểm cần xoáy sâu (tùy chọn, vd: Mệnh đề quan hệ)"
-                  className="ui-input h-8 px-2.5 text-xs"
+                  className="ui-input h-9 px-2.5 text-xs sm:h-8"
                 />
               </div>
 
@@ -3367,7 +3416,7 @@ export function EvalView({
             </div>
 
             {/* Launcher 3: Mini Mock 20-Q (15 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -3411,7 +3460,7 @@ export function EvalView({
             </div>
 
             {/* Launcher 4: Half Mock 40-Q (30 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-4">
+            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -3462,7 +3511,7 @@ export function EvalView({
               <span>Đang tải dữ liệu đánh giá...</span>
             </div>
           ) : !activeRecord || !displayReport || !strengthWeakness ? (
-            <div className="ui-card space-y-4 p-6">
+            <div className="ui-card space-y-4 p-4 sm:p-6">
               <div className="space-y-1.5">
                 <h2 className="text-base font-semibold text-[var(--text)]">
                   Chưa có bài kiểm tra nào
@@ -3544,22 +3593,22 @@ export function EvalView({
               )}
 
               {/* 4 Monochrome KPI Cards */}
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="ui-card space-y-1.5 p-4">
-                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
                     <span>
                       {isWeaknessRecord
                         ? "Kết quả bài luyện"
                         : "Ước lượng hiện tại"}
                     </span>
-                    <TrendingUp className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                   </div>
-                  <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+                  <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
                     {isWeaknessRecord
                       ? `${activeRecord.totalCorrect}/${activeRecord.totalQuestions}`
                       : activeRecord.estimatedScore}
                   </div>
-                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
                     {isWeaknessRecord
                       ? `${SKILL_LABELS_VI[activeWeakSkill]}${
                           activeRecord.focusSubtopic
@@ -3574,15 +3623,15 @@ export function EvalView({
                   </div>
                 </div>
 
-                <div className="ui-card space-y-1.5 p-4">
-                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
                     <span>Mục tiêu</span>
-                    <Target className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                   </div>
-                  <div className="tabular-nums text-2xl font-bold tracking-tight text-[var(--text)]">
+                  <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
                     {getTargetLabel(activeRecord.targetScore)}
                   </div>
-                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
                     {isWeaknessRecord
                       ? `Chính xác ${getSkillAccuracyPercent(
                           activeRecord.skillScores[activeWeakSkill]
@@ -3593,17 +3642,17 @@ export function EvalView({
                   </div>
                 </div>
 
-                <div className="ui-card space-y-1.5 p-4">
-                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
                     <span>
                       {isWeaknessRecord ? "Kỹ năng luyện tập" : "Mạnh nhất"}
                     </span>
-                    <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                   </div>
-                  <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                  <div className="text-base font-semibold tracking-tight text-[var(--text)] sm:text-lg">
                     {SKILL_LABELS_VI[strengthWeakness.strongest]}
                   </div>
-                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
                     {activeRecord.skillScores[strengthWeakness.strongest].correct}/
                     {activeRecord.skillScores[strengthWeakness.strongest].total}{" "}
                     câu (
@@ -3614,21 +3663,21 @@ export function EvalView({
                   </div>
                 </div>
 
-                <div className="ui-card space-y-1.5 p-4">
-                  <div className="flex items-center justify-between text-xs text-[var(--text-subtle)]">
+                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
                     <span>
                       {isWeaknessRecord
                         ? "Số câu chưa đúng"
                         : "Cần tập trung"}
                     </span>
-                    <AlertCircle className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
                   </div>
-                  <div className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                  <div className="text-base font-semibold tracking-tight text-[var(--text)] sm:text-lg">
                     {isWeaknessRecord
                       ? `${activeRecord.missedItems.length} câu`
                       : SKILL_LABELS_VI[strengthWeakness.weakest]}
                   </div>
-                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
                     {isWeaknessRecord
                       ? "Đã tự động lưu vào Sổ lỗi sai"
                       : `${activeRecord.skillScores[strengthWeakness.weakest].correct}/${activeRecord.skillScores[strengthWeakness.weakest].total} câu (${getSkillAccuracyPercent(activeRecord.skillScores[strengthWeakness.weakest])}%)`}
@@ -3639,7 +3688,7 @@ export function EvalView({
               {/* 4-Skill Bars & Strengths / Weaknesses */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* 4-Skill Monochrome Horizontal Bar Chart */}
-                <div className="ui-card space-y-4 p-5 lg:col-span-5">
+                <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-sm font-semibold text-[var(--text)]">
                       Kết quả 4 kỹ năng
@@ -3679,7 +3728,7 @@ export function EvalView({
                 </div>
 
                 {/* Strengths, Weaknesses & Quick-Jump Actions */}
-                <div className="ui-card space-y-4 p-5 lg:col-span-7">
+                <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-7">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <h2 className="text-sm font-semibold text-[var(--text)]">
                       Phân tích điểm mạnh & yếu
@@ -3800,7 +3849,7 @@ export function EvalView({
               </div>
 
               {/* 4-Week Study Plan Table */}
-              <div className="ui-card space-y-3 p-5">
+              <div className="ui-card space-y-3 p-3.5 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[var(--text)]">
                     Kế hoạch 4 tuần
@@ -3811,7 +3860,7 @@ export function EvalView({
                 </div>
 
                 <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
+                  <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                     <thead>
                       <tr className="border-b border-[var(--border)] text-[var(--text-subtle)]">
                         <th className="py-2 pr-4 font-medium">Tuần</th>
@@ -3862,7 +3911,7 @@ export function EvalView({
 
               {/* Answer Review Section (available for baseline tests & current-session tests) */}
               {activeQuestionBank && (
-                <div className="ui-card p-5">
+                <div className="ui-card p-3.5 sm:p-5">
                   <button
                     type="button"
                     onClick={() => setReviewOpen((prev) => !prev)}
@@ -3941,7 +3990,7 @@ export function EvalView({
               )}
 
               {/* Test History List */}
-              <div className="ui-card space-y-3 p-5">
+              <div className="ui-card space-y-3 p-3.5 sm:p-5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
                     <History

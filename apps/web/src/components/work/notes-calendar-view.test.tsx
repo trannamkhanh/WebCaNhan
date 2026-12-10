@@ -950,4 +950,92 @@ describe("NotesCalendarView v2 upgrades (demo mode)", () => {
       ""
     );
   });
+
+  it("renders mobile segmented pane switcher and toggles notes/calendar panes", () => {
+    render(<NotesCalendarView />);
+
+    const switcher = screen.getByRole("tablist", {
+      name: "Chuyển giữa ghi chú và lịch",
+    });
+    const notesTab = within(switcher).getByRole("tab", { name: /Ghi chú/i });
+    const calendarTab = within(switcher).getByRole("tab", { name: /^Lịch/i });
+    const notesPane = screen.getByTestId("notes-pane");
+    const calendarPane = screen.getByTestId("calendar-pane");
+
+    expect(notesTab.getAttribute("aria-selected")).toBe("true");
+    expect(calendarTab.getAttribute("aria-selected")).toBe("false");
+    expect(notesPane.className).not.toContain("hidden");
+    expect(calendarPane.className).toContain("hidden");
+    expect(calendarPane.className).toContain("xl:block");
+
+    fireEvent.click(calendarTab);
+
+    expect(notesTab.getAttribute("aria-selected")).toBe("false");
+    expect(calendarTab.getAttribute("aria-selected")).toBe("true");
+    expect(notesPane.className).toContain("hidden");
+    expect(notesPane.className).toContain("xl:block");
+    expect(calendarPane.className).not.toContain("hidden");
+  });
+
+  it("auto-syncs mobile pane on deep-link navigationToken and source-note jump", () => {
+    const { rerender } = render(
+      <NotesCalendarView
+        initialSelectedDateMs={new Date(2026, 11, 15, 9, 0, 0).getTime()}
+        navigationToken={1}
+      />
+    );
+
+    const switcher = screen.getByRole("tablist", {
+      name: "Chuyển giữa ghi chú và lịch",
+    });
+    const getNotesTab = () =>
+      within(switcher).getByRole("tab", { name: /Ghi chú/i });
+    const getCalendarTab = () =>
+      within(switcher).getByRole("tab", { name: /^Lịch/i });
+
+    expect(getCalendarTab().getAttribute("aria-selected")).toBe("true");
+    expect(getNotesTab().getAttribute("aria-selected")).toBe("false");
+
+    rerender(
+      <NotesCalendarView
+        initialSelectedNoteId="demo-note-toeic"
+        navigationToken={2}
+      />
+    );
+    expect(getNotesTab().getAttribute("aria-selected")).toBe("true");
+    expect(getCalendarTab().getAttribute("aria-selected")).toBe("false");
+
+    rerender(
+      <NotesCalendarView
+        pendingAction="new-event"
+        navigationToken={3}
+      />
+    );
+    expect(getCalendarTab().getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: "Đóng hộp thoại sự kiện",
+      })
+    );
+
+    rerender(
+      <NotesCalendarView
+        pendingAction="new-note"
+        navigationToken={4}
+      />
+    );
+    expect(getNotesTab().getAttribute("aria-selected")).toBe("true");
+
+    // Switch back to Lịch, select Today (10/12/2026), and jump to source note from a note-linked event
+    fireEvent.click(getCalendarTab());
+    expect(getCalendarTab().getAttribute("aria-selected")).toBe("true");
+
+    const calendarPane = screen.getByTestId("calendar-pane");
+    fireEvent.click(within(calendarPane).getByRole("button", { name: "Hôm nay" }));
+    const sourceJumpButtons = within(calendarPane).getAllByRole("button", {
+      name: "Từ ghi chú",
+    });
+    fireEvent.click(sourceJumpButtons[0]);
+    expect(getNotesTab().getAttribute("aria-selected")).toBe("true");
+  });
 });

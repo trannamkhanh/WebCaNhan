@@ -523,7 +523,7 @@ export const PomodoroWidget = forwardRef<
           isRunning ? " (đang chạy)" : ""
         }`}
         title="Đồng hồ Pomodoro"
-        className="ui-btn-outline h-8 gap-2 px-2.5 text-xs"
+        className="ui-btn-outline h-9 gap-1.5 px-2 text-xs sm:h-8 sm:gap-2 sm:px-2.5"
       >
         <span
           aria-hidden="true"
@@ -538,7 +538,7 @@ export const PomodoroWidget = forwardRef<
       </button>
 
       {!open && completionBanner && (
-        <div className="fixed right-4 left-4 top-14 z-40 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
+        <div className="fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-72">
           {renderCompletionBanner()}
         </div>
       )}
@@ -548,7 +548,7 @@ export const PomodoroWidget = forwardRef<
           role="dialog"
           aria-modal="false"
           aria-label="Đồng hồ Pomodoro"
-          className="ui-card fixed right-4 left-4 top-14 z-40 space-y-3.5 p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+          className="ui-card fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] space-y-3.5 overflow-y-auto p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
         >
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
@@ -617,7 +617,7 @@ export const PomodoroWidget = forwardRef<
             <button
               type="button"
               onClick={toggleRunning}
-              className="ui-btn-primary h-9 flex-1 text-xs"
+              className="ui-btn-primary h-10 flex-1 text-xs sm:h-9"
             >
               {isRunning ? (
                 <>
@@ -635,7 +635,7 @@ export const PomodoroWidget = forwardRef<
             <button
               type="button"
               onClick={handleReset}
-              className="ui-btn-outline h-9 px-3 text-xs"
+              className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
             >
               <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Đặt lại</span>
@@ -647,7 +647,7 @@ export const PomodoroWidget = forwardRef<
               aria-pressed={soundEnabled}
               aria-label={soundEnabled ? "Tắt âm báo" : "Bật âm báo"}
               title={soundEnabled ? "Âm báo đang bật" : "Âm báo đang tắt"}
-              className="ui-btn-outline h-9 w-9 shrink-0 p-0"
+              className="ui-btn-outline h-10 w-10 shrink-0 p-0 sm:h-9 sm:w-9"
             >
               {soundEnabled ? (
                 <Volume2 className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -698,7 +698,7 @@ export const PomodoroWidget = forwardRef<
               onChange={(e) => setLabel(e.target.value)}
               aria-label="Nhãn phiên tập trung"
               placeholder="Nhãn tùy chọn (vd: Ôn Part 5, Viết báo cáo)"
-              className="ui-input h-8 px-2.5 text-xs"
+              className="ui-input h-9 px-2.5 text-xs sm:h-8"
             />
           </div>
 
