@@ -12,6 +12,7 @@ import {
   Loader2,
   Mic,
   Square,
+  SwitchCamera,
   Video,
   X,
 } from "lucide-react";
@@ -26,6 +27,7 @@ import {
 
 type CameraStatus = "idle" | "starting" | "active" | "error";
 type CountdownPreset = 0 | 3 | 5;
+type CameraFacingMode = "user" | "environment";
 
 const COUNTDOWN_OPTIONS: readonly CountdownPreset[] = [0, 3, 5];
 const BLOB_URL_REVOKE_DELAY_MS = 60_000;
@@ -121,6 +123,7 @@ export function WebcamView() {
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [devices, setDevices] = useState<VideoDeviceOption[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
+  const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
   const [lastSavedName, setLastSavedName] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -133,6 +136,7 @@ export function WebcamView() {
   const isRecordingRef = useRef(false);
   const flipHRef = useRef(flipH);
   const flipVRef = useRef(flipV);
+  const preferredFacingModeRef = useRef<CameraFacingMode | null>(null);
   const requestIdRef = useRef(0);
   const recordingSessionIdRef = useRef(0);
   const countdownTimerRef = useRef<number | null>(null);
@@ -322,7 +326,7 @@ export function WebcamView() {
   }, []);
 
   const startCamera = useCallback(
-    async (deviceIdOverride?: string) => {
+    async (deviceIdOverride?: string, facingModeOverride?: CameraFacingMode) => {
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
 
@@ -340,9 +344,13 @@ export function WebcamView() {
       }
 
       const targetDeviceId = deviceIdOverride ?? selectedDeviceId;
+      const targetFacingMode =
+        facingModeOverride ?? preferredFacingModeRef.current;
       const videoConstraint: MediaTrackConstraints | boolean = targetDeviceId
         ? { deviceId: { exact: targetDeviceId } }
-        : true;
+        : targetFacingMode
+          ? { facingMode: { ideal: targetFacingMode } }
+          : true;
 
       statusRef.current = "starting";
       setStatus("starting");
@@ -419,6 +427,7 @@ export function WebcamView() {
 
   const handleDeviceChange = useCallback(
     (nextDeviceId: string) => {
+      preferredFacingModeRef.current = null;
       setSelectedDeviceId(nextDeviceId);
       if (statusRef.current === "active" || statusRef.current === "starting") {
         void startCamera(nextDeviceId);
@@ -426,6 +435,27 @@ export function WebcamView() {
     },
     [startCamera]
   );
+
+  const handleToggleFacingMode = useCallback(() => {
+    if (
+      statusRef.current === "starting" ||
+      countdownTimerRef.current !== null ||
+      isRecordingRef.current ||
+      isPreparingRecordingRef.current
+    ) {
+      return;
+    }
+
+    const nextMode: CameraFacingMode =
+      facingMode === "user" ? "environment" : "user";
+    preferredFacingModeRef.current = nextMode;
+    setFacingMode(nextMode);
+    setSelectedDeviceId("");
+
+    if (statusRef.current === "active") {
+      void startCamera("", nextMode);
+    }
+  }, [facingMode, startCamera]);
 
   const handleCaptureSnapshot = useCallback(() => {
     if (
@@ -670,13 +700,13 @@ export function WebcamView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="ui-card p-3.5 sm:p-5">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <Camera className="h-5 w-5" strokeWidth={1.7} />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-base font-semibold tracking-tight text-[var(--text)]">
                 Webcam
               </h1>
@@ -686,12 +716,12 @@ export function WebcamView() {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
             {isActive ? (
               <button
                 type="button"
                 onClick={stopCamera}
-                className="ui-btn-outline h-9 px-3.5 text-xs"
+                className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
               >
                 <CameraOff className="h-4 w-4" strokeWidth={1.7} />
                 <span>Tắt camera</span>
@@ -703,7 +733,7 @@ export function WebcamView() {
                   void startCamera();
                 }}
                 disabled={isStarting}
-                className="ui-btn-primary h-9 px-3.5 text-xs"
+                className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
               >
                 {isStarting ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -717,7 +747,7 @@ export function WebcamView() {
             <div
               role="group"
               aria-label="Hẹn giờ chụp ảnh"
-              className="inline-flex h-9 items-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5"
+              className="inline-flex h-10 w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5 sm:h-9 sm:w-auto sm:justify-start"
             >
               {COUNTDOWN_OPTIONS.map((seconds) => {
                 const selected = countdownPreset === seconds;
@@ -730,8 +760,8 @@ export function WebcamView() {
                     onClick={() => setCountdownPreset(seconds)}
                     className={
                       selected
-                        ? "h-7.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--text)] transition-colors"
-                        : "h-7.5 rounded-md border border-transparent px-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-45"
+                        ? "h-8 flex-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--text)] transition-colors sm:h-7.5 sm:flex-initial"
+                        : "h-8 flex-1 rounded-md border border-transparent px-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-45 sm:h-7.5 sm:flex-initial"
                     }
                   >
                     {seconds}s
@@ -746,7 +776,7 @@ export function WebcamView() {
               disabled={
                 !isActive || isCountingDown || isRecording || isPreparingRecording
               }
-              className="ui-btn-outline h-9 px-3.5 text-xs"
+              className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
             >
               <Download className="h-4 w-4" strokeWidth={1.7} />
               <span>Chụp ảnh</span>
@@ -756,7 +786,7 @@ export function WebcamView() {
               <button
                 type="button"
                 onClick={stopRecording}
-                className="ui-btn-primary h-9 px-3.5 text-xs"
+                className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
               >
                 <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.7} />
                 <span>Dừng &amp; lưu</span>
@@ -768,7 +798,7 @@ export function WebcamView() {
                   void startRecording();
                 }}
                 disabled={!isActive || isCountingDown || isPreparingRecording}
-                className="ui-btn-outline h-9 px-3.5 text-xs"
+                className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
               >
                 {isPreparingRecording ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -784,7 +814,7 @@ export function WebcamView() {
         </div>
 
         {/* Viewfinder */}
-        <div className="relative mt-4 aspect-video w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]">
+        <div className="relative mt-4 aspect-[3/4] w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] sm:aspect-video">
           <video
             ref={videoRef}
             autoPlay
@@ -879,7 +909,7 @@ export function WebcamView() {
         )}
 
         {/* Controls bar */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-4">
+        <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border)] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -891,8 +921,8 @@ export function WebcamView() {
               }}
               className={
                 flipH
-                  ? "ui-btn-primary h-8 px-3 text-xs"
-                  : "ui-btn-outline h-8 px-3 text-xs"
+                  ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                  : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
               }
             >
               <FlipHorizontal2 className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -909,8 +939,8 @@ export function WebcamView() {
               }}
               className={
                 flipV
-                  ? "ui-btn-primary h-8 px-3 text-xs"
-                  : "ui-btn-outline h-8 px-3 text-xs"
+                  ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                  : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
               }
             >
               <FlipVertical2 className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -919,19 +949,35 @@ export function WebcamView() {
 
             <button
               type="button"
+              aria-pressed={facingMode === "environment"}
+              disabled={
+                isStarting ||
+                isCountingDown ||
+                isRecording ||
+                isPreparingRecording
+              }
+              onClick={handleToggleFacingMode}
+              className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
+            >
+              <SwitchCamera className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span>Đổi camera</span>
+            </button>
+
+            <button
+              type="button"
               aria-pressed={showGrid}
               onClick={() => setShowGrid((prev) => !prev)}
               className={
                 showGrid
-                  ? "ui-btn-primary h-8 px-3 text-xs"
-                  : "ui-btn-outline h-8 px-3 text-xs"
+                  ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                  : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
               }
             >
               <Grid3x3 className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Lưới căn khung</span>
             </button>
 
-            <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)]">
+            <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)] sm:h-8">
               <input
                 type="checkbox"
                 checked={recordWithAudio}
@@ -950,9 +996,9 @@ export function WebcamView() {
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             {devices.length > 1 && (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
                 <label
                   htmlFor="webcam-device-select"
                   className="text-xs font-medium text-[var(--text-muted)]"
@@ -963,7 +1009,7 @@ export function WebcamView() {
                   id="webcam-device-select"
                   value={selectedDeviceId}
                   onChange={(e) => handleDeviceChange(e.target.value)}
-                  className="ui-input h-8 w-auto min-w-[180px] px-2.5 text-xs"
+                  className="ui-input h-9 w-full px-2.5 text-xs sm:h-8 sm:w-auto sm:min-w-[180px]"
                 >
                   {devices.map((device) => (
                     <option key={device.deviceId} value={device.deviceId}>
@@ -975,7 +1021,7 @@ export function WebcamView() {
             )}
 
             {lastSavedName && (
-              <span className="text-xs text-[var(--text-muted)]">
+              <span className="truncate text-xs text-[var(--text-muted)]">
                 Đã lưu {lastSavedName}
               </span>
             )}

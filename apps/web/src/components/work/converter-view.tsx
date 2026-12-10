@@ -314,7 +314,7 @@ function DropzoneField({
         setIsDragging(false);
         handleFiles(e.dataTransfer.files);
       }}
-      className={`rounded-lg border border-dashed px-5 py-7 text-center transition-colors ${
+      className={`rounded-lg border border-dashed px-4 py-6 text-center transition-colors sm:px-6 sm:py-8 ${
         isDragging
           ? "border-[var(--text)] bg-[var(--surface-muted)]"
           : "border-[var(--border-strong)] bg-[var(--surface-muted)]/45"
@@ -346,7 +346,7 @@ function DropzoneField({
           type="button"
           disabled={disabled}
           onClick={() => inputRef.current?.click()}
-          className="ui-btn-outline h-8 px-3.5 text-xs"
+          className="ui-btn-outline h-10 px-4 text-xs sm:h-9"
         >
           <span>{buttonLabel}</span>
         </button>
@@ -1603,14 +1603,14 @@ export function ConverterView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-5">
+      <div className="ui-card p-3.5 sm:p-5">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <ArrowLeftRight className="h-5 w-5" strokeWidth={1.7} />
             </div>
-            <div>
+            <div className="min-w-0">
               <h1 className="text-base font-semibold tracking-tight text-[var(--text)]">
                 Chuyển đổi file
               </h1>
@@ -1629,7 +1629,7 @@ export function ConverterView() {
         <div
           role="tablist"
           aria-label="Công cụ chuyển đổi file"
-          className="mt-4 grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 sm:grid-cols-3 lg:grid-cols-6"
+          className="mt-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:grid sm:grid-cols-3 lg:grid-cols-6"
         >
           {CONVERTER_TABS.map((tab) => {
             const Icon = tab.icon;
@@ -1642,14 +1642,14 @@ export function ConverterView() {
                 aria-selected={selected}
                 disabled={isProcessing}
                 onClick={() => handleTabChange(tab.id)}
-                className={`flex items-center justify-center gap-2 rounded-md px-3 py-2 text-xs font-medium transition-colors ${
+                className={`flex shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-3 py-2 text-xs font-medium transition-colors sm:gap-2 ${
                   selected
                     ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                     : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
                 }`}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                <span className="truncate">{tab.label}</span>
+                <span className="sm:truncate">{tab.label}</span>
               </button>
             );
           })}
@@ -1692,8 +1692,8 @@ export function ConverterView() {
             />
 
             {remoteFile && (
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
-                <div className="min-w-0">
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
+                <div className="min-w-0 flex-1">
                   <p className="truncate text-sm font-medium text-[var(--text)]">
                     {remoteFile.name}
                   </p>
@@ -1709,7 +1709,7 @@ export function ConverterView() {
                     resetMessages();
                   }}
                   aria-label="Bỏ chọn file"
-                  className="ui-btn-ghost h-8 w-8 p-0"
+                  className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                 >
                   <X className="h-4 w-4" strokeWidth={1.7} />
                 </button>
@@ -1727,14 +1727,14 @@ export function ConverterView() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
               {isProcessing && (
                 <button
                   type="button"
                   onClick={() => {
                     remoteAbortRef.current?.abort();
                   }}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>Hủy</span>
@@ -1746,7 +1746,7 @@ export function ConverterView() {
                 onClick={() => {
                   void handleRemoteConvert();
                 }}
-                className="ui-btn-primary h-9 px-4 text-xs"
+                className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
               >
                 {isProcessing ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -1846,11 +1846,11 @@ export function ConverterView() {
                           key={item.id}
                           className="flex items-center justify-between gap-2 py-2"
                         >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="tabular-nums w-5 text-xs text-[var(--text-subtle)]">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <span className="tabular-nums w-5 shrink-0 text-xs text-[var(--text-subtle)]">
                               {idx + 1}.
                             </span>
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-medium text-[var(--text)]">
                                 {item.file.name}
                               </p>
@@ -1860,7 +1860,7 @@ export function ConverterView() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
                               disabled={isProcessing || idx === 0}
@@ -1870,7 +1870,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Đưa ${item.file.name} lên trên`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -1885,7 +1885,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Đưa ${item.file.name} xuống dưới`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -1898,7 +1898,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Xóa ${item.file.name}`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -1909,14 +1909,14 @@ export function ConverterView() {
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                   <button
                     type="button"
                     disabled={isProcessing || queuedImages.length === 0}
                     onClick={() => {
                       void handleConvertImagesToPdf();
                     }}
-                    className="ui-btn-primary h-9 px-4 text-xs"
+                    className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -1941,8 +1941,8 @@ export function ConverterView() {
                 />
 
                 {pdfToImgFile && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
-                    <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-[var(--text)]">
                         {pdfToImgFile.name}
                       </p>
@@ -1958,15 +1958,15 @@ export function ConverterView() {
                         resetMessages();
                       }}
                       aria-label="Bỏ chọn file PDF"
-                      className="ui-btn-ghost h-8 w-8 p-0"
+                      className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                     >
                       <X className="h-4 w-4" strokeWidth={1.7} />
                     </button>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
+                <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-medium text-[var(--text-muted)]">
                       Định dạng ảnh:
                     </span>
@@ -1976,8 +1976,8 @@ export function ConverterView() {
                       onClick={() => setOutputImageMime("image/png")}
                       className={
                         outputImageMime === "image/png"
-                          ? "ui-btn-primary h-8 px-3 text-xs"
-                          : "ui-btn-outline h-8 px-3 text-xs"
+                          ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                          : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
                       }
                     >
                       PNG
@@ -1988,8 +1988,8 @@ export function ConverterView() {
                       onClick={() => setOutputImageMime("image/jpeg")}
                       className={
                         outputImageMime === "image/jpeg"
-                          ? "ui-btn-primary h-8 px-3 text-xs"
-                          : "ui-btn-outline h-8 px-3 text-xs"
+                          ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                          : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
                       }
                     >
                       JPEG
@@ -2002,7 +2002,7 @@ export function ConverterView() {
                     onClick={() => {
                       void handleConvertPdfToImages();
                     }}
-                    className="ui-btn-primary h-9 px-4 text-xs"
+                    className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2103,11 +2103,11 @@ export function ConverterView() {
                           key={item.id}
                           className="flex items-center justify-between gap-2 py-2"
                         >
-                          <div className="flex min-w-0 items-center gap-2.5">
-                            <span className="tabular-nums w-5 text-xs text-[var(--text-subtle)]">
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <span className="tabular-nums w-5 shrink-0 text-xs text-[var(--text-subtle)]">
                               {idx + 1}.
                             </span>
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <p className="truncate text-xs font-medium text-[var(--text)]">
                                 {item.file.name}
                               </p>
@@ -2117,7 +2117,7 @@ export function ConverterView() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1">
                             <button
                               type="button"
                               disabled={isProcessing || idx === 0}
@@ -2127,7 +2127,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Đưa ${item.file.name} lên trên`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <ArrowUp className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -2142,7 +2142,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Đưa ${item.file.name} xuống dưới`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -2155,7 +2155,7 @@ export function ConverterView() {
                                 )
                               }
                               aria-label={`Xóa ${item.file.name}`}
-                              className="ui-btn-ghost h-7 w-7 p-0"
+                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             </button>
@@ -2166,7 +2166,7 @@ export function ConverterView() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                   <span className="text-xs text-[var(--text-muted)]">
                     {queuedPdfs.length < 2
                       ? "Cần ít nhất 2 file PDF để gộp."
@@ -2179,7 +2179,7 @@ export function ConverterView() {
                     onClick={() => {
                       void handleMergePdfs();
                     }}
-                    className="ui-btn-primary h-9 px-4 text-xs"
+                    className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2208,7 +2208,7 @@ export function ConverterView() {
                 {splitPdf && (
                   <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 p-3.5">
                     <div className="flex items-center justify-between gap-3">
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <p className="truncate text-sm font-medium text-[var(--text)]">
                           {splitPdf.file.name}
                         </p>
@@ -2227,7 +2227,7 @@ export function ConverterView() {
                           resetMessages();
                         }}
                         aria-label="Bỏ chọn file tách"
-                        className="ui-btn-ghost h-8 w-8 p-0"
+                        className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                       >
                         <X className="h-4 w-4" strokeWidth={1.7} />
                       </button>
@@ -2253,14 +2253,14 @@ export function ConverterView() {
                   </div>
                 )}
 
-                <div className="flex justify-end">
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                   <button
                     type="button"
                     disabled={isProcessing || !splitPdf}
                     onClick={() => {
                       void handleSplitPdf();
                     }}
-                    className="ui-btn-primary h-9 px-4 text-xs"
+                    className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2333,8 +2333,8 @@ export function ConverterView() {
                 />
 
                 {compressFile && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
-                    <div className="min-w-0">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-[var(--text)]">
                         {compressFile.name}
                       </p>
@@ -2351,7 +2351,7 @@ export function ConverterView() {
                         resetMessages();
                       }}
                       aria-label="Bỏ chọn file nén"
-                      className="ui-btn-ghost h-8 w-8 p-0"
+                      className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                     >
                       <X className="h-4 w-4" strokeWidth={1.7} />
                     </button>
@@ -2402,7 +2402,7 @@ export function ConverterView() {
                 )}
 
                 {compressResult && !isProcessing && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-3">
+                  <div className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                     <div className="space-y-0.5">
                       <p className="tabular-nums text-xs font-medium text-[var(--text)]">
                         {formatBytesVi(compressResult.originalBytes)} →{" "}
@@ -2431,7 +2431,7 @@ export function ConverterView() {
                             `Đã tải xuống: ${compressResult.outFilename}`
                           );
                         }}
-                        className="ui-btn-primary h-8 px-3 text-xs"
+                        className="ui-btn-primary h-9 w-full px-3 text-xs sm:h-8 sm:w-auto"
                       >
                         <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
                         <span>Tải PDF đã nén</span>
@@ -2440,12 +2440,12 @@ export function ConverterView() {
                   </div>
                 )}
 
-                <div className="flex items-center justify-end gap-2">
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                   {isProcessing && (
                     <button
                       type="button"
                       onClick={() => compressAbortRef.current?.abort()}
-                      className="ui-btn-outline h-9 px-3.5 text-xs"
+                      className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                     >
                       <X className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span>Hủy</span>
@@ -2457,7 +2457,7 @@ export function ConverterView() {
                     onClick={() => {
                       void handleCompressPdf();
                     }}
-                    className="ui-btn-primary h-9 px-4 text-xs"
+                    className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                   >
                     {isProcessing ? (
                       <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2483,7 +2483,7 @@ export function ConverterView() {
 
                 {stampPdf && (
                   <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 px-3.5 py-2.5">
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-medium text-[var(--text)]">
                         {stampPdf.file.name}
                       </p>
@@ -2501,7 +2501,7 @@ export function ConverterView() {
                         resetMessages();
                       }}
                       aria-label="Bỏ chọn file đóng dấu"
-                      className="ui-btn-ghost h-8 w-8 p-0"
+                      className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                     >
                       <X className="h-4 w-4" strokeWidth={1.7} />
                     </button>
@@ -2705,14 +2705,14 @@ export function ConverterView() {
                       )}
                     </div>
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                       <button
                         type="button"
                         disabled={isProcessing || !stampPdf}
                         onClick={() => {
                           void handleApplyWatermark();
                         }}
-                        className="ui-btn-primary h-9 px-4 text-xs"
+                        className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                       >
                         {isProcessing ? (
                           <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2845,14 +2845,14 @@ export function ConverterView() {
                       </div>
                     )}
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
                       <button
                         type="button"
                         disabled={isProcessing || !stampPdf || !signaturePngBytes}
                         onClick={() => {
                           void handleApplySignature();
                         }}
-                        className="ui-btn-primary h-9 px-4 text-xs"
+                        className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
                       >
                         {isProcessing ? (
                           <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -2898,7 +2898,7 @@ export function ConverterView() {
             {ocrPdfFile && (
               <div className="space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 p-3.5">
                 <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
+                  <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-[var(--text)]">
                       {ocrPdfFile.file.name}
                     </p>
@@ -2917,7 +2917,7 @@ export function ConverterView() {
                       resetMessages();
                     }}
                     aria-label="Bỏ chọn file PDF trích chữ"
-                    className="ui-btn-ghost h-8 w-8 p-0"
+                    className="ui-btn-ghost h-8 w-8 shrink-0 p-0"
                   >
                     <X className="h-4 w-4" strokeWidth={1.7} />
                   </button>
@@ -2976,11 +2976,11 @@ export function ConverterView() {
                       key={item.id}
                       className="flex items-center justify-between gap-2 py-2"
                     >
-                      <div className="flex min-w-0 items-center gap-2.5">
-                        <span className="tabular-nums w-5 text-xs text-[var(--text-subtle)]">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="tabular-nums w-5 shrink-0 text-xs text-[var(--text-subtle)]">
                           {idx + 1}.
                         </span>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p className="truncate text-xs font-medium text-[var(--text)]">
                             {item.file.name}
                           </p>
@@ -3001,7 +3001,7 @@ export function ConverterView() {
                           setOcrImages(nextImages);
                         }}
                         aria-label={`Xóa ${item.file.name}`}
-                        className="ui-btn-ghost h-7 w-7 p-0"
+                        className="ui-btn-ghost h-8 w-8 shrink-0 p-0 sm:h-7 sm:w-7"
                       >
                         <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                       </button>
@@ -3022,14 +3022,14 @@ export function ConverterView() {
               </div>
             )}
 
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
               {isProcessing && (
                 <button
                   type="button"
                   onClick={() => {
                     ocrAbortRef.current?.abort();
                   }}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-10 w-full px-3.5 text-xs sm:h-9 sm:w-auto"
                 >
                   <X className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>Hủy</span>
@@ -3045,7 +3045,7 @@ export function ConverterView() {
                 onClick={() => {
                   void handleRunOcr();
                 }}
-                className="ui-btn-primary h-9 px-4 text-xs"
+                className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
               >
                 {isProcessing ? (
                   <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
@@ -3091,14 +3091,14 @@ export function ConverterView() {
                   className="ui-input min-h-[220px] resize-y p-3 text-sm leading-relaxed"
                 />
 
-                <div className="flex flex-wrap items-center justify-end gap-2">
+                <div className="flex flex-wrap items-center gap-2 sm:justify-end">
                   <button
                     type="button"
                     disabled={!ocrText.trim()}
                     onClick={() => {
                       void handleCopyOcrText();
                     }}
-                    className="ui-btn-outline h-8 px-3 text-xs"
+                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                   >
                     {ocrCopied ? (
                       <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -3114,7 +3114,7 @@ export function ConverterView() {
                     onClick={() => {
                       void handleSaveOcrAsNote();
                     }}
-                    className="ui-btn-outline h-8 px-3 text-xs"
+                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                   >
                     {isSavingOcrNote ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.7} />
@@ -3130,7 +3130,7 @@ export function ConverterView() {
                     type="button"
                     disabled={!ocrText.trim()}
                     onClick={handleDownloadOcrTxt}
-                    className="ui-btn-outline h-8 px-3 text-xs"
+                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
                     <span>Tải .txt</span>
@@ -3142,7 +3142,7 @@ export function ConverterView() {
                     onClick={() => {
                       void handleDownloadOcrDocx();
                     }}
-                    className="ui-btn-primary h-8 px-3 text-xs"
+                    className="ui-btn-primary h-9 px-3 text-xs sm:h-8"
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
                     <span>Tải .docx</span>
