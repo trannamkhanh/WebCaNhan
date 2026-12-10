@@ -129,6 +129,8 @@ export function WebcamView() {
   const recorderControllerRef = useRef<FlippedRecorderController | null>(null);
   const mountedRef = useRef(true);
   const statusRef = useRef<CameraStatus>("idle");
+  const isPreparingRecordingRef = useRef(false);
+  const isRecordingRef = useRef(false);
   const flipHRef = useRef(flipH);
   const flipVRef = useRef(flipV);
   const requestIdRef = useRef(0);
@@ -172,6 +174,20 @@ export function WebcamView() {
     }
   }, []);
 
+  const setPreparingRecordingState = useCallback((preparing: boolean) => {
+    isPreparingRecordingRef.current = preparing;
+    if (mountedRef.current) {
+      setIsPreparingRecording(preparing);
+    }
+  }, []);
+
+  const setRecordingState = useCallback((recording: boolean) => {
+    isRecordingRef.current = recording;
+    if (mountedRef.current) {
+      setIsRecording(recording);
+    }
+  }, []);
+
   const abortActiveRecording = useCallback(() => {
     recordingSessionIdRef.current += 1;
     clearRecordingTimer();
@@ -185,6 +201,8 @@ export function WebcamView() {
     stopMediaStream(audioStreamRef.current);
     audioStreamRef.current = null;
 
+    isPreparingRecordingRef.current = false;
+    isRecordingRef.current = false;
     if (mountedRef.current) {
       setIsPreparingRecording(false);
       setIsRecording(false);
@@ -414,8 +432,8 @@ export function WebcamView() {
       statusRef.current !== "active" ||
       !videoRef.current ||
       countdownTimerRef.current !== null ||
-      isRecording ||
-      isPreparingRecording
+      isRecordingRef.current ||
+      isPreparingRecordingRef.current
     ) {
       return;
     }
@@ -453,8 +471,6 @@ export function WebcamView() {
     abortActiveCountdown,
     captureAndDownloadSnapshot,
     countdownPreset,
-    isPreparingRecording,
-    isRecording,
   ]);
 
   const stopRecording = useCallback(() => {
@@ -467,8 +483,8 @@ export function WebcamView() {
       !mountedRef.current ||
       statusRef.current !== "active" ||
       !videoRef.current ||
-      isRecording ||
-      isPreparingRecording ||
+      isRecordingRef.current ||
+      isPreparingRecordingRef.current ||
       recorderControllerRef.current !== null
     ) {
       return;
@@ -488,7 +504,7 @@ export function WebcamView() {
         return;
       }
 
-      setIsPreparingRecording(true);
+      setPreparingRecordingState(true);
       try {
         const acquiredAudioStream = await navigator.mediaDevices.getUserMedia({
           audio: true,
@@ -504,22 +520,19 @@ export function WebcamView() {
           !videoRef.current
         ) {
           stopMediaStream(acquiredAudioStream);
-          if (mountedRef.current) {
-            setIsPreparingRecording(false);
+          if (sessionId === recordingSessionIdRef.current) {
+            setPreparingRecordingState(false);
           }
           return;
         }
 
         audioStream = acquiredAudioStream;
       } catch (err) {
-        if (!mountedRef.current) {
+        if (!mountedRef.current || sessionId !== recordingSessionIdRef.current) {
           return;
         }
-        setIsPreparingRecording(false);
-        if (
-          sessionId === recordingSessionIdRef.current &&
-          cameraRequestId === requestIdRef.current
-        ) {
+        setPreparingRecordingState(false);
+        if (cameraRequestId === requestIdRef.current) {
           setRecordingError(getMicrophoneErrorMessage(err));
         }
         return;
@@ -535,8 +548,8 @@ export function WebcamView() {
       !activeVideo
     ) {
       stopMediaStream(audioStream);
-      if (mountedRef.current) {
-        setIsPreparingRecording(false);
+      if (sessionId === recordingSessionIdRef.current) {
+        setPreparingRecordingState(false);
       }
       return;
     }
@@ -558,8 +571,8 @@ export function WebcamView() {
           return;
         }
 
-        setIsPreparingRecording(false);
-        setIsRecording(false);
+        setPreparingRecordingState(false);
+        setRecordingState(false);
         setRecordingSeconds(0);
 
         const fileName = formatVideoFileName();
@@ -577,8 +590,8 @@ export function WebcamView() {
           return;
         }
 
-        setIsPreparingRecording(false);
-        setIsRecording(false);
+        setPreparingRecordingState(false);
+        setRecordingState(false);
         setRecordingSeconds(0);
         setRecordingError(message);
       },
@@ -592,8 +605,8 @@ export function WebcamView() {
     }
 
     recorderControllerRef.current = controller;
-    setIsPreparingRecording(false);
-    setIsRecording(true);
+    setPreparingRecordingState(false);
+    setRecordingState(true);
     setRecordingSeconds(0);
     recordingStartedAtRef.current = Date.now();
 
@@ -615,10 +628,10 @@ export function WebcamView() {
   }, [
     abortActiveCountdown,
     clearRecordingTimer,
-    isPreparingRecording,
-    isRecording,
     recordWithAudio,
     scheduleBlobDownloadAndRevoke,
+    setPreparingRecordingState,
+    setRecordingState,
     stopRecording,
   ]);
 

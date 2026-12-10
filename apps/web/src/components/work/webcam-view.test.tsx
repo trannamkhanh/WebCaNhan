@@ -783,33 +783,42 @@ describe("WebcamView countdown and flipped webm recording", () => {
     ]);
 
     const cam1 = createMockStream(1, "cam-1");
-    const mic1Track = { kind: "audio", stop: vi.fn() };
-    const mic1 = {
-      getTracks: () => [mic1Track],
-      getAudioTracks: () => [mic1Track],
-    } as unknown as MediaStream;
-
     const cam2 = createMockStream(1, "cam-2");
-    const mic2Track = { kind: "audio", stop: vi.fn() };
-    const mic2 = {
-      getTracks: () => [mic2Track],
-      getAudioTracks: () => [mic2Track],
-    } as unknown as MediaStream;
-
     const cam3 = createMockStream(1, "cam-1");
-    const mic3Track = { kind: "audio", stop: vi.fn() };
-    const mic3 = {
-      getTracks: () => [mic3Track],
-      getAudioTracks: () => [mic3Track],
-    } as unknown as MediaStream;
 
-    getUserMediaMock
-      .mockResolvedValueOnce(cam1.stream)
-      .mockResolvedValueOnce(mic1)
-      .mockResolvedValueOnce(cam2.stream)
-      .mockResolvedValueOnce(mic2)
-      .mockResolvedValueOnce(cam3.stream)
-      .mockResolvedValueOnce(mic3);
+    const createAudioMock = () => {
+      const track = { kind: "audio", stop: vi.fn() };
+      const stream = {
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      } as unknown as MediaStream;
+      return { track, stream };
+    };
+
+    const mic1 = createAudioMock();
+    const mic2 = createAudioMock();
+    const mic3 = createAudioMock();
+    const mic4 = createAudioMock();
+
+    const videoQueue = [cam1.stream, cam2.stream, cam3.stream];
+    const audioQueue = [mic1.stream, mic2.stream, mic3.stream, mic4.stream];
+
+    getUserMediaMock.mockImplementation(
+      async (constraints?: MediaStreamConstraints) => {
+        if (constraints?.audio) {
+          const nextAudio = audioQueue.shift();
+          if (!nextAudio) {
+            throw new Error("Unexpected audio getUserMedia call");
+          }
+          return nextAudio;
+        }
+        const nextVideo = videoQueue.shift();
+        if (!nextVideo) {
+          throw new Error("Unexpected video getUserMedia call");
+        }
+        return nextVideo;
+      }
+    );
 
     const { container, unmount } = render(<WebcamView />);
     await act(async () => {
@@ -824,9 +833,11 @@ describe("WebcamView countdown and flipped webm recording", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
     });
+    expect(env.recorders[0].stream.getAudioTracks()).toEqual([mic1.track]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Dừng & lưu/i }));
     });
+    expect(mic1.track.stop).toHaveBeenCalledTimes(1);
     expect(env.downloadClicks).toHaveLength(1);
     expect(env.revokeObjectUrlMock).not.toHaveBeenCalled();
 
@@ -834,6 +845,8 @@ describe("WebcamView countdown and flipped webm recording", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
     });
+    expect(env.recorders[1].stream.getAudioTracks()).toEqual([mic2.track]);
+    expect(mic2.track.stop).not.toHaveBeenCalled();
     expect(env.activeRafIds.size).toBeGreaterThan(0);
 
     await act(async () => {
@@ -843,7 +856,8 @@ describe("WebcamView countdown and flipped webm recording", () => {
     });
 
     expect(cam1.tracks[0].stop).toHaveBeenCalledTimes(1);
-    expect(mic1Track.stop).toHaveBeenCalledTimes(1);
+    expect(mic2.track.stop).toHaveBeenCalledTimes(1);
+    expect(env.canvasTracks[1].stop).toHaveBeenCalledTimes(1);
     expect(env.revokeObjectUrlMock).toHaveBeenCalledWith("blob:mock-video-1");
     expect(env.activeRafIds.size).toBe(0);
     expect(env.downloadClicks).toHaveLength(1);
@@ -854,10 +868,13 @@ describe("WebcamView countdown and flipped webm recording", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
     });
+    expect(env.recorders[2].stream.getAudioTracks()).toEqual([mic3.track]);
+    expect(mic3.track.stop).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
 
     expect(cam2.tracks[0].stop).toHaveBeenCalledTimes(1);
-    expect(mic2Track.stop).toHaveBeenCalledTimes(1);
+    expect(mic3.track.stop).toHaveBeenCalledTimes(1);
+    expect(env.canvasTracks[2].stop).toHaveBeenCalledTimes(1);
     expect(env.activeRafIds.size).toBe(0);
     expect(env.downloadClicks).toHaveLength(1);
     expect(env.createdCanvases[env.createdCanvases.length - 1].width).toBe(0);
@@ -870,12 +887,165 @@ describe("WebcamView countdown and flipped webm recording", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
     });
+    expect(env.recorders[3].stream.getAudioTracks()).toEqual([mic4.track]);
+    expect(mic4.track.stop).not.toHaveBeenCalled();
     unmount();
 
     expect(cam3.tracks[0].stop).toHaveBeenCalledTimes(1);
-    expect(mic3Track.stop).toHaveBeenCalledTimes(1);
+    expect(mic4.track.stop).toHaveBeenCalledTimes(1);
+    expect(env.canvasTracks[3].stop).toHaveBeenCalledTimes(1);
     expect(env.activeRafIds.size).toBe(0);
     expect(env.downloadClicks).toHaveLength(1);
+    expect(videoQueue).toHaveLength(0);
+    expect(audioQueue).toHaveLength(0);
+  });
+
+  it("ignores stale mic permission settlement for newer attempts and deduplicates rapid double-clicks", async () => {
+    const env = setupBrowserRecordingMocks();
+    const cam1 = createMockStream(1, "cam-1");
+    const cam2 = createMockStream(1, "cam-1");
+    const cam3 = createMockStream(1, "cam-1");
+    const videoQueue = [cam1.stream, cam2.stream, cam3.stream];
+
+    type DeferredAudio = {
+      promise: Promise<MediaStream>;
+      resolve: (stream: MediaStream) => void;
+      reject: (err: unknown) => void;
+    };
+    const createDeferredAudio = (): DeferredAudio => {
+      let resolve!: (stream: MediaStream) => void;
+      let reject!: (err: unknown) => void;
+      const promise = new Promise<MediaStream>((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    };
+
+    const micAttempt1 = createDeferredAudio();
+    const micAttempt2 = createDeferredAudio();
+    const micAttempt3 = createDeferredAudio();
+    const micAttempt4 = createDeferredAudio();
+    const audioQueue = [
+      micAttempt1.promise,
+      micAttempt2.promise,
+      micAttempt3.promise,
+      micAttempt4.promise,
+    ];
+
+    getUserMediaMock.mockImplementation((constraints?: MediaStreamConstraints) => {
+      if (constraints?.audio) {
+        const nextAudio = audioQueue.shift();
+        if (!nextAudio) {
+          throw new Error("Unexpected audio getUserMedia call");
+        }
+        return nextAudio;
+      }
+      const nextVideo = videoQueue.shift();
+      if (!nextVideo) {
+        throw new Error("Unexpected video getUserMedia call");
+      }
+      return Promise.resolve(nextVideo);
+    });
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Thu âm micro/i })
+    );
+
+    // Double-click Quay video synchronously before re-render -> only 1 mic request!
+    const recordBtn = screen.getByRole("button", { name: /Quay video/i });
+    act(() => {
+      fireEvent.click(recordBtn);
+      fireEvent.click(recordBtn);
+    });
+
+    const audioCallsAfterDoubleClick = getUserMediaMock.mock.calls.filter(
+      (call) => Boolean(call[0]?.audio)
+    );
+    expect(audioCallsAfterDoubleClick).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Đang chuẩn bị/i })).toBeTruthy();
+
+    // Abort attempt 1 via Tắt camera, restart camera, and start attempt 2
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+    fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    expect(
+      (screen.getByRole("button", { name: /Đang chuẩn bị/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+
+    // Settle stale attempt 1 (resolve) while attempt 2 is pending -> must NOT clear preparing state!
+    const staleAudioTrack1 = { kind: "audio", stop: vi.fn() };
+    await act(async () => {
+      micAttempt1.resolve({
+        getTracks: () => [staleAudioTrack1],
+        getAudioTracks: () => [staleAudioTrack1],
+      } as unknown as MediaStream);
+      await micAttempt1.promise;
+    });
+
+    expect(staleAudioTrack1.stop).toHaveBeenCalledTimes(1);
+    expect(
+      (screen.getByRole("button", { name: /Đang chuẩn bị/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    expect(env.recorders).toHaveLength(0);
+
+    // Resolve attempt 2 -> recording 1 starts cleanly
+    const activeTrack2 = { kind: "audio", stop: vi.fn() };
+    await act(async () => {
+      micAttempt2.resolve({
+        getTracks: () => [activeTrack2],
+        getAudioTracks: () => [activeTrack2],
+      } as unknown as MediaStream);
+      await micAttempt2.promise;
+    });
+    expect(screen.getByText("00:00 / 05:00")).toBeTruthy();
+    expect(env.recorders).toHaveLength(1);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dừng & lưu/i }));
+    });
+
+    // Attempt 3 pending -> Tắt camera -> restart -> attempt 4 pending -> stale attempt 3 rejects
+    fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+    fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+
+    await act(async () => {
+      micAttempt3.reject(new DOMException("Denied", "NotAllowedError"));
+      await micAttempt3.promise.catch(() => {});
+    });
+
+    expect(
+      (screen.getByRole("button", { name: /Đang chuẩn bị/i }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    // Resolve attempt 4 -> recording 2 starts cleanly
+    const activeTrack4 = { kind: "audio", stop: vi.fn() };
+    await act(async () => {
+      micAttempt4.resolve({
+        getTracks: () => [activeTrack4],
+        getAudioTracks: () => [activeTrack4],
+      } as unknown as MediaStream);
+      await micAttempt4.promise;
+    });
+    expect(screen.getByText("00:00 / 05:00")).toBeTruthy();
+    expect(env.recorders).toHaveLength(2);
   });
 
   it("auto-stops recording gracefully at MAX_RECORDING_SECONDS (300s) and downloads webm clip", async () => {
