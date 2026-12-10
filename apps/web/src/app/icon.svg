@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32" fill="none">
+  <style>
+    .bg { fill: #09090B; stroke: #27272A; }
+    .fg { fill: #FAFAFA; }
+    .dot { fill: #60A5FA; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #FAFAFA; stroke: #E4E4E7; }
+      .fg { fill: #09090B; }
+      .dot { fill: #2563EB; }
+    }
+  </style>
+  <rect class="bg" x="0.75" y="0.75" width="30.5" height="30.5" rx="8.25" stroke-width="0.75"/>
+  <path class="fg" d="M5.9 10.2 C5.9 9.85 6.15 9.6 6.5 9.6 H8.9 C9.25 9.6 9.5 9.85 9.5 10.2 V11.8 C10.6 10.35 12.25 9.5 14.25 9.5 C17.65 9.5 19.8 11.75 19.8 15.35 V21.9 C19.8 22.25 19.55 22.5 19.2 22.5 H16.6 C16.25 22.5 16.0 22.25 16.0 21.9 V15.75 C16.0 13.75 14.95 12.65 13.2 12.65 C11.25 12.65 9.7 14.0 9.7 16.15 V21.9 C9.7 22.25 9.45 22.5 9.1 22.5 H6.5 C6.15 22.5 5.9 22.25 5.9 21.9 Z"/>
+  <circle class="dot" cx="23.9" cy="20.45" r="2.2"/>
+</svg>
