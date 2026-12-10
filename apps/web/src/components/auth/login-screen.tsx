@@ -1,8 +1,12 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowRight,
+  Check,
+  Copy,
+  ExternalLink,
   Loader2,
   LogOut,
   Moon,
@@ -12,6 +16,7 @@ import {
 } from "lucide-react";
 import { useTheme } from "@/components/layout/theme-provider";
 import { ParticleCanvas } from "@/components/ui/particle-canvas";
+import { buildAndroidExternalBrowserUrl } from "@/lib/auth/browser-env";
 import { useAuth } from "./auth-provider";
 
 function GoogleGlyph() {
@@ -52,25 +57,89 @@ export function LoginScreen() {
     user,
     errorMessage,
     signInWithGoogle,
+    signInWithGoogleRedirect,
     signOutUser,
     enterDemoPreview,
+    inAppBrowserName,
+    mobilePlatform,
   } = useAuth();
-  const [submitting, setSubmitting] = useState(false);
+  const [submittingMode, setSubmittingMode] = useState<
+    "popup" | "redirect" | null
+  >(null);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [clipboardFallbackUrl, setClipboardFallbackUrl] = useState<
+    string | null
+  >(null);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const submitting = submittingMode !== null;
 
   const handleGoogleSignIn = async () => {
-    setSubmitting(true);
+    setSubmittingMode("popup");
     try {
       await signInWithGoogle();
     } finally {
-      setSubmitting(false);
+      setSubmittingMode(null);
     }
   };
 
+  const handleGoogleRedirectSignIn = async () => {
+    if (!signInWithGoogleRedirect) return;
+    setSubmittingMode("redirect");
+    try {
+      await signInWithGoogleRedirect();
+    } finally {
+      setSubmittingMode(null);
+    }
+  };
+
+  const handleCopyUrl = async () => {
+    const currentUrl =
+      typeof window !== "undefined" ? window.location.href : "";
+    if (!currentUrl) return;
+
+    try {
+      if (navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(currentUrl);
+        setClipboardFallbackUrl(null);
+        setCopiedUrl(true);
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+        }
+        copyTimerRef.current = window.setTimeout(() => {
+          setCopiedUrl(false);
+          copyTimerRef.current = null;
+        }, 2000);
+        return;
+      }
+    } catch {
+      // Fall back to inline copyable field when Clipboard API is restricted.
+    }
+
+    setCopiedUrl(false);
+    setClipboardFallbackUrl(currentUrl);
+  };
+
+  const currentUrl = typeof window !== "undefined" ? window.location.href : "";
+  const androidExternalBrowserUrl =
+    inAppBrowserName && mobilePlatform === "android"
+      ? buildAndroidExternalBrowserUrl(currentUrl)
+      : null;
+
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[var(--bg)] px-4 py-10 text-[var(--text)]">
+    <div className="relative flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg)] px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[var(--text)]">
       <ParticleCanvas intensity="full" />
 
-      <div className="fixed right-4 top-4 z-20 sm:right-6 sm:top-6">
+      <div className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-20 sm:right-6 sm:top-6">
         <button
           type="button"
           onClick={toggleTheme}
@@ -80,7 +149,7 @@ export function LoginScreen() {
               : "Chuyển sang giao diện tối"
           }
           title={theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}
-          className="ui-btn-outline h-9 w-9 p-0"
+          className="ui-btn-outline h-10 w-10 p-0 sm:h-9 sm:w-9"
         >
           {theme === "dark" ? (
             <Sun className="h-4 w-4" strokeWidth={1.7} />
@@ -142,7 +211,7 @@ export function LoginScreen() {
               <button
                 type="button"
                 onClick={enterDemoPreview}
-                className="ui-btn-primary h-10 w-full px-4 text-sm"
+                className="ui-btn-primary h-11 w-full px-4 text-sm"
               >
                 <span>Xem thử giao diện</span>
                 <ArrowRight className="h-4 w-4" strokeWidth={1.7} />
@@ -189,7 +258,7 @@ export function LoginScreen() {
                 onClick={() => {
                   void signOutUser();
                 }}
-                className="ui-btn-outline h-10 w-full px-4 text-sm"
+                className="ui-btn-outline h-11 w-full px-4 text-sm"
               >
                 <LogOut className="h-4 w-4" strokeWidth={1.7} />
                 <span>Đăng xuất</span>
@@ -209,6 +278,96 @@ export function LoginScreen() {
                 </p>
               </div>
 
+              {inAppBrowserName && (
+                <div
+                  role="alert"
+                  className="space-y-3 rounded-lg border p-3.5"
+                  style={{
+                    backgroundColor: "var(--status-warn-bg)",
+                    borderColor: "var(--status-warn-border)",
+                  }}
+                >
+                  <div className="flex items-start gap-3">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      style={{ color: "var(--status-warn)" }}
+                      strokeWidth={1.7}
+                    />
+                    <div className="min-w-0 space-y-1 text-xs leading-relaxed">
+                      <p
+                        className="font-semibold"
+                        style={{ color: "var(--status-warn)" }}
+                      >
+                        Đang mở trong {inAppBrowserName}
+                      </p>
+                      <p className="text-[var(--text-muted)]">
+                        Ứng dụng này không hỗ trợ đăng nhập Google trực tiếp.
+                        Hãy sao chép đường dẫn và mở bằng Safari hoặc Chrome.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleCopyUrl();
+                      }}
+                      className="ui-btn-outline h-11 w-full px-3.5 text-xs"
+                    >
+                      {copiedUrl ? (
+                        <>
+                          <Check
+                            className="h-3.5 w-3.5 shrink-0"
+                            strokeWidth={1.7}
+                          />
+                          <span>Đã sao chép đường dẫn</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy
+                            className="h-3.5 w-3.5 shrink-0"
+                            strokeWidth={1.7}
+                          />
+                          <span>Sao chép đường dẫn</span>
+                        </>
+                      )}
+                    </button>
+
+                    {androidExternalBrowserUrl && (
+                      <a
+                        href={androidExternalBrowserUrl}
+                        className="ui-btn-outline h-11 w-full px-3.5 text-xs"
+                      >
+                        <ExternalLink
+                          className="h-3.5 w-3.5 shrink-0"
+                          strokeWidth={1.7}
+                        />
+                        <span>Mở bằng trình duyệt ngoài</span>
+                      </a>
+                    )}
+                  </div>
+
+                  {clipboardFallbackUrl && (
+                    <div className="space-y-1.5">
+                      <p className="text-[11px] leading-relaxed text-[var(--text-muted)]">
+                        Trình duyệt không hỗ trợ sao chép tự động. Hãy chạm vào
+                        ô bên dưới để chọn và sao chép đường dẫn:
+                      </p>
+                      <input
+                        type="text"
+                        readOnly
+                        value={clipboardFallbackUrl}
+                        aria-label="Đường dẫn trang web"
+                        onFocus={(e) => e.currentTarget.select()}
+                        onClick={(e) => e.currentTarget.select()}
+                        className="ui-input h-10 px-2.5 font-mono text-[11px]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {errorMessage && (
                 <div
                   role="alert"
@@ -223,29 +382,54 @@ export function LoginScreen() {
                 </div>
               )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  void handleGoogleSignIn();
-                }}
-                disabled={submitting}
-                className="ui-btn-primary h-10 w-full px-4 text-sm"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2
-                      className="h-4 w-4 animate-spin"
-                      strokeWidth={1.7}
-                    />
-                    <span>Đang mở đăng nhập...</span>
-                  </>
-                ) : (
-                  <>
-                    <GoogleGlyph />
-                    <span>Tiếp tục với Google</span>
-                  </>
+              <div className="space-y-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleGoogleSignIn();
+                  }}
+                  disabled={submitting}
+                  className="ui-btn-primary h-11 w-full px-4 text-sm"
+                >
+                  {submittingMode === "popup" ? (
+                    <>
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                      <span>Đang mở đăng nhập...</span>
+                    </>
+                  ) : (
+                    <>
+                      <GoogleGlyph />
+                      <span>Tiếp tục với Google</span>
+                    </>
+                  )}
+                </button>
+
+                {signInWithGoogleRedirect && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleGoogleRedirectSignIn();
+                    }}
+                    disabled={submitting}
+                    className="ui-btn-outline h-10 w-full px-4 text-xs"
+                  >
+                    {submittingMode === "redirect" ? (
+                      <>
+                        <Loader2
+                          className="h-3.5 w-3.5 animate-spin"
+                          strokeWidth={1.7}
+                        />
+                        <span>Hoặc đăng nhập chuyển trang</span>
+                      </>
+                    ) : (
+                      <span>Hoặc đăng nhập chuyển trang</span>
+                    )}
+                  </button>
                 )}
-              </button>
+              </div>
 
               <p className="text-xs leading-relaxed text-[var(--text-subtle)]">
                 Chỉ những tài khoản Gmail được chủ không gian cấp quyền mới có
