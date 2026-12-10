@@ -144,7 +144,8 @@ export function stepParticle(
 function createParticles(
   width: number,
   height: number,
-  intensity: "full" | "subtle"
+  intensity: "full" | "subtle",
+  isTouchCompact = false
 ): ParticleState[] {
   const area = width * height;
   const baseCount =
@@ -153,7 +154,11 @@ function createParticles(
       : Math.round(area / 14500);
   const minCount = intensity === "full" ? 70 : 55;
   const maxCount = intensity === "full" ? 140 : 115;
-  const count = Math.max(minCount, Math.min(maxCount, baseCount));
+  const count = isTouchCompact
+    ? intensity === "full"
+      ? 28
+      : 20
+    : Math.max(minCount, Math.min(maxCount, baseCount));
 
   const particles: ParticleState[] = [];
   for (let i = 0; i < count; i += 1) {
@@ -212,9 +217,14 @@ export function ParticleCanvas({
     const motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
     let reducedMotion = motionQuery.matches;
 
+    const computeTouchCompact = (viewportWidth: number) =>
+      (window.matchMedia?.("(pointer: coarse)")?.matches ?? false) ||
+      viewportWidth < 768;
+
     let width = window.innerWidth;
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
+    let isTouchCompact = computeTouchCompact(width);
 
     const resize = () => {
       width = window.innerWidth;
@@ -228,7 +238,8 @@ export function ParticleCanvas({
     };
 
     resize();
-    let particles = createParticles(width, height, intensity);
+    isTouchCompact = computeTouchCompact(width);
+    let particles = createParticles(width, height, intensity, isTouchCompact);
     const cursor: CursorState = {
       x: -9999,
       y: -9999,
@@ -317,6 +328,7 @@ export function ParticleCanvas({
 
     const tick = () => {
       rafRunning = false;
+      if (isTouchCompact) return;
       const bounds = { width, height };
       let maxSpeed = 0;
 
@@ -344,6 +356,7 @@ export function ParticleCanvas({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (isTouchCompact) return;
       if (typeof e.clientX !== "number" || typeof e.clientY !== "number") {
         scheduleNextFrame();
         return;
@@ -359,6 +372,7 @@ export function ParticleCanvas({
     };
 
     const onPointerLeave = () => {
+      if (isTouchCompact) return;
       cursor.active = false;
       cursor.vx = 0;
       cursor.vy = 0;
@@ -367,15 +381,29 @@ export function ParticleCanvas({
 
     const onResize = () => {
       resize();
-      particles = createParticles(width, height, intensity);
+      const prevTouchCompact = isTouchCompact;
+      isTouchCompact = computeTouchCompact(width);
+      particles = createParticles(width, height, intensity, isTouchCompact);
+      if (isTouchCompact) {
+        window.cancelAnimationFrame(rafId);
+        rafRunning = false;
+        cursor.active = false;
+        cursor.vx = 0;
+        cursor.vy = 0;
+        drawFrame();
+        return;
+      }
       drawFrame();
+      if (prevTouchCompact && !reducedMotion) {
+        scheduleNextFrame();
+      }
     };
 
     const onMotionChange = (e: MediaQueryListEvent) => {
       reducedMotion = e.matches;
       window.cancelAnimationFrame(rafId);
       rafRunning = false;
-      if (reducedMotion) {
+      if (reducedMotion || isTouchCompact) {
         drawFrame();
       } else {
         scheduleNextFrame();
@@ -388,7 +416,7 @@ export function ParticleCanvas({
     window.addEventListener("resize", onResize);
     motionQuery.addEventListener("change", onMotionChange);
 
-    if (reducedMotion) {
+    if (reducedMotion || isTouchCompact) {
       drawFrame();
     } else {
       scheduleNextFrame();
