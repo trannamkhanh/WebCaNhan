@@ -17,6 +17,27 @@ export type DiagnosticSkill =
 
 export type ReminderMinutes = 0 | 5 | 10 | 15 | 30 | null;
 
+export type RecurrenceFrequency = "daily" | "weekly" | "weekdays" | "monthly";
+
+export interface EventRecurrence {
+  freq: RecurrenceFrequency;
+  interval: number;
+  byWeekday?: number[];
+  byMonthDay?: number;
+  until?: number | null;
+}
+
+export type PomodoroCategory = "work" | "toeic";
+
+export interface PomodoroSessionDoc {
+  id: string;
+  category: PomodoroCategory;
+  label: string;
+  durationMinutes: number;
+  completedAt: number;
+  dayKey: string;
+}
+
 export interface UserProfile {
   uid: string;
   email: string;
@@ -48,6 +69,8 @@ export interface ParsedScheduleLine {
   timeLabel: string;
   startAt: Date;
   muted: boolean;
+  recurrence?: EventRecurrence | null;
+  completed?: boolean;
 }
 
 export interface CalendarEventDoc {
@@ -62,6 +85,8 @@ export interface CalendarEventDoc {
   sourceNoteId: string | null;
   sourceLineKey: string | null;
   autoDetected: boolean;
+  recurrence?: EventRecurrence | null;
+  completed?: boolean;
   createdAt: number;
   updatedAt: number;
 }

@@ -55,6 +55,8 @@ rules_version = '2';
 //   - sourceNoteId: string | null (optional, 1..128 chars if non-null)
 //   - sourceLineKey: string | null (optional, 1..128 chars if non-null)
 //   - autoDetected: bool (required)
+//   - recurrence: map | null (optional, freq/interval/byWeekday/byMonthDay/until)
+//   - completed: bool (optional)
 //   - createdAt: number (required, immutable, >= 0)
 //   - updatedAt: number (required, >= 0)
 //
@@ -110,6 +112,16 @@ rules_version = '2';
 //   - aiReport: map | null (optional, structured coaching summary)
 //   - aiStatus: string (required, enum: 'pending' | 'ready' | 'failed')
 //   - createdAt: number (required, immutable, >= 0)
+//
+// Subcollection: users/{uid}/pomodoroSessions
+// Document ID: {sessionId}
+// Fields:
+//   - id: string (optional, must equal {sessionId} if present)
+//   - category: string (required, enum: 'work' | 'toeic')
+//   - label: string (required, <= 100 chars)
+//   - durationMinutes: number (required, 1..180)
+//   - completedAt: number (required, >= 0, epoch milliseconds)
+//   - dayKey: string (required, 10 chars, format YYYY-MM-DD)
 //
 // ===============================================================
 
@@ -308,6 +320,28 @@ service cloud.firestore {
              data.updatedAt >= 0;
     }
 
+    function isValidRecurrence(rec) {
+      return rec is map &&
+             rec.keys().hasAll(['freq', 'interval']) &&
+             rec.keys().hasOnly(['freq', 'interval', 'byWeekday', 'byMonthDay', 'until']) &&
+             rec.freq in ['daily', 'weekly', 'weekdays', 'monthly'] &&
+             rec.interval is number &&
+             rec.interval >= 1 &&
+             rec.interval <= 12 &&
+             (!('byWeekday' in rec) ||
+              rec.byWeekday == null ||
+              (isValidList(rec.byWeekday, 7) &&
+               rec.byWeekday.hasOnly([0, 1, 2, 3, 4, 5, 6]))) &&
+             (!('byMonthDay' in rec) ||
+              rec.byMonthDay == null ||
+              (rec.byMonthDay is number &&
+               rec.byMonthDay >= 1 &&
+               rec.byMonthDay <= 31)) &&
+             (!('until' in rec) ||
+              rec.until == null ||
+              (rec.until is number && rec.until >= 0));
+    }
+
     function isValidCalendarEvent(eventId) {
       let data = request.resource.data;
       return eventId is string &&
@@ -317,6 +351,7 @@ service cloud.firestore {
                'id', 'title', 'description', 'startAt', 'endAt',
                'allDay', 'color', 'reminderMinutes',
                'sourceNoteId', 'sourceLineKey', 'autoDetected',
+               'recurrence', 'completed',
                'createdAt', 'updatedAt'
              ]) &&
              hasRequiredFields([
@@ -341,6 +376,10 @@ service cloud.firestore {
              isValidOptionalNullableString('sourceNoteId', 1, 128) &&
              isValidOptionalNullableString('sourceLineKey', 1, 128) &&
              data.autoDetected is bool &&
+             (!('recurrence' in data) ||
+              data.recurrence == null ||
+              isValidRecurrence(data.recurrence)) &&
+             (!('completed' in data) || data.completed is bool) &&
              data.createdAt is number &&
              data.createdAt >= 0 &&
              data.updatedAt is number &&
@@ -524,6 +563,33 @@ service cloud.firestore {
              (prev == 'ready' && next in ['ready', 'pending']);
     }
 
+    function isValidPomodoroSession(sessionId) {
+      let data = request.resource.data;
+      return sessionId is string &&
+             sessionId.size() > 0 &&
+             sessionId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'category', 'label', 'durationMinutes',
+               'completedAt', 'dayKey'
+             ]) &&
+             hasRequiredFields([
+               'category', 'label', 'durationMinutes',
+               'completedAt', 'dayKey'
+             ]) &&
+             isValidOptionalId(sessionId) &&
+             data.category in ['work', 'toeic'] &&
+             data.label is string &&
+             data.label.size() <= 100 &&
+             data.durationMinutes is number &&
+             data.durationMinutes >= 1 &&
+             data.durationMinutes <= 180 &&
+             data.completedAt is number &&
+             data.completedAt >= 0 &&
+             data.dayKey is string &&
+             data.dayKey.size() == 10 &&
+             data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -602,6 +668,13 @@ service cloud.firestore {
                       isValidToeicDiagnostic(testId) &&
                       areImmutableFieldsUnchanged(['targetScore', 'testSource', 'createdAt']) &&
                       isValidDiagnosticStatusTransition();
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /pomodoroSessions/{sessionId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidPomodoroSession(sessionId);
+        allow update: if false;
         allow delete: if isAuthorizedUser(uid);
       }
     }
