@@ -11,6 +11,7 @@ import {
 const authMocks = vi.hoisted(() => {
   return {
     isFirebaseConfigured: vi.fn(() => true),
+    isSameOriginAuthActive: vi.fn(() => false),
     mockAuth: { currentUser: null as unknown },
     onAuthStateChanged: vi.fn(),
     getRedirectResult: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("firebase/firestore", () => ({
 
 vi.mock("@/lib/firebase/client", () => ({
   isFirebaseConfigured: () => authMocks.isFirebaseConfigured(),
+  isSameOriginAuthActive: () => authMocks.isSameOriginAuthActive(),
   getFirebaseAuth: () => authMocks.mockAuth,
   getFirestoreDb: () => ({}),
 }));
@@ -117,6 +119,7 @@ describe("AuthProvider mobile sign-in & redirect coordination", () => {
     authCallback = null;
     authMocks.mockAuth.currentUser = null;
     authMocks.isFirebaseConfigured.mockReturnValue(true);
+    authMocks.isSameOriginAuthActive.mockReturnValue(false);
     authMocks.onAuthStateChanged.mockImplementation(
       (_auth: unknown, cb: (user: unknown) => void | Promise<void>) => {
         authCallback = cb;
@@ -521,5 +524,66 @@ describe("AuthProvider mobile sign-in & redirect coordination", () => {
       expect(screen.getByTestId("status").textContent).toBe("signed_out");
     });
     expect(screen.getByTestId("error").textContent).toBe("");
+  });
+
+  it("uses signInWithRedirect directly on mobile when same-origin auth is active", async () => {
+    setNavigatorEnv(
+      "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+      5
+    );
+    authMocks.isSameOriginAuthActive.mockReturnValue(true);
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    );
+
+    await act(async () => {
+      await authCallback?.(null);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status").textContent).toBe("signed_out");
+    });
+
+    await act(async () => {
+      screen.getByRole("button", { name: "popup" }).click();
+    });
+
+    expect(authMocks.signInWithPopup).not.toHaveBeenCalled();
+    expect(authMocks.signInWithRedirect).toHaveBeenCalledTimes(1);
+    expect(
+      window.sessionStorage.getItem(REDIRECT_PENDING_STORAGE_KEY)
+    ).not.toBeNull();
+  });
+
+  it("keeps signInWithPopup on desktop even when same-origin auth is active", async () => {
+    setNavigatorEnv(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      0
+    );
+    authMocks.isSameOriginAuthActive.mockReturnValue(true);
+
+    render(
+      <AuthProvider>
+        <AuthConsumer />
+      </AuthProvider>
+    );
+
+    await act(async () => {
+      await authCallback?.(null);
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId("status").textContent).toBe("signed_out");
+    });
+
+    await act(async () => {
+      screen.getByRole("button", { name: "popup" }).click();
+    });
+
+    expect(authMocks.signInWithPopup).toHaveBeenCalledTimes(1);
+    expect(authMocks.signInWithRedirect).not.toHaveBeenCalled();
   });
 });

@@ -30,7 +30,7 @@ const nextConfig: NextConfig = {
       },
       {
         source: "/__/firebase/init.json",
-        destination: `https://${projectId}.firebaseapp.com/__/firebase/init.json`,
+        destination: "/api/firebase-init",
       },
     ];
   },

@@ -31,6 +31,7 @@ import {
   getFirebaseAuth,
   getFirestoreDb,
   isFirebaseConfigured,
+  isSameOriginAuthActive,
 } from "@/lib/firebase/client";
 import type { UserProfile } from "@/types/domain";
 
@@ -483,6 +484,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const ua =
+      typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
+    const touchPoints =
+      typeof navigator !== "undefined" ? (navigator.maxTouchPoints ?? 0) : 0;
+    const platform = detectMobilePlatform(ua, touchPoints);
+
+    // On mobile browsers with first-party same-origin auth active, full-page redirect
+    // runs in the same tab without popup blockers, opener drops, or cross-origin ITP blocks.
+    if (platform !== "desktop" && isSameOriginAuthActive()) {
+      await signInWithGoogleRedirect();
+      return;
+    }
+
     setErrorMessage(null);
     const provider = new GoogleAuthProvider();
     provider.setCustomParameters({ prompt: "select_account" });
@@ -500,14 +514,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (code === "auth/popup-closed-by-user") {
-        const ua =
-          typeof navigator !== "undefined" ? (navigator.userAgent ?? "") : "";
-        const touchPoints =
-          typeof navigator !== "undefined" ? (navigator.maxTouchPoints ?? 0) : 0;
-        if (
-          detectMobilePlatform(ua, touchPoints) !== "desktop" &&
-          Date.now() - startedAt < 1500
-        ) {
+        if (platform !== "desktop" && Date.now() - startedAt < 1500) {
           setErrorMessage(
             "Cửa sổ đăng nhập vừa tự đóng quá nhanh. Bạn hãy bấm thử lại hoặc dùng nút Đăng nhập chuyển trang bên dưới."
           );

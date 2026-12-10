@@ -9,13 +9,72 @@ interface FirebaseClientConfig {
   appId: string;
 }
 
+/**
+ * Selects same-origin `runtimeHostname` as Firebase `authDomain` only when it
+ * is explicitly whitelisted in `sameOriginHostsCsv` (e.g. `nook-desk.vercel.app`),
+ * keeping `configuredAuthDomain` on localhost, previews, and unlisted aliases.
+ */
+export function resolveFirebaseAuthDomain(
+  configuredAuthDomain: string,
+  sameOriginHostsCsv: string,
+  runtimeHostname?: string
+): string {
+  const fallback = configuredAuthDomain.trim();
+  const currentHost = (runtimeHostname ?? "").trim().toLowerCase().replace(/\.$/, "");
+  if (!currentHost || !sameOriginHostsCsv.trim()) {
+    return fallback;
+  }
+
+  const allowedHosts = sameOriginHostsCsv
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase().replace(/\.$/, ""))
+    .filter(Boolean);
+
+  if (allowedHosts.includes(currentHost)) {
+    return currentHost;
+  }
+
+  return fallback;
+}
+
 function readFirebaseClientConfig(): FirebaseClientConfig {
+  const configuredAuthDomain =
+    process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() ?? "";
+  const sameOriginHostsCsv =
+    process.env.NEXT_PUBLIC_SAME_ORIGIN_AUTH_HOSTS?.trim() ?? "";
+  const runtimeHostname =
+    typeof window !== "undefined" ? window.location?.hostname : undefined;
+
   return {
     apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY?.trim() ?? "",
-    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN?.trim() ?? "",
+    authDomain: resolveFirebaseAuthDomain(
+      configuredAuthDomain,
+      sameOriginHostsCsv,
+      runtimeHostname
+    ),
     projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID?.trim() ?? "",
     appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID?.trim() ?? "",
   };
+}
+
+/**
+ * Returns true in the browser when Firebase Auth is initialized on the same
+ * origin as the current page (first-party `/__/auth/*` reverse proxy active).
+ */
+export function isSameOriginAuthActive(): boolean {
+  if (typeof window === "undefined") {
+    return false;
+  }
+  const currentHost = (window.location?.hostname ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\.$/, "");
+  if (!currentHost) {
+    return false;
+  }
+  return (
+    readFirebaseClientConfig().authDomain.trim().toLowerCase() === currentHost
+  );
 }
 
 function hasCompleteClientConfig(config: FirebaseClientConfig): boolean {
