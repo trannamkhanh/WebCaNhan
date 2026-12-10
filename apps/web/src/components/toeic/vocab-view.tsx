@@ -37,6 +37,7 @@ import {
 import { useAuth } from "@/components/auth/auth-provider";
 import { TOEIC_STARTER_VOCAB } from "@/data/toeic-vocab";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import { normalizeSearchText } from "@/lib/search/command-search";
 import {
   buildQuickQuiz,
   countDueToday,
@@ -50,6 +51,8 @@ import type { VocabProgress, VocabTier, VocabWord } from "@/types/domain";
 
 export interface VocabViewProps {
   initialTier?: VocabTier | null;
+  initialSearchQuery?: string | null;
+  searchToken?: number;
   onDueCountChange?: (count: number) => void;
 }
 
@@ -82,6 +85,23 @@ const TIER_OPTIONS: VocabTier[] = [450, 600, 750, 900];
 
 function isValidVocabTier(value: unknown): value is VocabTier {
   return value === 450 || value === 600 || value === 750 || value === 900;
+}
+
+function findWordMatchInPool(
+  pool: VocabWord[],
+  normQuery: string
+): VocabWord | null {
+  if (!normQuery || pool.length === 0) return null;
+  return (
+    pool.find((w) => normalizeSearchText(w.word) === normQuery) ??
+    pool.find((w) => normalizeSearchText(w.word).startsWith(normQuery)) ??
+    pool.find(
+      (w) =>
+        normalizeSearchText(w.word).includes(normQuery) ||
+        normalizeSearchText(w.meaningVi).includes(normQuery)
+    ) ??
+    null
+  );
 }
 
 function makeCustomWordId(): string {
@@ -207,6 +227,8 @@ function createInitialFormState(tier: VocabTier): CustomVocabFormState {
 
 export function VocabView({
   initialTier = null,
+  initialSearchQuery = null,
+  searchToken,
   onDueCountChange,
 }: VocabViewProps) {
   const { user, profile, isDemoMode } = useAuth();
@@ -292,6 +314,8 @@ export function VocabView({
   }, []);
 
   const initialProgressSyncedRef = useRef(false);
+  const handledSearchTokenRef = useRef<number>(0);
+  const pendingSearchQueryRef = useRef<string | null>(null);
 
   // Detect reduced motion preference
   useEffect(() => {
@@ -496,6 +520,69 @@ export function VocabView({
       rebuildSessionQueue(activePool, progressMap);
     }
   }, [activePool, loading, progressMap, rebuildSessionQueue]);
+
+  // Deep-link word jump from global Command Palette (Ctrl + K)
+  useEffect(() => {
+    if (
+      typeof searchToken === "number" &&
+      searchToken > 0 &&
+      searchToken !== handledSearchTokenRef.current
+    ) {
+      handledSearchTokenRef.current = searchToken;
+      const trimmed = (initialSearchQuery ?? "").trim();
+      pendingSearchQueryRef.current = trimmed || null;
+    }
+
+    const pendingQuery = pendingSearchQueryRef.current;
+    if (!pendingQuery || loading || !initialProgressSyncedRef.current) {
+      return;
+    }
+
+    const normQuery = normalizeSearchText(pendingQuery);
+    if (!normQuery) {
+      pendingSearchQueryRef.current = null;
+      return;
+    }
+
+    const inActive = findWordMatchInPool(activePool, normQuery);
+    if (inActive && activePoolById.has(inActive.id)) {
+      const idx = sessionQueueIds.indexOf(inActive.id);
+      if (idx >= 0) {
+        pendingSearchQueryRef.current = null;
+        setStudyMode("flashcard");
+        setSessionComplete(false);
+        setFlipped(false);
+        setTilt({ rx: 0, ry: 0 });
+        setCardIndex(idx);
+      }
+      return;
+    }
+
+    const inStarter = findWordMatchInPool(TOEIC_STARTER_VOCAB, normQuery);
+    if (inStarter && activeTab !== inStarter.tier) {
+      hasManualTabSwitchRef.current = true;
+      setActiveTab(inStarter.tier);
+      return;
+    }
+
+    const inCustom = findWordMatchInPool(customWords, normQuery);
+    if (inCustom && activeTab !== "custom") {
+      hasManualTabSwitchRef.current = true;
+      setActiveTab("custom");
+      return;
+    }
+
+    pendingSearchQueryRef.current = null;
+  }, [
+    activePool,
+    activePoolById,
+    activeTab,
+    customWords,
+    initialSearchQuery,
+    loading,
+    searchToken,
+    sessionQueueIds,
+  ]);
 
   // Modal lifecycle: focus input & Escape to close
   useEffect(() => {

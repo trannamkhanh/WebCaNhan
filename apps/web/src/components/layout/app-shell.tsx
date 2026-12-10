@@ -13,6 +13,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Search,
   Sun,
   Users,
   X,
@@ -33,6 +34,8 @@ export interface AppShellProps {
   isOwner: boolean;
   onOpenMembers: () => void;
   onSignOut: () => void;
+  headerActions?: React.ReactNode;
+  onOpenCommandPalette?: () => void;
   children: React.ReactNode;
 }
 
@@ -66,6 +69,8 @@ export function AppShell({
   isOwner,
   onOpenMembers,
   onSignOut,
+  headerActions,
+  onOpenCommandPalette,
   children,
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme();
@@ -265,7 +270,23 @@ export function AppShell({
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
+              {onOpenCommandPalette && (
+                <button
+                  type="button"
+                  onClick={onOpenCommandPalette}
+                  aria-label="Tìm kiếm nhanh"
+                  title="Tìm kiếm nhanh (Ctrl + K)"
+                  className="ui-btn-outline h-8 gap-2 px-2.5 text-xs text-[var(--text-muted)]"
+                >
+                  <Search className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                  <span className="hidden sm:inline">Tìm nhanh</span>
+                  <kbd className="hidden rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--text-subtle)] sm:inline-block">
+                    Ctrl K
+                  </kbd>
+                </button>
+              )}
+              {headerActions}
               <button
                 type="button"
                 onClick={toggleTheme}

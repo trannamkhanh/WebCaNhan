@@ -1,10 +1,13 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
 import { LoginScreen } from "@/components/auth/login-screen";
 import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
+import { CommandPalette } from "@/components/layout/command-palette";
+import { PomodoroWidget } from "@/components/layout/pomodoro-widget";
+import { useTheme } from "@/components/layout/theme-provider";
 import { NotesCalendarView } from "@/components/work/notes-calendar-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
@@ -14,11 +17,37 @@ import { ListeningView } from "@/components/toeic/listening-view";
 import { EvalView } from "@/components/toeic/eval-view";
 import type { NavViewId, VocabTier } from "@/types/domain";
 
+interface NotesDeepLinkState {
+  noteId: string | null;
+  dateMs: number | null;
+  pendingAction: "new-note" | "new-event" | null;
+  token: number;
+}
+
+interface VocabDeepLinkState {
+  query: string | null;
+  token: number;
+}
+
+const INITIAL_NOTES_DEEP_LINK: NotesDeepLinkState = {
+  noteId: null,
+  dateMs: null,
+  pendingAction: null,
+  token: 0,
+};
+
+const INITIAL_VOCAB_DEEP_LINK: VocabDeepLinkState = {
+  query: null,
+  token: 0,
+};
+
 function renderView(
   activeView: NavViewId,
   onTodayEventCountChange: (count: number) => void,
+  notesDeepLink: NotesDeepLinkState,
   onWeatherTempLabelChange: (label: string | null) => void,
   preferredVocabTier: VocabTier | null,
+  vocabDeepLink: VocabDeepLinkState,
   onVocabDueCountChange: (count: number) => void,
   onLatestToeicScoreChange: (score: number | null) => void,
   onJumpToVocab: (tier: VocabTier) => void,
@@ -28,14 +57,16 @@ function renderView(
     return (
       <NotesCalendarView
         onTodayEventCountChange={onTodayEventCountChange}
+        initialSelectedNoteId={notesDeepLink.noteId}
+        initialSelectedDateMs={notesDeepLink.dateMs}
+        pendingAction={notesDeepLink.pendingAction}
+        navigationToken={notesDeepLink.token}
       />
     );
   }
 
   if (activeView === "work-weather") {
-    return (
-      <WeatherView onTempLabelChange={onWeatherTempLabelChange} />
-    );
+    return <WeatherView onTempLabelChange={onWeatherTempLabelChange} />;
   }
 
   if (activeView === "work-webcam") {
@@ -60,6 +91,8 @@ function renderView(
     return (
       <VocabView
         initialTier={preferredVocabTier}
+        initialSearchQuery={vocabDeepLink.query}
+        searchToken={vocabDeepLink.token}
         onDueCountChange={onVocabDueCountChange}
       />
     );
@@ -70,8 +103,12 @@ function renderView(
 
 export default function HomePage() {
   const { status, user, isOwner, isDemoMode, signOutUser } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<NavViewId>("work-notes");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [pomodoroToggleSignal, setPomodoroToggleSignal] = useState(0);
+
   const [todayEventCount, setTodayEventCount] = useState(0);
   const [weatherTempLabel, setWeatherTempLabel] = useState<string | null>(null);
   const [vocabDueCount, setVocabDueCount] = useState(0);
@@ -79,42 +116,139 @@ export default function HomePage() {
   const [preferredVocabTier, setPreferredVocabTier] =
     useState<VocabTier | null>(null);
 
+  const [notesDeepLink, setNotesDeepLink] = useState<NotesDeepLinkState>(
+    INITIAL_NOTES_DEEP_LINK
+  );
+  const [vocabDeepLink, setVocabDeepLink] = useState<VocabDeepLinkState>(
+    INITIAL_VOCAB_DEEP_LINK
+  );
+
+  const notesSeqRef = useRef(0);
+  const vocabSeqRef = useRef(0);
+
   const currentUid = user?.uid ?? null;
   useEffect(() => {
     setMemberDialogOpen(false);
+    setCommandPaletteOpen(false);
+    setPomodoroToggleSignal(0);
     setTodayEventCount(0);
     setWeatherTempLabel(null);
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
   }, [currentUid]);
 
   const handleCloseMembers = useCallback(() => {
     setMemberDialogOpen(false);
   }, []);
 
+  const handleOpenCommandPalette = useCallback(() => {
+    setCommandPaletteOpen(true);
+  }, []);
+
+  const handleCloseCommandPalette = useCallback(() => {
+    setCommandPaletteOpen(false);
+  }, []);
+
   const handleNavigate = useCallback((view: NavViewId) => {
     setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     setActiveView(view);
   }, []);
 
   const handleJumpToVocab = useCallback((tier: VocabTier) => {
     setPreferredVocabTier(tier);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     setActiveView("toeic-vocab");
   }, []);
 
   const handleJumpToListening = useCallback(() => {
     setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     setActiveView("toeic-listening");
+  }, []);
+
+  const handleSelectNoteFromPalette = useCallback((noteId: string) => {
+    setPreferredVocabTier(null);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setNotesDeepLink({
+      noteId,
+      dateMs: null,
+      pendingAction: null,
+      token: ++notesSeqRef.current,
+    });
+    setActiveView("work-notes");
+  }, []);
+
+  const handleSelectEventFromPalette = useCallback((eventStartAtMs: number) => {
+    setPreferredVocabTier(null);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setNotesDeepLink({
+      noteId: null,
+      dateMs: eventStartAtMs,
+      pendingAction: null,
+      token: ++notesSeqRef.current,
+    });
+    setActiveView("work-notes");
+  }, []);
+
+  const handleCreateNoteFromPalette = useCallback(() => {
+    setPreferredVocabTier(null);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setNotesDeepLink({
+      noteId: null,
+      dateMs: null,
+      pendingAction: "new-note",
+      token: ++notesSeqRef.current,
+    });
+    setActiveView("work-notes");
+  }, []);
+
+  const handleCreateEventFromPalette = useCallback(() => {
+    setPreferredVocabTier(null);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setNotesDeepLink({
+      noteId: null,
+      dateMs: null,
+      pendingAction: "new-event",
+      token: ++notesSeqRef.current,
+    });
+    setActiveView("work-notes");
+  }, []);
+
+  const handleSelectVocabFromPalette = useCallback(
+    (tier: VocabTier | "custom", wordQuery: string) => {
+      setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setPreferredVocabTier(tier === "custom" ? null : tier);
+      setVocabDeepLink({
+        query: wordQuery,
+        token: ++vocabSeqRef.current,
+      });
+      setActiveView("toeic-vocab");
+    },
+    []
+  );
+
+  const handleTogglePomodoro = useCallback(() => {
+    setPomodoroToggleSignal((prev) => prev + 1);
   }, []);
 
   const handleSignOut = useCallback(() => {
     setMemberDialogOpen(false);
+    setCommandPaletteOpen(false);
+    setPomodoroToggleSignal(0);
     setTodayEventCount(0);
     setWeatherTempLabel(null);
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     void signOutUser();
   }, [signOutUser]);
 
@@ -139,6 +273,10 @@ export default function HomePage() {
         isOwner={isOwner}
         onOpenMembers={() => setMemberDialogOpen(true)}
         onSignOut={handleSignOut}
+        onOpenCommandPalette={handleOpenCommandPalette}
+        headerActions={
+          <PomodoroWidget key={user.uid} toggleSignal={pomodoroToggleSignal} />
+        }
       >
         <div className="space-y-4">
           {isDemoMode && (
@@ -160,8 +298,10 @@ export default function HomePage() {
           {renderView(
             activeView,
             setTodayEventCount,
+            notesDeepLink,
             setWeatherTempLabel,
             preferredVocabTier,
+            vocabDeepLink,
             setVocabDueCount,
             setLatestToeicScore,
             handleJumpToVocab,
@@ -169,6 +309,21 @@ export default function HomePage() {
           )}
         </div>
       </AppShell>
+
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpen={handleOpenCommandPalette}
+        onClose={handleCloseCommandPalette}
+        onNavigate={handleNavigate}
+        onSelectNote={handleSelectNoteFromPalette}
+        onSelectEvent={handleSelectEventFromPalette}
+        onCreateNote={handleCreateNoteFromPalette}
+        onCreateEvent={handleCreateEventFromPalette}
+        onTogglePomodoro={handleTogglePomodoro}
+        onToggleTheme={toggleTheme}
+        onSelectVocab={handleSelectVocabFromPalette}
+        theme={theme}
+      />
 
       <MemberDialog
         open={memberDialogOpen && isOwner}

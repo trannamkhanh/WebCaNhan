@@ -1,0 +1,176 @@
+import React from "react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@/components/layout/theme-provider";
+import HomePage from "./page";
+
+vi.mock("@/components/auth/auth-provider", () => ({
+  useAuth: () => ({
+    status: "ready",
+    user: {
+      uid: "demo-user",
+      email: "demo@nook.local",
+      displayName: "Demo",
+      photoURL: null,
+    },
+    profile: {
+      uid: "demo-user",
+      email: "demo@nook.local",
+      displayName: "Demo",
+      photoURL: null,
+      weatherCity: null,
+      weatherLat: null,
+      weatherLon: null,
+      toeicTargetScore: 750,
+      createdAt: 1_700_000_000_000,
+      updatedAt: 1_700_000_000_000,
+    },
+    isOwner: false,
+    errorMessage: null,
+    getIdToken: vi.fn(),
+    signInWithGoogle: vi.fn(),
+    signOutUser: vi.fn(),
+    enterDemoPreview: vi.fn(),
+    isDemoMode: true,
+  }),
+}));
+
+describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 10, 10, 0, 0));
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    document.documentElement.removeAttribute("data-theme");
+    window.localStorage.clear();
+  });
+
+  it("keeps header Pomodoro running across tab switches and wires Ctrl+K deep-links", () => {
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+
+    // Header exposes Tìm nhanh and Pomodoro pill
+    const searchBtn = screen.getByRole("button", { name: "Tìm kiếm nhanh" });
+    const pomodoroPill = screen.getByRole("button", {
+      name: /Đồng hồ Pomodoro/i,
+    });
+    expect(searchBtn).toBeTruthy();
+    expect(pomodoroPill.textContent).toContain("25:00");
+
+    // Start Pomodoro via Ctrl+K quick action
+    fireEvent.click(searchBtn);
+    const palette = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input = within(palette).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "pomodoro" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("dialog", { name: "Tìm kiếm nhanh" })).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(3_000);
+    });
+    expect(pomodoroPill.textContent).toContain("24:57");
+
+    // Switch tab to Webcam and back -> Pomodoro continues counting without reset!
+    fireEvent.click(screen.getByRole("button", { name: "Webcam" }));
+    act(() => {
+      vi.advanceTimersByTime(2_000);
+    });
+    expect(pomodoroPill.textContent).toContain("24:55");
+
+    // Deep-link via Ctrl+K to a non-first TOEIC vocab word ("receipt" in tier 450)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input2 = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(input2, { target: { value: "receipt" } });
+    fireEvent.click(screen.getByRole("option", { name: /receipt/i }));
+
+    expect(
+      screen.getByRole("tab", { name: "450" }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng receipt" })
+    ).toBeTruthy();
+
+    // Deep-link via Ctrl+K to a demo note ("Kế hoạch ôn tập TOEIC")
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input3 = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(input3, { target: { value: "ke hoach on tap" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Kế hoạch ôn tập TOEIC/i })
+    );
+    expect(
+      (screen.getByLabelText("Tiêu đề ghi chú") as HTMLInputElement).value
+    ).toBe("Kế hoạch ôn tập TOEIC");
+
+    // Quick action: Thêm sự kiện lịch opens event creation dialog in NotesCalendarView
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputEv = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputEv, { target: { value: "them su kien" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Thêm sự kiện lịch/i })
+    );
+    const eventDialog = screen.getByRole("dialog", { name: /Thêm sự kiện mới/i });
+    expect(eventDialog).toBeTruthy();
+    fireEvent.click(
+      within(eventDialog).getByRole("button", { name: "Đóng hộp thoại sự kiện" })
+    );
+
+    // Quick action: Tạo ghi chú mới creates an empty note
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputNewNote = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputNewNote, { target: { value: "tao ghi chu" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Tạo ghi chú mới/i })
+    );
+    expect(
+      (screen.getByLabelText("Tiêu đề ghi chú") as HTMLInputElement).value
+    ).toBe("");
+
+    // Toggle theme via Ctrl+K quick action
+    expect(document.documentElement.getAttribute("data-theme")).toBe("light");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input4 = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(input4, { target: { value: "giao dien" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Chuyển giao diện Sáng \/ Tối/i })
+    );
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
+    expect(pomodoroPill.textContent).toContain("24:55");
+  });
+});

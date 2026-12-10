@@ -1,0 +1,823 @@
+"use client";
+
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  ArrowLeftRight,
+  BookOpen,
+  CalendarDays,
+  Camera,
+  CloudSun,
+  CornerDownLeft,
+  FileText,
+  Gauge,
+  Headphones,
+  Loader2,
+  Moon,
+  Plus,
+  Search,
+  Sun,
+  Timer,
+  X,
+  type LucideIcon,
+} from "lucide-react";
+import { collection, getDocs, limit, orderBy, query } from "firebase/firestore";
+import { useAuth } from "@/components/auth/auth-provider";
+import { TOEIC_STARTER_VOCAB } from "@/data/toeic-vocab";
+import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import { computeEventSyncOps } from "@/lib/notes/sync";
+import { parseNoteScheduleLines } from "@/lib/notes/time-parser";
+import {
+  filterCommandItems,
+  type CommandGroup,
+  type CommandSearchItem,
+} from "@/lib/search/command-search";
+import type { NavViewId, VocabTier } from "@/types/domain";
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onNavigate: (view: NavViewId) => void;
+  onSelectNote: (noteId: string) => void;
+  onSelectEvent: (eventStartAtMs: number) => void;
+  onCreateNote: () => void;
+  onCreateEvent: () => void;
+  onTogglePomodoro: () => void;
+  onToggleTheme: () => void;
+  onSelectVocab: (tier: VocabTier | "custom", wordQuery: string) => void;
+  theme?: "light" | "dark";
+}
+
+interface IndexedNote {
+  id: string;
+  title: string;
+  content: string;
+  tags: string[];
+}
+
+interface IndexedEvent {
+  id: string;
+  title: string;
+  description: string;
+  startAt: number;
+  allDay: boolean;
+}
+
+interface IndexedVocab {
+  id: string;
+  word: string;
+  meaningVi: string;
+  tier: VocabTier | "custom";
+  topic: string;
+}
+
+type ExecutableCommandItem = CommandSearchItem & {
+  icon: LucideIcon;
+  execute: () => void;
+};
+
+const GROUP_LABELS: Record<CommandGroup, string> = {
+  nav: "Điều hướng",
+  action: "Thao tác nhanh",
+  note: "Ghi chú",
+  event: "Sự kiện lịch",
+  vocab: "Từ vựng TOEIC",
+};
+
+const NAV_COMMANDS: Array<{
+  view: NavViewId;
+  title: string;
+  subtitle: string;
+  keywords: string;
+  icon: LucideIcon;
+}> = [
+  {
+    view: "work-notes",
+    title: "Ghi chú & Lịch",
+    subtitle: "Cá nhân · Soạn ghi chú, checklist và lịch",
+    keywords: "ghi chu lich calendar notes checklist",
+    icon: CalendarDays,
+  },
+  {
+    view: "work-weather",
+    title: "Thời tiết",
+    subtitle: "Cá nhân · Dự báo thời tiết theo thành phố",
+    keywords: "thoi tiet weather nhiet do",
+    icon: CloudSun,
+  },
+  {
+    view: "work-webcam",
+    title: "Webcam",
+    subtitle: "Cá nhân · Gương soi, chụp ảnh và quay video",
+    keywords: "webcam camera guong chup anh quay video",
+    icon: Camera,
+  },
+  {
+    view: "work-converter",
+    title: "Chuyển đổi file",
+    subtitle: "Cá nhân · PDF, Word, ảnh và trích chữ",
+    keywords: "chuyen doi file pdf word anh ocr nen ky ten",
+    icon: ArrowLeftRight,
+  },
+  {
+    view: "toeic-eval",
+    title: "Đánh giá năng lực",
+    subtitle: "TOEIC · Kiểm tra trình độ và lộ trình ôn tập",
+    keywords: "danh gia nang luc toeic test eval",
+    icon: Gauge,
+  },
+  {
+    view: "toeic-vocab",
+    title: "Từ vựng",
+    subtitle: "TOEIC · Thẻ ghi nhớ và trắc nghiệm nhanh",
+    keywords: "tu vung toeic vocab flashcard",
+    icon: BookOpen,
+  },
+  {
+    view: "toeic-listening",
+    title: "Luyện nghe",
+    subtitle: "TOEIC · Hội thoại và phòng nghe lặp đoạn",
+    keywords: "luyen nghe toeic listening audio mp3",
+    icon: Headphones,
+  },
+];
+
+function formatEventDateTimeVi(startAtMs: number, allDay: boolean): string {
+  const d = new Date(startAtMs);
+  const datePart = `${String(d.getDate()).padStart(2, "0")}/${String(
+    d.getMonth() + 1
+  ).padStart(2, "0")}/${d.getFullYear()}`;
+  if (allDay) {
+    return `Cả ngày · ${datePart}`;
+  }
+  const timePart = `${String(d.getHours()).padStart(2, "0")}:${String(
+    d.getMinutes()
+  ).padStart(2, "0")}`;
+  return `${timePart} · ${datePart}`;
+}
+
+function firstContentLine(content: string): string {
+  const line = content
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean);
+  return line ? line.slice(0, 80) : "Ghi chú trống";
+}
+
+function buildDemoIndex(referenceDate: Date): {
+  notes: IndexedNote[];
+  events: IndexedEvent[];
+} {
+  const nowMs = referenceDate.getTime();
+  const note1 = {
+    id: "demo-note-work",
+    title: "Lịch làm việc hôm nay",
+    content: [
+      "09:00 Họp chốt tiến độ team",
+      "14h30 Nộp báo cáo tuần",
+      "mai 8h sáng Khám răng",
+      "Mua 20 cái bánh giá 250k",
+    ].join("\n"),
+    tags: ["công việc", "hằng ngày"],
+  };
+  const note2 = {
+    id: "demo-note-toeic",
+    title: "Kế hoạch ôn tập TOEIC",
+    content: [
+      "chiều 4h Luyện nghe hội thoại",
+      "20:00 Ôn 20 từ vựng mục tiêu 750",
+      "Ghi chú: làm tối thiểu 1 bài kiểm tra ngắn cuối tuần",
+    ].join("\n"),
+    tags: ["toeic", "học tập"],
+  };
+
+  const ops1 = computeEventSyncOps(
+    note1.id,
+    parseNoteScheduleLines(note1.content, referenceDate, []),
+    [],
+    nowMs
+  );
+  const ops2 = computeEventSyncOps(
+    note2.id,
+    parseNoteScheduleLines(note2.content, referenceDate, []),
+    [],
+    nowMs
+  );
+
+  const todayEvening = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate(),
+    17,
+    0,
+    0,
+    0
+  ).getTime();
+
+  const standalone: IndexedEvent = {
+    id: "demo-ev-standalone-1",
+    title: "Kiểm tra hộp thư và dọn danh sách việc",
+    description: "Sự kiện tạo trực tiếp trên lịch",
+    startAt: todayEvening,
+    allDay: false,
+  };
+
+  const events: IndexedEvent[] = [
+    ...ops1.toUpsert.map((ev) => ({
+      id: ev.id,
+      title: ev.title,
+      description: ev.description,
+      startAt: ev.startAt,
+      allDay: ev.allDay,
+    })),
+    ...ops2.toUpsert.map((ev) => ({
+      id: ev.id,
+      title: ev.title,
+      description: ev.description,
+      startAt: ev.startAt,
+      allDay: ev.allDay,
+    })),
+    standalone,
+  ];
+
+  return {
+    notes: [note1, note2],
+    events,
+  };
+}
+
+export function CommandPalette({
+  open,
+  onOpen,
+  onClose,
+  onNavigate,
+  onSelectNote,
+  onSelectEvent,
+  onCreateNote,
+  onCreateEvent,
+  onTogglePomodoro,
+  onToggleTheme,
+  onSelectVocab,
+  theme = "light",
+}: CommandPaletteProps) {
+  const { user, isDemoMode } = useAuth();
+  const listboxId = useId();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
+  const closedBySelectionRef = useRef(false);
+  const fetchSeqRef = useRef(0);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const [queryText, setQueryText] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [loadingRemote, setLoadingRemote] = useState(false);
+  const [remoteError, setRemoteError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<IndexedNote[]>([]);
+  const [events, setEvents] = useState<IndexedEvent[]>([]);
+  const [customVocab, setCustomVocab] = useState<IndexedVocab[]>([]);
+
+  // Global Ctrl+K / Cmd+K listener (ignores IME composition)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) {
+        return;
+      }
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        !e.shiftKey &&
+        e.key.toLowerCase() === "k"
+      ) {
+        e.preventDefault();
+        if (open) {
+          onClose();
+        } else {
+          onOpen();
+        }
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onClose, onOpen, open]);
+
+  // Open/close lifecycle: focus management & lazy Firestore fetch
+  useEffect(() => {
+    if (!open) {
+      fetchSeqRef.current += 1;
+      setLoadingRemote(false);
+
+      if (wasOpenRef.current) {
+        wasOpenRef.current = false;
+        const shouldRestore = !closedBySelectionRef.current;
+        closedBySelectionRef.current = false;
+        if (shouldRestore && previousFocusRef.current?.isConnected) {
+          previousFocusRef.current.focus();
+        }
+        previousFocusRef.current = null;
+      }
+      return;
+    }
+
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      closedBySelectionRef.current = false;
+      previousFocusRef.current =
+        typeof document !== "undefined" &&
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      setQueryText("");
+      setActiveIndex(0);
+      setRemoteError(null);
+      inputRef.current?.focus();
+    }
+
+    const seq = ++fetchSeqRef.current;
+
+    if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
+      const demo = buildDemoIndex(new Date());
+      setNotes(demo.notes);
+      setEvents(demo.events);
+      setCustomVocab([]);
+      setLoadingRemote(false);
+      setRemoteError(null);
+      return;
+    }
+
+    setLoadingRemote(true);
+    setRemoteError(null);
+
+    const db = getFirestoreDb();
+    const notesQ = query(
+      collection(db, "users", user.uid, "notes"),
+      orderBy("updatedAt", "desc"),
+      limit(100)
+    );
+    const eventsQ = query(
+      collection(db, "users", user.uid, "events"),
+      orderBy("startAt", "desc"),
+      limit(100)
+    );
+    const vocabQ = query(
+      collection(db, "users", user.uid, "customVocab"),
+      orderBy("createdAt", "desc"),
+      limit(200)
+    );
+
+    void Promise.allSettled([
+      getDocs(notesQ),
+      getDocs(eventsQ),
+      getDocs(vocabQ),
+    ]).then(([notesRes, eventsRes, vocabRes]) => {
+      if (fetchSeqRef.current !== seq) {
+        return;
+      }
+
+      let failedCount = 0;
+
+      if (notesRes.status === "fulfilled") {
+        setNotes(
+          notesRes.value.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              title: typeof raw.title === "string" ? raw.title : "",
+              content: typeof raw.content === "string" ? raw.content : "",
+              tags: Array.isArray(raw.tags)
+                ? raw.tags.filter((t): t is string => typeof t === "string")
+                : [],
+            };
+          })
+        );
+      } else {
+        failedCount += 1;
+      }
+
+      if (eventsRes.status === "fulfilled") {
+        setEvents(
+          eventsRes.value.docs.map((d) => {
+            const raw = d.data() as Record<string, unknown>;
+            return {
+              id: d.id,
+              title: typeof raw.title === "string" ? raw.title : "Sự kiện",
+              description:
+                typeof raw.description === "string" ? raw.description : "",
+              startAt:
+                typeof raw.startAt === "number" ? raw.startAt : Date.now(),
+              allDay: Boolean(raw.allDay),
+            };
+          })
+        );
+      } else {
+        failedCount += 1;
+      }
+
+      if (vocabRes.status === "fulfilled") {
+        const nextCustom: IndexedVocab[] = [];
+        for (const d of vocabRes.value.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          const word = typeof raw.word === "string" ? raw.word.trim() : "";
+          const meaningVi =
+            typeof raw.meaningVi === "string" ? raw.meaningVi.trim() : "";
+          if (!word || !meaningVi) continue;
+          nextCustom.push({
+            id: d.id,
+            word,
+            meaningVi,
+            tier: "custom",
+            topic: typeof raw.topic === "string" ? raw.topic.trim() : "Cá nhân",
+          });
+        }
+        setCustomVocab(nextCustom);
+      } else {
+        failedCount += 1;
+      }
+
+      if (failedCount === 3) {
+        setRemoteError("Không thể tải ghi chú và lịch để tìm kiếm lúc này.");
+      } else if (failedCount > 0) {
+        setRemoteError("Một phần dữ liệu cá nhân chưa tải được đầy đủ.");
+      }
+
+      setLoadingRemote(false);
+    });
+  }, [isDemoMode, open, user?.uid]);
+
+  const executeAndClose = useCallback(
+    (action: () => void) => {
+      closedBySelectionRef.current = true;
+      action();
+      onClose();
+    },
+    [onClose]
+  );
+
+  const allItems = useMemo<ExecutableCommandItem[]>(() => {
+    const navItems: ExecutableCommandItem[] = NAV_COMMANDS.map((nav) => ({
+      id: `nav:${nav.view}`,
+      group: "nav",
+      title: nav.title,
+      subtitle: nav.subtitle,
+      keywords: nav.keywords,
+      icon: nav.icon,
+      execute: () => onNavigate(nav.view),
+    }));
+
+    const actionItems: ExecutableCommandItem[] = [
+      {
+        id: "action:new-note",
+        group: "action",
+        title: "Tạo ghi chú mới",
+        subtitle: "Mở Ghi chú & Lịch và tạo ghi chú trống",
+        keywords: "tao ghi chu moi them note",
+        icon: Plus,
+        execute: () => onCreateNote(),
+      },
+      {
+        id: "action:new-event",
+        group: "action",
+        title: "Thêm sự kiện lịch",
+        subtitle: "Mở hộp thoại tạo sự kiện lịch mới",
+        keywords: "them su kien lich moi tao event",
+        icon: CalendarDays,
+        execute: () => onCreateEvent(),
+      },
+      {
+        id: "action:toggle-pomodoro",
+        group: "action",
+        title: "Bật / Tạm dừng Pomodoro",
+        subtitle: "Điều khiển đồng hồ tập trung trên thanh tiêu đề",
+        keywords: "bat tam dung pomodoro dong ho tap trung timer",
+        icon: Timer,
+        execute: () => onTogglePomodoro(),
+      },
+      {
+        id: "action:toggle-theme",
+        group: "action",
+        title: "Chuyển giao diện Sáng / Tối",
+        subtitle:
+          theme === "dark"
+            ? "Đang dùng giao diện Tối · Bấm để chuyển sang Sáng"
+            : "Đang dùng giao diện Sáng · Bấm để chuyển sang Tối",
+        keywords: "chuyen giao dien sang toi theme dark light",
+        icon: theme === "dark" ? Sun : Moon,
+        execute: () => onToggleTheme(),
+      },
+    ];
+
+    const noteItems: ExecutableCommandItem[] = notes.map((note) => ({
+      id: `note:${note.id}`,
+      group: "note",
+      title: note.title.trim() || "Ghi chú không tiêu đề",
+      subtitle:
+        note.tags.length > 0
+          ? `${firstContentLine(note.content)} · #${note.tags.join(" #")}`
+          : firstContentLine(note.content),
+      keywords: `${note.content} ${note.tags.join(" ")}`,
+      icon: FileText,
+      execute: () => onSelectNote(note.id),
+    }));
+
+    const eventItems: ExecutableCommandItem[] = events.map((ev) => ({
+      id: `event:${ev.id}`,
+      group: "event",
+      title: ev.title,
+      subtitle: ev.description
+        ? `${formatEventDateTimeVi(ev.startAt, ev.allDay)} · ${ev.description}`
+        : formatEventDateTimeVi(ev.startAt, ev.allDay),
+      keywords: ev.description,
+      icon: CalendarDays,
+      execute: () => onSelectEvent(ev.startAt),
+    }));
+
+    const vocabItems: ExecutableCommandItem[] = [
+      ...TOEIC_STARTER_VOCAB.map((word) => ({
+        id: `vocab:${word.id}`,
+        group: "vocab" as const,
+        title: word.word,
+        subtitle: `${word.meaningVi} · Mốc ${
+          word.tier === 900 ? "900+" : word.tier
+        }`,
+        keywords: `${word.topic} ${word.pos} ${word.meaningVi}`,
+        icon: BookOpen,
+        execute: () => onSelectVocab(word.tier, word.word),
+      })),
+      ...customVocab.map((word) => ({
+        id: `vocab-custom:${word.id}`,
+        group: "vocab" as const,
+        title: word.word,
+        subtitle: `${word.meaningVi} · Từ của tôi`,
+        keywords: `${word.topic} ${word.meaningVi}`,
+        icon: BookOpen,
+        execute: () => onSelectVocab("custom", word.word),
+      })),
+    ];
+
+    return [
+      ...navItems,
+      ...actionItems,
+      ...noteItems,
+      ...eventItems,
+      ...vocabItems,
+    ];
+  }, [
+    customVocab,
+    events,
+    notes,
+    onCreateEvent,
+    onCreateNote,
+    onNavigate,
+    onSelectEvent,
+    onSelectNote,
+    onSelectVocab,
+    onTogglePomodoro,
+    onToggleTheme,
+    theme,
+  ]);
+
+  const filteredItems = useMemo(
+    () => filterCommandItems(allItems, queryText, 7),
+    [allItems, queryText]
+  );
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [queryText]);
+
+  useEffect(() => {
+    if (filteredItems.length === 0) {
+      setActiveIndex(0);
+      return;
+    }
+    setActiveIndex((prev) => (prev >= filteredItems.length ? 0 : prev));
+  }, [filteredItems.length]);
+
+  useEffect(() => {
+    optionRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex]);
+
+  const groupedSections = useMemo(() => {
+    const sections: Array<{
+      group: CommandGroup;
+      entries: Array<{ item: ExecutableCommandItem; flatIndex: number }>;
+    }> = [];
+
+    filteredItems.forEach((item, flatIndex) => {
+      const last = sections[sections.length - 1];
+      if (!last || last.group !== item.group) {
+        sections.push({
+          group: item.group,
+          entries: [{ item, flatIndex }],
+        });
+      } else {
+        last.entries.push({ item, flatIndex });
+      }
+    });
+
+    return sections;
+  }, [filteredItems]);
+
+  if (!open) {
+    return null;
+  }
+
+  const activeItem = filteredItems[activeIndex] ?? null;
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229) {
+      return;
+    }
+
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      onClose();
+      return;
+    }
+
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      if (filteredItems.length > 0) {
+        setActiveIndex((prev) => (prev + 1) % filteredItems.length);
+      }
+      return;
+    }
+
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      if (filteredItems.length > 0) {
+        setActiveIndex(
+          (prev) => (prev - 1 + filteredItems.length) % filteredItems.length
+        );
+      }
+      return;
+    }
+
+    if (e.key === "Enter" && activeItem) {
+      e.preventDefault();
+      executeAndClose(activeItem.execute);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center px-4 pt-[12vh]">
+      <div
+        className="fixed inset-0 bg-black/45"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Tìm kiếm nhanh"
+        className="ui-card relative z-10 flex max-h-[72vh] w-full max-w-xl flex-col overflow-hidden shadow-xl"
+      >
+        <div className="flex items-center gap-2.5 border-b border-[var(--border)] px-3.5 py-2.5">
+          <Search
+            className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
+            strokeWidth={1.7}
+          />
+          <input
+            ref={inputRef}
+            type="text"
+            role="combobox"
+            aria-expanded={true}
+            aria-controls={listboxId}
+            aria-activedescendant={
+              activeItem ? `${listboxId}-${activeItem.id}` : undefined
+            }
+            aria-label="Tìm nhanh trang, thao tác, ghi chú, sự kiện hoặc từ vựng"
+            value={queryText}
+            onChange={(e) => setQueryText(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            placeholder="Tìm trang, ghi chú, sự kiện, từ vựng TOEIC..."
+            className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:outline-none"
+          />
+          {loadingRemote && (
+            <Loader2
+              className="h-4 w-4 shrink-0 animate-spin text-[var(--text-subtle)]"
+              strokeWidth={1.7}
+            />
+          )}
+          {queryText && (
+            <button
+              type="button"
+              onClick={() => {
+                setQueryText("");
+                inputRef.current?.focus();
+              }}
+              aria-label="Xóa từ khóa tìm kiếm"
+              className="ui-btn-ghost h-6 w-6 shrink-0 p-0"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng tìm kiếm nhanh"
+            className="ui-btn-ghost h-7 px-2 font-mono text-[11px] text-[var(--text-subtle)]"
+          >
+            Esc
+          </button>
+        </div>
+
+        {remoteError && (
+          <div
+            role="alert"
+            className="border-b border-[var(--border)] px-3.5 py-2 text-[11px] text-[var(--status-warn)]"
+          >
+            {remoteError}
+          </div>
+        )}
+
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="Kết quả tìm kiếm nhanh"
+          className="flex-1 overflow-y-auto p-2"
+        >
+          {groupedSections.length === 0 ? (
+            <div className="px-4 py-10 text-center text-xs text-[var(--text-muted)]">
+              Không tìm thấy mục nào phù hợp với &ldquo;{queryText.trim()}&rdquo;.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {groupedSections.map((section) => (
+                <div key={section.group}>
+                  <div className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-subtle)]">
+                    {GROUP_LABELS[section.group]}
+                  </div>
+                  <div className="space-y-0.5">
+                    {section.entries.map(({ item, flatIndex }) => {
+                      const Icon = item.icon;
+                      const isSelected = flatIndex === activeIndex;
+                      return (
+                        <button
+                          key={item.id}
+                          ref={(el) => {
+                            optionRefs.current[flatIndex] = el;
+                          }}
+                          id={`${listboxId}-${item.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onMouseEnter={() => setActiveIndex(flatIndex)}
+                          onClick={() => executeAndClose(item.execute)}
+                          className={`flex w-full items-center justify-between gap-3 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors ${
+                            isSelected
+                              ? "border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text)]"
+                              : "border-transparent text-[var(--text-muted)] hover:bg-[var(--surface-muted)]/60"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <Icon
+                              className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
+                              strokeWidth={1.7}
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-[var(--text)]">
+                                {item.title}
+                              </div>
+                              {item.subtitle && (
+                                <div className="truncate text-[11px] text-[var(--text-subtle)]">
+                                  {item.subtitle}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {isSelected && (
+                            <CornerDownLeft
+                              className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)]"
+                              strokeWidth={1.7}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center justify-between border-t border-[var(--border)] bg-[var(--surface-muted)]/50 px-3.5 py-2 text-[11px] text-[var(--text-subtle)]">
+          <span>Dùng ↑ ↓ để chọn · Enter để mở</span>
+          <span className="font-mono">Ctrl K</span>
+        </div>
+      </div>
+    </div>
+  );
+}

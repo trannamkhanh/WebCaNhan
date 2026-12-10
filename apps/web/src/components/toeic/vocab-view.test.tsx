@@ -530,4 +530,74 @@ describe("VocabView", () => {
     });
     expect(screen.queryByRole("alert")).toBeNull();
   });
+
+  it("jumps cleanly to initialSearchQuery across built-in tiers and custom words when searchToken increments", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-search-jump";
+
+    const { rerender } = render(
+      <VocabView
+        initialTier={450}
+        initialSearchQuery="negotiate"
+        searchToken={1}
+      />
+    );
+
+    await act(async () => {
+      firestoreMocks.progressNext?.({ docs: [] });
+      firestoreMocks.customNext?.({
+        docs: [
+          {
+            id: "cv-1",
+            data: () => ({
+              word: "onboarding",
+              meaningVi: "quy trình hội nhập nhân viên mới",
+              tier: 600,
+              topic: "Nhân sự",
+            }),
+          },
+        ],
+      });
+    });
+
+    // "negotiate" belongs to tier 750 -> jumps to tier 750 and displays "negotiate"
+    expect(
+      screen.getByRole("tab", { name: "750" }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng negotiate" })
+    ).toBeTruthy();
+
+    // Jump to a non-first word in tier 450 when searchToken increments
+    rerender(
+      <VocabView
+        initialTier={450}
+        initialSearchQuery="receipt"
+        searchToken={2}
+      />
+    );
+    expect(
+      screen.getByRole("tab", { name: "450" }).getAttribute("aria-selected")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng receipt" })
+    ).toBeTruthy();
+
+    // Jump to a custom word even when initialTier is null -> switches to "Từ của tôi"
+    rerender(
+      <VocabView
+        initialTier={null}
+        initialSearchQuery="onboarding"
+        searchToken={3}
+      />
+    );
+    expect(
+      screen
+        .getByRole("tab", { name: /Từ của tôi/i })
+        .getAttribute("aria-selected")
+    ).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "Lật thẻ từ vựng onboarding" })
+    ).toBeTruthy();
+  });
 });
