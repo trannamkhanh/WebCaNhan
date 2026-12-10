@@ -350,4 +350,61 @@ describe("ConverterView", () => {
     expect(screen.getByText("fast-second.pdf")).toBeTruthy();
     expect(screen.queryByText("slow-first.pdf")).toBeNull();
   });
+
+  it("allows cancelling an in-flight remote conversion cleanly without displaying an error", async () => {
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/health")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ status: "ok" }), { status: 200 })
+        );
+      }
+      if (url === "/api/converter/token") {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              token: "jwt-123",
+              expiresIn: 120,
+              converterBaseUrl: "https://conv.example.com",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        );
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => {
+          reject(new DOMException("Aborted", "AbortError"));
+        });
+      });
+    });
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    const { container } = render(<ConverterView />);
+    const fileInput = container.querySelector(
+      'input[type="file"]'
+    ) as HTMLInputElement;
+    const validPdf = new File(["%PDF-1.4\nhello"], "long.pdf", {
+      type: "application/pdf",
+    });
+
+    await act(async () => {
+      fireEvent.change(fileInput, { target: { files: [validPdf] } });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Chuyển sang Word/i }));
+      await Promise.resolve();
+    });
+
+    const cancelBtn = screen.getByRole("button", { name: /Hủy/i });
+    await act(async () => {
+      fireEvent.click(cancelBtn);
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: /Chuyển sang Word/i })
+    ).toBeTruthy();
+  });
 });

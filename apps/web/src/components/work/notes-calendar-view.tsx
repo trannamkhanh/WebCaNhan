@@ -239,13 +239,20 @@ function buildMonthGrid(anchorMonth: Date): Date[] {
   return days;
 }
 
+function formatWeekdayShortVi(date: Date): string {
+  const day = date.getDay();
+  return day === 0 ? "CN" : `T${day + 1}`;
+}
+
 function formatRelativeDayPrefix(date: Date, referenceDate: Date): string {
   const todayKey = toDayKey(referenceDate);
   const tomorrowKey = toDayKey(addDays(referenceDate, 1));
   const targetKey = toDayKey(date);
   if (targetKey === todayKey) return "Hôm nay";
-  if (targetKey === tomorrowKey) return "Ngày mai";
-  return formatShortDateVi(date);
+  if (targetKey === tomorrowKey) {
+    return `Ngày mai (${formatWeekdayShortVi(date)}, ${formatShortDateVi(date)})`;
+  }
+  return `${formatWeekdayShortVi(date)}, ${formatShortDateVi(date)}`;
 }
 
 function formatReminderLabel(minutes: ReminderMinutes): string {

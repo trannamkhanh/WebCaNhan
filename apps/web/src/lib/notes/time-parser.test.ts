@@ -175,4 +175,106 @@ describe("parseNoteScheduleLines", () => {
     expect(mutedEntry?.muted).toBe(true);
     expect(second.filter((line) => !line.muted)).toHaveLength(3);
   });
+
+  it("parses Vietnamese and English weekdays with optional week modifiers and ignores ordinal/location false positives", () => {
+    // ref = Thứ 5, 10/12/2026 08:00
+    const content = [
+      "18h thứ 6 đi họp nhóm",
+      "thứ 6 18h nộp slide",
+      "9h thứ bảy cafe với team",
+      "10h chủ nhật về quê",
+      "8h thứ 2 họp giao ban",
+      "18h thứ 6 tuần sau nộp báo cáo",
+      "15h thứ 5 tuần này chốt điểm",
+      "15h thứ 5 tuần sau tổng kết",
+      "7h tối thứ 6 ăn liên hoan",
+      "tối thứ 6 7h ôn TOEIC",
+      "chiều thứ 7 lúc 3h30 đá bóng",
+      "19h T6 review đồ án",
+      "8h CN chạy bộ",
+      "15h ngày 15/12 bảo vệ đồ án",
+      "Friday 6pm Team dinner",
+      "next Monday 9am Standup",
+      "14h họp lần thứ 2",
+      "09:00 ôn chương thứ 5",
+      "16h họp tại phòng T6",
+    ].join("\n");
+
+    const parsed = parseNoteScheduleLines(content, ref, []);
+    expect(parsed).toHaveLength(19);
+
+    // 18h thứ 6 đi họp nhóm -> Thứ 6, 11/12/2026 18:00
+    expect(parsed[0]).toMatchObject({ timeLabel: "18:00", title: "đi họp nhóm" });
+    expect(parsed[0].startAt.getDate()).toBe(11);
+
+    // thứ 6 18h nộp slide -> Thứ 6, 11/12/2026 18:00
+    expect(parsed[1]).toMatchObject({ timeLabel: "18:00", title: "nộp slide" });
+    expect(parsed[1].startAt.getDate()).toBe(11);
+
+    // 9h thứ bảy -> Thứ 7, 12/12/2026 09:00
+    expect(parsed[2]).toMatchObject({ timeLabel: "09:00", title: "cafe với team" });
+    expect(parsed[2].startAt.getDate()).toBe(12);
+
+    // 10h chủ nhật -> CN, 13/12/2026 10:00
+    expect(parsed[3]).toMatchObject({ timeLabel: "10:00", title: "về quê" });
+    expect(parsed[3].startAt.getDate()).toBe(13);
+
+    // 8h thứ 2 -> Thứ 2, 14/12/2026 08:00
+    expect(parsed[4]).toMatchObject({ timeLabel: "08:00", title: "họp giao ban" });
+    expect(parsed[4].startAt.getDate()).toBe(14);
+
+    // 18h thứ 6 tuần sau -> Thứ 6, 18/12/2026 18:00
+    expect(parsed[5]).toMatchObject({ timeLabel: "18:00", title: "nộp báo cáo" });
+    expect(parsed[5].startAt.getDate()).toBe(18);
+
+    // 15h thứ 5 tuần này -> Hôm nay, 10/12/2026 15:00
+    expect(parsed[6]).toMatchObject({ timeLabel: "15:00", title: "chốt điểm" });
+    expect(parsed[6].startAt.getDate()).toBe(10);
+
+    // 15h thứ 5 tuần sau -> Thứ 5, 17/12/2026 15:00
+    expect(parsed[7]).toMatchObject({ timeLabel: "15:00", title: "tổng kết" });
+    expect(parsed[7].startAt.getDate()).toBe(17);
+
+    // 7h tối thứ 6 -> 11/12 19:00
+    expect(parsed[8]).toMatchObject({ timeLabel: "19:00", title: "ăn liên hoan" });
+    expect(parsed[8].startAt.getDate()).toBe(11);
+
+    // tối thứ 6 7h -> 11/12 19:00
+    expect(parsed[9]).toMatchObject({ timeLabel: "19:00", title: "ôn TOEIC" });
+    expect(parsed[9].startAt.getDate()).toBe(11);
+
+    // chiều thứ 7 lúc 3h30 -> 12/12 15:30
+    expect(parsed[10]).toMatchObject({ timeLabel: "15:30", title: "đá bóng" });
+    expect(parsed[10].startAt.getDate()).toBe(12);
+
+    // 19h T6 -> 11/12 19:00
+    expect(parsed[11]).toMatchObject({ timeLabel: "19:00", title: "review đồ án" });
+    expect(parsed[11].startAt.getDate()).toBe(11);
+
+    // 8h CN -> 13/12 08:00
+    expect(parsed[12]).toMatchObject({ timeLabel: "08:00", title: "chạy bộ" });
+    expect(parsed[12].startAt.getDate()).toBe(13);
+
+    // 15h ngày 15/12 -> 15/12 15:00, stripped "ngày"
+    expect(parsed[13]).toMatchObject({ timeLabel: "15:00", title: "bảo vệ đồ án" });
+    expect(parsed[13].startAt.getDate()).toBe(15);
+
+    // Friday 6pm -> 11/12 18:00
+    expect(parsed[14]).toMatchObject({ timeLabel: "18:00", title: "Team dinner" });
+    expect(parsed[14].startAt.getDate()).toBe(11);
+
+    // next Monday 9am -> 14/12 09:00
+    expect(parsed[15]).toMatchObject({ timeLabel: "09:00", title: "Standup" });
+    expect(parsed[15].startAt.getDate()).toBe(14);
+
+    // False-positive guards stay on today (10/12) with intact title
+    expect(parsed[16]).toMatchObject({ timeLabel: "14:00", title: "họp lần thứ 2" });
+    expect(parsed[16].startAt.getDate()).toBe(10);
+
+    expect(parsed[17]).toMatchObject({ timeLabel: "09:00", title: "ôn chương thứ 5" });
+    expect(parsed[17].startAt.getDate()).toBe(10);
+
+    expect(parsed[18]).toMatchObject({ timeLabel: "16:00", title: "họp tại phòng T6" });
+    expect(parsed[18].startAt.getDate()).toBe(10);
+  });
 });

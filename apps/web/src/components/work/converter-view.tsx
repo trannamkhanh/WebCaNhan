@@ -33,6 +33,7 @@ import {
   type PdfImageMime,
 } from "@/lib/converter/client-pdf";
 import {
+  ConverterClientError,
   convertRemoteFile,
   prewarmConverter,
   validateRemoteFileSize,
@@ -238,6 +239,7 @@ export function ConverterView() {
   // Remote conversion state
   const [remoteFile, setRemoteFile] = useState<File | null>(null);
   const [showColdStartNotice, setShowColdStartNotice] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
 
   // Client: Ảnh -> PDF
   const [queuedImages, setQueuedImages] = useState<QueuedImageItem[]>([]);
@@ -261,6 +263,8 @@ export function ConverterView() {
 
   const mountedRef = useRef(true);
   const coldStartTimerRef = useRef<number | null>(null);
+  const elapsedTimerRef = useRef<number | null>(null);
+  const remoteAbortRef = useRef<AbortController | null>(null);
   const activeBlobUrlsRef = useRef<Set<string>>(new Set());
   const revokeTimersRef = useRef<number[]>([]);
   const splitRequestIdRef = useRef(0);
@@ -269,6 +273,10 @@ export function ConverterView() {
     if (coldStartTimerRef.current !== null) {
       window.clearTimeout(coldStartTimerRef.current);
       coldStartTimerRef.current = null;
+    }
+    if (elapsedTimerRef.current !== null) {
+      window.clearInterval(elapsedTimerRef.current);
+      elapsedTimerRef.current = null;
     }
   }, []);
 
@@ -308,6 +316,8 @@ export function ConverterView() {
     return () => {
       mountedRef.current = false;
       splitRequestIdRef.current += 1;
+      remoteAbortRef.current?.abort();
+      remoteAbortRef.current = null;
       clearColdStartTimer();
       for (const timerId of revokeTimersRef.current) {
         window.clearTimeout(timerId);
@@ -393,7 +403,11 @@ export function ConverterView() {
     resetMessages();
     setIsProcessing(true);
     setShowColdStartNotice(false);
+    setElapsedSeconds(0);
     clearColdStartTimer();
+
+    const controller = new AbortController();
+    remoteAbortRef.current = controller;
 
     coldStartTimerRef.current = window.setTimeout(() => {
       if (mountedRef.current) {
@@ -401,22 +415,44 @@ export function ConverterView() {
       }
     }, COLD_START_DELAY_MS);
 
+    elapsedTimerRef.current = window.setInterval(() => {
+      if (mountedRef.current) {
+        setElapsedSeconds((prev) => prev + 1);
+      }
+    }, 1000);
+
     try {
-      const result = await convertRemoteFile(kind, remoteFile, getIdToken);
+      const result = await convertRemoteFile(
+        kind,
+        remoteFile,
+        getIdToken,
+        fetch,
+        { signal: controller.signal }
+      );
       if (!mountedRef.current) return;
       triggerBlobDownload(result.blob, result.filename);
       setSuccessMessage(`Đã chuyển đổi và tải xuống: ${result.filename}`);
     } catch (err) {
       if (!mountedRef.current) return;
+      if (
+        err instanceof ConverterClientError &&
+        err.code === "CONVERSION_CANCELLED"
+      ) {
+        return;
+      }
       setErrorMessage(
         err instanceof Error && err.message
           ? err.message
           : "Không thể chuyển đổi tài liệu lúc này. Vui lòng thử lại sau."
       );
     } finally {
+      if (remoteAbortRef.current === controller) {
+        remoteAbortRef.current = null;
+      }
       clearColdStartTimer();
       if (mountedRef.current) {
         setShowColdStartNotice(false);
+        setElapsedSeconds(0);
         setIsProcessing(false);
       }
     }
@@ -851,12 +887,26 @@ export function ConverterView() {
               <div className="flex items-start gap-2.5 rounded-lg border border-[var(--status-warn-border)] bg-[var(--status-warn-bg)] px-3.5 py-2.5 text-xs text-[var(--status-warn)]">
                 <Clock className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
                 <span>
-                  Hệ thống đang khởi động bộ chuyển đổi, lần đầu có thể mất 25–40 giây...
+                  {elapsedSeconds >= 25
+                    ? "Tài liệu có dung lượng lớn hoặc nhiều trang đang được xử lý. Nếu file quá dài, bạn có thể hủy và tách nhỏ trang ở tab Gộp / Tách PDF để chuyển nhanh hơn."
+                    : "Hệ thống đang khởi động bộ chuyển đổi, lần đầu có thể mất 25–40 giây..."}
                 </span>
               </div>
             )}
 
-            <div className="flex items-center justify-end">
+            <div className="flex items-center justify-end gap-2">
+              {isProcessing && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    remoteAbortRef.current?.abort();
+                  }}
+                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <span>Hủy</span>
+                </button>
+              )}
               <button
                 type="button"
                 disabled={isProcessing || isDemoMode || !remoteFile}
@@ -870,9 +920,11 @@ export function ConverterView() {
                 ) : (
                   <Download className="h-4 w-4" strokeWidth={1.7} />
                 )}
-                <span>
+                <span className="tabular-nums">
                   {isProcessing
-                    ? "Đang chuyển đổi..."
+                    ? elapsedSeconds > 0
+                      ? `Đang chuyển đổi... (${elapsedSeconds}s)`
+                      : "Đang chuyển đổi..."
                     : activeTab === "pdf-to-docx"
                       ? "Chuyển sang Word"
                       : "Chuyển sang PDF"}

@@ -1,4 +1,5 @@
 export const MAX_REMOTE_BYTES = 15 * 1024 * 1024;
+export const REMOTE_CONVERT_TIMEOUT_MS = 105_000;
 
 export type RemoteConvertKind = "pdf-to-docx" | "docx-to-pdf";
 
@@ -40,6 +41,11 @@ const ERROR_MESSAGES_VI: Record<string, string> = {
     "Dịch vụ chuyển đổi tài liệu hiện chưa được cấu hình sẵn sàng.",
   CONVERSION_FAILED:
     "Không thể chuyển đổi tài liệu lúc này. Vui lòng kiểm tra lại nội dung file và thử lại.",
+  CONVERSION_TIMEOUT:
+    "Tài liệu quá dài hoặc có nhiều hình ảnh phức tạp nên vượt quá thời gian xử lý. Bạn có thể tách nhỏ file rồi thử lại để chuyển nhanh hơn.",
+  CONVERTER_BUSY:
+    "Hệ thống đang xử lý một tài liệu khác. Vui lòng thử lại sau vài giây.",
+  CONVERSION_CANCELLED: "Đã hủy chuyển đổi.",
   INTERNAL_ERROR:
     "Không thể chuyển đổi tài liệu lúc này. Vui lòng thử lại sau.",
 };
@@ -136,6 +142,8 @@ function inferCodeFromStatus(status: number): string {
   if (status === 403) return "FORBIDDEN";
   if (status === 413) return "FILE_TOO_LARGE";
   if (status === 422) return "INVALID_FILE";
+  if (status === 503) return "CONVERTER_BUSY";
+  if (status === 504) return "CONVERSION_TIMEOUT";
   return "CONVERSION_FAILED";
 }
 
@@ -200,13 +208,22 @@ export async function convertRemoteFile(
   kind: RemoteConvertKind,
   file: File,
   getIdToken: () => Promise<string>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  options?: { signal?: AbortSignal; timeoutMs?: number }
 ): Promise<RemoteConversionResult> {
   const sizeError = validateRemoteFileSize(file.size);
   if (sizeError) {
     throw new ConverterClientError(
       sizeError,
       file.size > MAX_REMOTE_BYTES ? "FILE_TOO_LARGE" : "INVALID_FILE"
+    );
+  }
+
+  const externalSignal = options?.signal;
+  if (externalSignal?.aborted) {
+    throw new ConverterClientError(
+      mapConverterErrorVi("CONVERSION_CANCELLED"),
+      "CONVERSION_CANCELLED"
     );
   }
 
@@ -230,6 +247,13 @@ export async function convertRemoteFile(
     );
   }
 
+  if (externalSignal?.aborted) {
+    throw new ConverterClientError(
+      mapConverterErrorVi("CONVERSION_CANCELLED"),
+      "CONVERSION_CANCELLED"
+    );
+  }
+
   let tokenResponse: Response;
   try {
     tokenResponse = await fetchImpl("/api/converter/token", {
@@ -237,8 +261,15 @@ export async function convertRemoteFile(
       headers: {
         Authorization: `Bearer ${firebaseIdToken}`,
       },
+      ...(externalSignal ? { signal: externalSignal } : {}),
     });
   } catch {
+    if (externalSignal?.aborted) {
+      throw new ConverterClientError(
+        mapConverterErrorVi("CONVERSION_CANCELLED"),
+        "CONVERSION_CANCELLED"
+      );
+    }
     throw new ConverterClientError(
       "Không thể xác thực phiên chuyển đổi. Vui lòng kiểm tra kết nối mạng và thử lại."
     );
@@ -283,6 +314,31 @@ export async function convertRemoteFile(
   const formData = new FormData();
   formData.append("file", file);
 
+  const timeoutMs = options?.timeoutMs ?? REMOTE_CONVERT_TIMEOUT_MS;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const onExternalAbort = () => {
+    controller.abort();
+  };
+  if (externalSignal) {
+    if (externalSignal.aborted) {
+      throw new ConverterClientError(
+        mapConverterErrorVi("CONVERSION_CANCELLED"),
+        "CONVERSION_CANCELLED"
+      );
+    }
+    externalSignal.addEventListener("abort", onExternalAbort, { once: true });
+  }
+
+  const timeoutId =
+    timeoutMs > 0
+      ? setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs)
+      : null;
+
   let convertResponse: Response;
   try {
     convertResponse = await fetchImpl(`${converterBaseUrl}/convert/${kind}`, {
@@ -291,12 +347,30 @@ export async function convertRemoteFile(
         Authorization: `Bearer ${converterToken}`,
       },
       body: formData,
+      signal: controller.signal,
     });
   } catch {
+    if (externalSignal?.aborted) {
+      throw new ConverterClientError(
+        mapConverterErrorVi("CONVERSION_CANCELLED"),
+        "CONVERSION_CANCELLED"
+      );
+    }
+    if (timedOut) {
+      throw new ConverterClientError(
+        mapConverterErrorVi("CONVERSION_TIMEOUT"),
+        "CONVERSION_TIMEOUT"
+      );
+    }
     throw new ConverterClientError(
       "Không thể kết nối tới dịch vụ chuyển đổi lúc này. Vui lòng thử lại sau ít giây.",
       "CONVERSION_FAILED"
     );
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId);
+    }
+    externalSignal?.removeEventListener("abort", onExternalAbort);
   }
 
   if (!convertResponse.ok) {

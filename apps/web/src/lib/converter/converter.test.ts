@@ -112,6 +112,63 @@ describe("remote converter client helpers", () => {
     expect(mapConverterErrorVi("CONVERSION_FAILED")).toMatch(
       /Không thể chuyển đổi/i
     );
+    expect(mapConverterErrorVi("CONVERSION_TIMEOUT")).toMatch(
+      /thời gian xử lý|tách nhỏ/i
+    );
+    expect(mapConverterErrorVi("CONVERTER_BUSY")).toMatch(
+      /đang xử lý một tài liệu khác/i
+    );
+  });
+
+  it("aborts with CONVERSION_TIMEOUT when remote fetch exceeds timeoutMs and CONVERSION_CANCELLED on user abort", async () => {
+    const getIdTokenMock = vi.fn().mockResolvedValue("firebase-id-token-123");
+    const makeHangingFetch = () =>
+      vi
+        .fn()
+        .mockResolvedValueOnce(
+          new Response(
+            JSON.stringify({
+              token: "converter-jwt-abc",
+              expiresIn: 120,
+              converterBaseUrl: "https://converter.example.com",
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        )
+        .mockImplementationOnce((_url: string, init?: RequestInit) => {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              reject(new DOMException("Aborted", "AbortError"));
+            });
+          });
+        });
+
+    const inputFile = new File(["%PDF-1.4\n"], "slow.pdf", {
+      type: "application/pdf",
+    });
+
+    await expect(
+      convertRemoteFile(
+        "pdf-to-docx",
+        inputFile,
+        getIdTokenMock,
+        makeHangingFetch() as unknown as typeof fetch,
+        { timeoutMs: 25 }
+      )
+    ).rejects.toMatchObject({ code: "CONVERSION_TIMEOUT" });
+
+    const userController = new AbortController();
+    const cancelPromise = convertRemoteFile(
+      "pdf-to-docx",
+      inputFile,
+      getIdTokenMock,
+      makeHangingFetch() as unknown as typeof fetch,
+      { signal: userController.signal, timeoutMs: 5000 }
+    );
+    setTimeout(() => userController.abort(), 15);
+    await expect(cancelPromise).rejects.toMatchObject({
+      code: "CONVERSION_CANCELLED",
+    });
   });
 
   it("aborts BEFORE calling fetch when file.size > MAX_REMOTE_BYTES", async () => {

@@ -26,6 +26,89 @@ const CURRENCY_OR_UNIT_SUFFIX_RE =
 const NAME_PREFIX_RE =
   /(?:với|cùng|anh|chị|bạn|cô|chú|bác|em|hoa|cây)\s+$/iu;
 
+const ORDINAL_WEEKDAY_PREFIX_RE =
+  /(?:lần|phần|bài|chương|câu|mục|bước|tầng|hạng|kỳ|đợt|người|quyển|cuốn|trang|tập|số|điều|khoản)\s+$/iu;
+
+const LOCATION_CODE_PREFIX_RE =
+  /(?:phòng|tòa|nhà|khu|sảnh|cổng|lô|tầng|bến|ga|cửa|bàn|ghế|xe|tuyến|mã|số)\s+$/iu;
+
+const WEEKDAY_NAME_TO_JS_DAY: Record<string, number> = {
+  "2": 1,
+  hai: 1,
+  t2: 1,
+  mon: 1,
+  monday: 1,
+  "3": 2,
+  ba: 2,
+  t3: 2,
+  tue: 2,
+  tues: 2,
+  tuesday: 2,
+  "4": 3,
+  "tư": 3,
+  tu: 3,
+  t4: 3,
+  wed: 3,
+  wednesday: 3,
+  "5": 4,
+  "năm": 4,
+  nam: 4,
+  t5: 4,
+  thu: 4,
+  thur: 4,
+  thurs: 4,
+  thursday: 4,
+  "6": 5,
+  "sáu": 5,
+  sau: 5,
+  t6: 5,
+  fri: 5,
+  friday: 5,
+  "7": 6,
+  "bảy": 6,
+  "bẩy": 6,
+  bay: 6,
+  t7: 6,
+  sat: 6,
+  saturday: 6,
+  "chủ nhật": 0,
+  "chu nhat": 0,
+  cn: 0,
+  sun: 0,
+  sunday: 0,
+};
+
+function resolveWeekdayOffset(
+  referenceDate: Date,
+  targetJsDay: number,
+  modifier: "none" | "this" | "next"
+): number {
+  const refDay = referenceDate.getDay(); // 0=Sun..6=Sat
+  const refMon = (refDay + 6) % 7; // 0=Mon..6=Sun
+  const targetMon = (targetJsDay + 6) % 7;
+
+  if (modifier === "next") {
+    const daysUntilNextMonday = 7 - refMon;
+    return daysUntilNextMonday + targetMon;
+  }
+  if (modifier === "this") {
+    return targetMon - refMon;
+  }
+  return (targetJsDay - refDay + 7) % 7;
+}
+
+function parseWeekModifierVi(raw: string | undefined): "none" | "this" | "next" {
+  if (!raw) return "none";
+  const normalized = raw.toLowerCase().replace(/\s+/g, " ").trim();
+  if (normalized === "tuần sau" || normalized === "tuần tới") {
+    return "next";
+  }
+  if (normalized === "tuần này") {
+    return "this";
+  }
+  return "none";
+}
+
 /**
  * Computes a deterministic, collision-resistant short key for a normalized note line.
  * Keeps `ignoredLineKeys` stable when unrelated lines are inserted, removed, or reordered.
@@ -75,7 +158,7 @@ function extractDateToken(
   referenceDate: Date
 ): ExtractedDateResult {
   const explicitDateRe =
-    /(?<![\p{L}\p{N}/.-])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\p{L}\p{N}/.-])/gu;
+    /(?<![\p{L}\p{N}/.-])(?:ngày\s+)?(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?(?![\p{L}\p{N}/.-])/giu;
 
   for (const match of line.matchAll(explicitDateRe)) {
     const full = match[0];
@@ -185,6 +268,83 @@ function extractDateToken(
     }
   }
 
+  // Vietnamese full/numbered weekdays: thứ 2..7, thứ hai..bảy, chủ nhật (+ optional tuần này/sau/tới)
+  const viWeekdayRe =
+    /(?<![\p{L}\p{N}])(?:ngày\s+)?(?:(thứ)\s+(2|3|4|5|6|7|hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bẩy|bay)|(chủ\s+nhật|chu\s+nhat))(?:\s+(tuần\s+này|tuần\s+sau|tuần\s+tới))?(?![\p{L}\p{N}])/giu;
+  for (const match of line.matchAll(viWeekdayRe)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const before = line.slice(0, start);
+    if (match[1] && ORDINAL_WEEKDAY_PREFIX_RE.test(before)) {
+      continue;
+    }
+
+    const dayKey = match[2]
+      ? match[2].toLowerCase()
+      : (match[3] ?? "").toLowerCase().replace(/\s+/g, " ");
+    const targetJsDay = WEEKDAY_NAME_TO_JS_DAY[dayKey];
+    if (targetJsDay === undefined) {
+      continue;
+    }
+
+    const modifier = parseWeekModifierVi(match[4]);
+    const offsetDays = resolveWeekdayOffset(referenceDate, targetJsDay, modifier);
+    return {
+      date: addLocalDays(referenceDate, offsetDays),
+      span: { start, end },
+      invalidExplicitDate: false,
+    };
+  }
+
+  // Vietnamese short weekday codes: T2..T7, CN (+ optional tuần này/sau/tới)
+  const viShortWeekdayRe =
+    /(?<![\p{L}\p{N}])(?:ngày\s+)?(t[2-7]|cn)(?:\s+(tuần\s+này|tuần\s+sau|tuần\s+tới))?(?![\p{L}\p{N}])/giu;
+  for (const match of line.matchAll(viShortWeekdayRe)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const before = line.slice(0, start);
+    if (LOCATION_CODE_PREFIX_RE.test(before)) {
+      continue;
+    }
+
+    const dayKey = match[1].toLowerCase();
+    const targetJsDay = WEEKDAY_NAME_TO_JS_DAY[dayKey];
+    if (targetJsDay === undefined) {
+      continue;
+    }
+
+    const modifier = parseWeekModifierVi(match[2]);
+    const offsetDays = resolveWeekdayOffset(referenceDate, targetJsDay, modifier);
+    return {
+      date: addLocalDays(referenceDate, offsetDays),
+      span: { start, end },
+      invalidExplicitDate: false,
+    };
+  }
+
+  // English weekdays: Monday..Sunday, Mon..Sun (+ optional this/next)
+  const enWeekdayRe =
+    /(?<![\p{L}\p{N}])(?:(this|next)\s+)?(monday|mon|tuesday|tues|tue|wednesday|wed|thursday|thurs|thur|thu|friday|fri|saturday|sat|sunday|sun)(?![\p{L}\p{N}])/giu;
+  for (const match of line.matchAll(enWeekdayRe)) {
+    const start = match.index ?? 0;
+    const end = start + match[0].length;
+    const dayKey = match[2].toLowerCase();
+    const targetJsDay = WEEKDAY_NAME_TO_JS_DAY[dayKey];
+    if (targetJsDay === undefined) {
+      continue;
+    }
+
+    const modRaw = match[1]?.toLowerCase();
+    const modifier: "none" | "this" | "next" =
+      modRaw === "next" ? "next" : modRaw === "this" ? "this" : "none";
+    const offsetDays = resolveWeekdayOffset(referenceDate, targetJsDay, modifier);
+    return {
+      date: addLocalDays(referenceDate, offsetDays),
+      span: { start, end },
+      invalidExplicitDate: false,
+    };
+  }
+
   return {
     date: addLocalDays(referenceDate, 0),
     span: null,
@@ -268,9 +428,9 @@ function extractTimeToken(
 
   const candidates: Candidate[] = [];
 
-  // Pattern A: [period] HH:MM [am|pm|period]
+  // Pattern A: [period] [lúc] HH:MM [am|pm|period]
   const colonRe =
-    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(?<!\d[.,])(\d{1,2}):(\d{2})(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
+    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+(?:lúc\s+)?)?(?<!\d[.,])(\d{1,2}):(\d{2})(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
   for (const m of masked.matchAll(colonRe)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
@@ -289,9 +449,9 @@ function extractTimeToken(
     });
   }
 
-  // Pattern B: [period] Hh[MM] / H giờ [MM] [am|pm|period]
+  // Pattern B: [period] [lúc] Hh[MM] / H giờ [MM] [am|pm|period]
   const hourMarkerRe =
-    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+)?(?<!\d[.,])(\d{1,2})\s*(?:h|giờ)(?:\s*(\d{2})(?:\s*(?:phút|p))?)?(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
+    /(?<![\p{L}\p{N}.:/-])(?:(sáng|trưa|chiều|tối|đêm)\s+(?:lúc\s+)?)?(?<!\d[.,])(\d{1,2})\s*(?:h|giờ)(?:\s*(\d{2})(?:\s*(?:phút|p))?)?(?:\s*(am|pm|sáng|trưa|chiều|tối|đêm))?(?![\p{L}\p{N}:])/giu;
   for (const m of masked.matchAll(hourMarkerRe)) {
     const start = m.index ?? 0;
     const end = start + m[0].length;
@@ -407,18 +567,23 @@ function cleanEventTitle(
   let text = removeSpans(rawLine, spans);
   text = text.replace(/\s+/g, " ").trim();
 
-  // Strip leading list bullets / checkboxes / punctuation
+  // Strip leading list bullets / checkboxes / punctuation and connectors
   text = text
     .replace(/^(?:[-*•]+|\[[ xX]\])\s*/u, "")
-    .replace(/^[,:;–—-]+\s*/u, "")
-    .replace(/^(?:vào\s+lúc|vào\s+ngày|vào|lúc|at|on)\s+/iu, "")
     .replace(/^[,:;–—-]+\s*/u, "");
+  for (let i = 0; i < 2; i += 1) {
+    text = text
+      .replace(/^(?:vào\s+lúc|vào\s+ngày|vào|lúc|at|on)\s+/iu, "")
+      .replace(/^[,:;–—-]+\s*/u, "");
+  }
 
   // Strip trailing dangling connectors when time/date appeared at the end of a sentence
-  text = text
-    .replace(/\s+(?:vào\s+lúc|vào\s+ngày|vào|lúc|ngày|at|on)$/iu, "")
-    .replace(/\s*[,:;–—-]+$/u, "")
-    .trim();
+  for (let i = 0; i < 2; i += 1) {
+    text = text
+      .replace(/\s+(?:vào\s+lúc|vào\s+ngày|vào|lúc|ngày|at|on)$/iu, "")
+      .replace(/\s*[,:;–—-]+$/u, "")
+      .trim();
+  }
 
   return text.slice(0, 200);
 }

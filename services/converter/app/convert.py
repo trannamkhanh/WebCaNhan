@@ -9,15 +9,15 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import unicodedata
 from urllib.parse import quote
 import weakref
+import xml.etree.ElementTree as ET
 import zipfile
 
-import docx
 from starlette.datastructures import UploadFile
-from pdf2docx import Converter
 import pymupdf
 
 MAX_UPLOAD_BYTES = 15 * 1024 * 1024
@@ -25,7 +25,9 @@ MAX_DOCX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_MULTIPART_BODY_BYTES = MAX_UPLOAD_BYTES + 1024 * 1024
 UPLOAD_CHUNK_SIZE = 64 * 1024
 MIN_DIGITAL_PDF_CHARS = 10
-LIBREOFFICE_TIMEOUT_SECONDS = 90
+LIBREOFFICE_TIMEOUT_SECONDS = 75
+PDF2DOCX_TIMEOUT_SECONDS = 75
+LOCK_WAIT_TIMEOUT_SECONDS = 8
 
 DOCX_MEDIA_TYPE = (
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
@@ -112,6 +114,29 @@ class ConversionFailedError(ConverterError):
         self, message: str = "Không thể chuyển đổi file vào lúc này."
     ) -> None:
         super().__init__(500, "CONVERSION_FAILED", message)
+
+
+class ConversionTimeoutError(ConverterError):
+    """Raised when a conversion exceeds the per-job hard timeout."""
+
+    def __init__(
+        self,
+        message: str = (
+            "Tài liệu quá dài hoặc có nhiều hình ảnh phức tạp nên vượt quá thời gian xử lý. "
+            "Bạn có thể tách nhỏ file rồi thử lại để chuyển nhanh hơn."
+        ),
+    ) -> None:
+        super().__init__(504, "CONVERSION_TIMEOUT", message)
+
+
+class ConverterBusyError(ConverterError):
+    """Raised when another conversion job holds the concurrency lock beyond wait budget."""
+
+    def __init__(
+        self,
+        message: str = "Hệ thống đang xử lý một tài liệu khác. Vui lòng thử lại sau vài giây.",
+    ) -> None:
+        super().__init__(503, "CONVERTER_BUSY", message)
 
 
 def get_tmp_root() -> Path | None:
@@ -215,6 +240,55 @@ async def save_upload_with_limit(
     return total_bytes
 
 
+def _kill_process_tree(proc: subprocess.Popen[str]) -> None:
+    """Force-terminate a subprocess and its POSIX session group cleanly."""
+    try:
+        if os.name == "posix":
+            os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.communicate(timeout=5)
+    except Exception:
+        pass
+
+
+def _run_subprocess_with_timeout(
+    cmd: list[str],
+    *,
+    timeout_seconds: float,
+    env: dict[str, str],
+    cwd: Path | None = None,
+) -> subprocess.Popen[str]:
+    """Run an external conversion command in its own process group with a strict hard timeout."""
+    proc: subprocess.Popen[str] | None = None
+    try:
+        popen_kwargs: dict[str, object] = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "text": True,
+            "env": env,
+        }
+        if cwd is not None:
+            popen_kwargs["cwd"] = str(cwd)
+        if os.name == "posix":
+            popen_kwargs["start_new_session"] = True
+
+        proc = subprocess.Popen(cmd, **popen_kwargs)  # type: ignore[arg-type]
+        proc.communicate(timeout=timeout_seconds)
+        return proc
+    except subprocess.TimeoutExpired as exc:
+        if proc is not None:
+            _kill_process_tree(proc)
+        raise ConversionTimeoutError() from exc
+    except (FileNotFoundError, OSError) as exc:
+        raise ConversionFailedError(
+            "Trình chuyển đổi tài liệu hiện không khả dụng."
+        ) from exc
+
+
 def _inspect_pdf_sync(input_path: Path) -> None:
     """Validate that a PDF is unencrypted and contains selectable digital text."""
     try:
@@ -241,21 +315,33 @@ def _inspect_pdf_sync(input_path: Path) -> None:
 
 
 def _run_pdf_to_docx_sync(input_path: Path, output_path: Path) -> None:
-    """Convert a validated digital PDF to DOCX with pdf2docx and close handles cleanly."""
-    converter: Converter | None = None
-    try:
-        converter = Converter(str(input_path))
-        converter.convert(str(output_path))
-    except ConverterError:
-        raise
-    except Exception as exc:
-        raise ConversionFailedError("Không thể chuyển đổi file PDF sang Word.") from exc
-    finally:
-        if converter is not None:
-            try:
-                converter.close()
-            except Exception:
-                pass
+    """Run pdf2docx in an isolated subprocess with a hard timeout so RAM and lock are bounded."""
+    service_root = Path(__file__).resolve().parent.parent
+    env = os.environ.copy()
+    existing_pythonpath = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = (
+        f"{service_root}{os.pathsep}{existing_pythonpath}"
+        if existing_pythonpath
+        else str(service_root)
+    )
+    env["OMP_NUM_THREADS"] = "1"
+    env["OPENBLAS_NUM_THREADS"] = "1"
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "app.pdf2docx_worker",
+        str(input_path),
+        str(output_path),
+    ]
+    proc = _run_subprocess_with_timeout(
+        cmd,
+        timeout_seconds=PDF2DOCX_TIMEOUT_SECONDS,
+        env=env,
+        cwd=service_root,
+    )
+    if proc.returncode != 0:
+        raise ConversionFailedError("Không thể chuyển đổi file PDF sang Word.")
 
 
 def _pdf_to_docx_job_sync(input_path: Path, output_path: Path) -> bytes:
@@ -268,13 +354,14 @@ def _pdf_to_docx_job_sync(input_path: Path, output_path: Path) -> bytes:
 
 
 def _validate_docx_sync(input_path: Path) -> None:
-    """Validate that the uploaded file is an intact OOXML .docx document."""
+    """Lightweight OOXML integrity and zip-bomb validation without full DOM memory overhead."""
     try:
         if not zipfile.is_zipfile(input_path):
             raise InvalidFileError("File Word (.docx) không đúng định dạng.")
         with zipfile.ZipFile(input_path, "r") as zf:
             infos = zf.infolist()
-            if "word/document.xml" not in {info.filename for info in infos}:
+            names = {info.filename for info in infos}
+            if "word/document.xml" not in names or "[Content_Types].xml" not in names:
                 raise InvalidFileError(
                     "File Word (.docx) thiếu cấu trúc tài liệu hợp lệ."
                 )
@@ -283,7 +370,8 @@ def _validate_docx_sync(input_path: Path) -> None:
                 raise InvalidFileError(
                     "Dung lượng giải nén của file Word (.docx) vượt quá giới hạn an toàn."
                 )
-        docx.Document(str(input_path))
+            with zf.open("word/document.xml", "r") as xml_stream:
+                ET.parse(xml_stream)
     except ConverterError:
         raise
     except Exception as exc:
@@ -292,22 +380,44 @@ def _validate_docx_sync(input_path: Path) -> None:
         ) from exc
 
 
+def _prepare_libreoffice_profile(out_dir: Path) -> Path:
+    """Copy the build-time pre-warmed LibreOffice profile if available to avoid cold profile init."""
+    profile_dir = out_dir / "lo_profile"
+    template_raw = os.environ.get("LIBREOFFICE_PROFILE_TEMPLATE", "").strip()
+    if template_raw:
+        template_path = Path(template_raw)
+        if template_path.is_dir():
+            shutil.copytree(template_path, profile_dir, dirs_exist_ok=True)
+            return profile_dir
+    profile_dir.mkdir(exist_ok=True)
+    return profile_dir
+
+
 def _run_docx_to_pdf_sync(
     input_path: Path, out_dir: Path, soffice_cmd: str
 ) -> Path:
-    """Invoke headless LibreOffice with an isolated user profile inside out_dir."""
-    profile_dir = out_dir / "lo_profile"
+    """Invoke headless LibreOffice with a pre-warmed isolated profile and hard timeout."""
+    profile_dir = _prepare_libreoffice_profile(out_dir)
     lo_home_dir = out_dir / "lo_home"
-    profile_dir.mkdir(exist_ok=True)
     lo_home_dir.mkdir(exist_ok=True)
 
     profile_uri = profile_dir.resolve().as_uri()
     env = os.environ.copy()
     env["HOME"] = str(lo_home_dir)
+    env["SAL_USE_VCLPLUGIN"] = "svp"
+    env["OMP_NUM_THREADS"] = "1"
+    env["OPENBLAS_NUM_THREADS"] = "1"
+    cache_dir_raw = os.environ.get("LIBREOFFICE_CACHE_DIR", "").strip()
+    if cache_dir_raw and Path(cache_dir_raw).is_dir():
+        env["XDG_CACHE_HOME"] = cache_dir_raw
 
     cmd = [
         soffice_cmd,
         "--headless",
+        "--invisible",
+        "--nologo",
+        "--nodefault",
+        "--nolockcheck",
         "--norestore",
         "--nofirststartwizard",
         f"-env:UserInstallation={profile_uri}",
@@ -318,46 +428,11 @@ def _run_docx_to_pdf_sync(
         str(input_path),
     ]
 
-    proc: subprocess.Popen[str] | None = None
-    try:
-        if os.name == "posix":
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-                start_new_session=True,
-            )
-        else:
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                text=True,
-                env=env,
-            )
-        proc.communicate(timeout=LIBREOFFICE_TIMEOUT_SECONDS)
-    except subprocess.TimeoutExpired as exc:
-        if proc is not None:
-            try:
-                if os.name == "posix":
-                    os.killpg(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-                else:
-                    proc.kill()
-            except OSError:
-                pass
-            try:
-                proc.communicate(timeout=5)
-            except Exception:
-                pass
-        raise ConversionFailedError(
-            "Trình chuyển đổi tài liệu không khả dụng hoặc quá thời gian xử lý."
-        ) from exc
-    except (FileNotFoundError, OSError) as exc:
-        raise ConversionFailedError(
-            "Trình chuyển đổi tài liệu không khả dụng hoặc quá thời gian xử lý."
-        ) from exc
+    proc = _run_subprocess_with_timeout(
+        cmd,
+        timeout_seconds=LIBREOFFICE_TIMEOUT_SECONDS,
+        env=env,
+    )
 
     if proc.returncode != 0:
         raise ConversionFailedError("Không thể chuyển đổi file Word sang PDF.")
@@ -388,7 +463,7 @@ async def _run_conversion_pipeline(
     invalid_magic_message: str,
     job_fn: Callable[[Path, Path], bytes],
 ) -> tuple[bytes, str]:
-    """Stream upload under 15 MB, run conversion job under lock, and always clean temp dir."""
+    """Stream upload under 15 MB, acquire lock with bounded wait, run conversion, and clean temp dir."""
     original_name = validate_extension(upload.filename, expected_ext)
     disposition = build_content_disposition(original_name, target_ext)
 
@@ -404,8 +479,19 @@ async def _run_conversion_pipeline(
             )
             await upload.close()
 
-            async with get_conversion_lock():
+            lock = get_conversion_lock()
+            try:
+                await asyncio.wait_for(
+                    lock.acquire(), timeout=LOCK_WAIT_TIMEOUT_SECONDS
+                )
+            except TimeoutError as exc:
+                raise ConverterBusyError() from exc
+
+            try:
                 result_bytes = await asyncio.to_thread(job_fn, input_path, tmp_dir)
+            finally:
+                lock.release()
+
             return result_bytes, disposition
         finally:
             await upload.close()

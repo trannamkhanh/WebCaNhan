@@ -808,18 +808,19 @@ def test_docx_to_pdf_rejects_oversized_uncompressed_zip_before_parsing(
 
     import app.convert as convert_mod
 
-    docx_called = False
+    xml_parse_called = False
 
-    def spy_docx_document(*_args, **_kwargs):
-        nonlocal docx_called
-        docx_called = True
-        raise AssertionError("docx.Document must not be called for oversized zip")
+    def spy_et_parse(*_args, **_kwargs):
+        nonlocal xml_parse_called
+        xml_parse_called = True
+        raise AssertionError("ET.parse must not be called for oversized zip")
 
-    monkeypatch.setattr(convert_mod.docx, "Document", spy_docx_document)
+    monkeypatch.setattr(convert_mod.ET, "parse", spy_et_parse)
 
     # Create a tiny compressed .docx archive whose uncompressed entry exceeds 64 MB
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("[Content_Types].xml", "<Types/>")
         zf.writestr("word/document.xml", "<w:document/>")
         zf.writestr("word/media/huge.bin", b"\x00" * (65 * 1024 * 1024))
     bomb_bytes = buf.getvalue()
@@ -844,7 +845,7 @@ def test_docx_to_pdf_rejects_oversized_uncompressed_zip_before_parsing(
     )
     assert resp.status_code == 422
     assert resp.json()["detail"]["code"] == "INVALID_FILE"
-    assert docx_called is False
+    assert xml_parse_called is False
     assert list(tmp_root.iterdir()) == []
 
 
@@ -890,6 +891,167 @@ def test_docx_to_pdf_timeout_kills_process_and_cleans_temp_dir(monkeypatch, tmp_
             )
         },
     )
-    assert resp.status_code == 500
-    assert resp.json()["detail"]["code"] == "CONVERSION_FAILED"
+    assert resp.status_code == 504
+    assert resp.json()["detail"]["code"] == "CONVERSION_TIMEOUT"
+    assert list(tmp_root.iterdir()) == []
+
+
+def test_pdf_to_docx_timeout_kills_subprocess_releases_lock_and_cleans_temp_dir(
+    monkeypatch, tmp_path
+):
+    tmp_root = tmp_path / "work"
+    tmp_root.mkdir()
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_root))
+
+    import app.convert as convert_mod
+
+    monkeypatch.setattr(convert_mod, "PDF2DOCX_TIMEOUT_SECONDS", 0.15)
+
+    real_run = convert_mod._run_subprocess_with_timeout
+
+    def slow_subprocess(_cmd, *, timeout_seconds, env, cwd=None):
+        return real_run(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            timeout_seconds=timeout_seconds,
+            env=env,
+            cwd=cwd,
+        )
+
+    monkeypatch.setattr(convert_mod, "_run_subprocess_with_timeout", slow_subprocess)
+
+    client = TestClient(create_app(shared_secret=SECRET, allowed_origin="*"))
+    headers = {"Authorization": f"Bearer {make_token()}"}
+
+    resp = client.post(
+        "/convert/pdf-to-docx",
+        headers=headers,
+        files={"file": ("slow.pdf", make_digital_pdf_bytes(), "application/pdf")},
+    )
+    assert resp.status_code == 504
+    assert resp.json()["detail"]["code"] == "CONVERSION_TIMEOUT"
+    assert list(tmp_root.iterdir()) == []
+    assert not convert_mod.CONVERSION_LOCK.locked()
+
+
+def test_busy_lock_returns_503_fast_instead_of_hanging(monkeypatch, tmp_path):
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_path))
+
+    import app.convert as convert_mod
+
+    monkeypatch.setattr(convert_mod, "LOCK_WAIT_TIMEOUT_SECONDS", 0.08)
+
+    original_pdf_to_docx = convert_mod._run_pdf_to_docx_sync
+
+    def slow_job(input_path: Path, output_path: Path) -> None:
+        time.sleep(0.35)
+        original_pdf_to_docx(input_path, output_path)
+
+    monkeypatch.setattr(convert_mod, "_run_pdf_to_docx_sync", slow_job)
+
+    fastapi_app = create_app(
+        shared_secret=SECRET, allowed_origin="https://nook.example.com"
+    )
+    headers = {
+        "Authorization": f"Bearer {make_token()}",
+        "Origin": "https://nook.example.com",
+    }
+    pdf_bytes = make_digital_pdf_bytes()
+
+    async def run_two():
+        transport = httpx.ASGITransport(app=fastapi_app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
+            r1, r2 = await asyncio.gather(
+                ac.post(
+                    "/convert/pdf-to-docx",
+                    headers=headers,
+                    files={"file": ("first.pdf", pdf_bytes, "application/pdf")},
+                ),
+                ac.post(
+                    "/convert/pdf-to-docx",
+                    headers=headers,
+                    files={"file": ("second.pdf", pdf_bytes, "application/pdf")},
+                ),
+            )
+            return r1, r2
+
+    r1, r2 = asyncio.run(run_two())
+    statuses = sorted([r1.status_code, r2.status_code])
+    assert statuses == [200, 503]
+    busy_resp = r1 if r1.status_code == 503 else r2
+    assert busy_resp.json()["detail"]["code"] == "CONVERTER_BUSY"
+    assert (
+        busy_resp.headers.get("access-control-allow-origin")
+        == "https://nook.example.com"
+    )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_docx_to_pdf_copies_prewarmed_profile_template(monkeypatch, tmp_path):
+    tmp_root = tmp_path / "work"
+    tmp_root.mkdir()
+    template_dir = tmp_path / "lo_template"
+    (template_dir / "user").mkdir(parents=True)
+    (template_dir / "user" / "marker.txt").write_text("warm", encoding="utf-8")
+
+    monkeypatch.setenv("CONVERTER_TMP_ROOT", str(tmp_root))
+    monkeypatch.setenv("LIBREOFFICE_PROFILE_TEMPLATE", str(template_dir))
+
+    seen_marker = tmp_path / "seen.txt"
+    script_py = tmp_path / "check_profile_soffice.py"
+    sample_pdf = make_digital_pdf_bytes("Warm profile ok")
+    script_py.write_text(
+        f"""
+import pathlib, sys
+from urllib.parse import urlparse
+from urllib.request import url2pathname
+
+args = sys.argv[1:]
+outdir = None
+input_path = None
+profile_dir = None
+for i, arg in enumerate(args):
+    if arg == "--outdir" and i + 1 < len(args):
+        outdir = pathlib.Path(args[i + 1])
+    elif arg.startswith("-env:UserInstallation="):
+        uri = arg.split("=", 1)[1]
+        profile_dir = pathlib.Path(url2pathname(urlparse(uri).path))
+    elif not arg.startswith("-"):
+        input_path = pathlib.Path(arg)
+
+if profile_dir and (profile_dir / "user" / "marker.txt").is_file():
+    pathlib.Path({str(seen_marker)!r}).write_text("YES", encoding="utf-8")
+
+(outdir / (input_path.stem + ".pdf")).write_bytes({sample_pdf!r})
+""",
+        encoding="utf-8",
+    )
+    if os.name == "nt":
+        wrapper = tmp_path / "check_soffice.cmd"
+        wrapper.write_text(
+            f'@echo off\r\n"{sys.executable}" "{script_py}" %*\r\n', encoding="utf-8"
+        )
+    else:
+        wrapper = tmp_path / "check_soffice.sh"
+        wrapper.write_text(
+            f'#!/usr/bin/env sh\nexec "{sys.executable}" "{script_py}" "$@"\n',
+            encoding="utf-8",
+        )
+        wrapper.chmod(wrapper.stat().st_mode | stat.S_IEXEC)
+
+    client = TestClient(
+        create_app(shared_secret=SECRET, allowed_origin="*", soffice_cmd=str(wrapper))
+    )
+    resp = client.post(
+        "/convert/docx-to-pdf",
+        headers={"Authorization": f"Bearer {make_token()}"},
+        files={
+            "file": (
+                "warm.docx",
+                make_docx_bytes(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert resp.status_code == 200
+    assert seen_marker.read_text(encoding="utf-8") == "YES"
     assert list(tmp_root.iterdir()) == []
