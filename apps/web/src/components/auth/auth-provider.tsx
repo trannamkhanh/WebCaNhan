@@ -609,3 +609,10 @@ export function useAuth(): AuthContextValue {
   }
   return ctx;
 }
+
+/**
+ * Optional Auth hook for shared components rendered both inside AuthProvider and standalone tests.
+ */
+export function useOptionalAuth(): AuthContextValue | null {
+  return useContext(AuthContext);
+}

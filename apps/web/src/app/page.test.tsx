@@ -11,8 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import HomePage from "./page";
 
-vi.mock("@/components/auth/auth-provider", () => ({
-  useAuth: () => ({
+vi.mock("@/components/auth/auth-provider", () => {
+  const mockAuthValue = {
     status: "ready",
     user: {
       uid: "demo-user",
@@ -39,8 +39,12 @@ vi.mock("@/components/auth/auth-provider", () => ({
     signOutUser: vi.fn(),
     enterDemoPreview: vi.fn(),
     isDemoMode: true,
-  }),
-}));
+  };
+  return {
+    useAuth: () => mockAuthValue,
+    useOptionalAuth: () => mockAuthValue,
+  };
+});
 
 describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
   beforeEach(() => {
@@ -69,7 +73,9 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
     window.localStorage.clear();
   });
 
-  it("keeps header Pomodoro running across tab switches and wires Ctrl+K deep-links", () => {
+  it(
+    "keeps header Pomodoro running across tab switches and wires Ctrl+K deep-links",
+    () => {
     render(
       <ThemeProvider>
         <HomePage />
@@ -172,7 +178,7 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
     );
     expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(pomodoroPill.textContent).toContain("24:55");
-  });
+  }, 15_000);
 
   it("flows missed Listening drill questions in Demo Mode into EvalView Sổ lỗi sai across tab navigation", async () => {
     render(

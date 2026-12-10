@@ -1261,4 +1261,258 @@ describe("WebcamView countdown and flipped webm recording", () => {
     expect(toggleBtn.disabled).toBe(false);
     expect(env.downloadClicks).toHaveLength(1);
   });
+
+  it("offsets overlay teleprompter with top-12 across all breakpoints while recording to prevent badge overlap", async () => {
+    setupBrowserRecordingMocks();
+    const camStream = createMockStream(1, "cam-1");
+    getUserMediaMock.mockResolvedValueOnce(camStream.stream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Máy nhắc chữ & Bấm giờ/i })
+    );
+    fireEvent.change(screen.getByLabelText("Nội dung kịch bản"), {
+      target: { value: "Kịch bản kiểm tra vị trí lớp phủ khi đang quay." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+
+    const overlayBeforeRec = screen.getByTestId("teleprompter-overlay");
+    expect(overlayBeforeRec.className).toContain("top-3");
+    expect(overlayBeforeRec.className).not.toContain("top-12");
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+
+    const overlayDuringRec = screen.getByTestId("teleprompter-overlay");
+    expect(overlayDuringRec.className).toContain("top-12");
+    expect(overlayDuringRec.className).not.toContain("sm:top-3");
+  });
+});
+
+describe("WebcamView 2-tab studio shell and teleprompter integration", () => {
+  const getUserMediaMock = vi.fn();
+  const enumerateDevicesMock = vi.fn();
+  const originalPlay = HTMLMediaElement.prototype.play;
+  const originalRaf = globalThis.requestAnimationFrame;
+  const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+  beforeEach(() => {
+    getUserMediaMock.mockReset();
+    enumerateDevicesMock.mockReset();
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
+    ]);
+    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: getUserMediaMock,
+        enumerateDevices: enumerateDevicesMock,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    HTMLMediaElement.prototype.play = originalPlay;
+    globalThis.requestAnimationFrame = originalRaf;
+    globalThis.cancelAnimationFrame = originalCancelRaf;
+  });
+
+  it("defaults to Camera & Thuyết trình tab with collapsed teleprompter and renders dark viewfinder overlay in Phủ trên camera mode", () => {
+    render(<WebcamView />);
+
+    const studioTab = screen.getByRole("tab", {
+      name: /Camera & Thuyết trình/i,
+    });
+    const interviewTab = screen.getByRole("tab", {
+      name: /Ôn Phản biện & Phỏng vấn/i,
+    });
+    expect(studioTab.getAttribute("aria-selected")).toBe("true");
+    expect(interviewTab.getAttribute("aria-selected")).toBe("false");
+
+    const toggleBtn = screen.getByRole("button", {
+      name: /Máy nhắc chữ & Bấm giờ/i,
+    });
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByTestId("teleprompter-overlay")).toBeNull();
+
+    fireEvent.click(toggleBtn);
+    expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+    const scriptBox = screen.getByLabelText("Nội dung kịch bản");
+    fireEvent.change(scriptBox, {
+      target: {
+        value: "Kính chào hội đồng.\nHôm nay em trình bày đồ án tốt nghiệp.",
+      },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+    const overlay = screen.getByTestId("teleprompter-overlay");
+    expect(overlay.className).toContain("bg-zinc-950/75");
+    expect(overlay.textContent).toContain("Kính chào hội đồng.");
+  });
+
+  it("drives teleprompter rAF scrolling and stops active camera and rAF cleanly on interview tab switch and unmount", async () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+
+    globalThis.requestAnimationFrame = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    const cancelRafSpy = vi.fn((id: number) => {
+      rafCallbacks.delete(id);
+    });
+    globalThis.cancelAnimationFrame = cancelRafSpy;
+
+    const { stream, tracks } = createMockStream(2, "cam-1");
+    getUserMediaMock.mockResolvedValue(stream);
+
+    const { unmount } = render(<WebcamView />);
+
+    // Start camera and open teleprompter in overlay mode
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /Máy nhắc chữ & Bấm giờ/i })
+    );
+    fireEvent.change(screen.getByLabelText("Nội dung kịch bản"), {
+      target: { value: "Đoạn 1.\nĐoạn 2.\nĐoạn 3." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+
+    const overlay = screen.getByTestId("teleprompter-overlay");
+    Object.defineProperty(overlay, "clientHeight", {
+      configurable: true,
+      value: 100,
+    });
+    Object.defineProperty(overlay, "scrollHeight", {
+      configurable: true,
+      value: 300,
+    });
+    overlay.scrollTop = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: /Chạy chữ/i }));
+    expect(rafCallbacks.size).toBe(1);
+
+    // Drive two rAF steps (t=1000ms baseline, t=1250ms => 250ms * 36 px/s = 9px)
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1000);
+    });
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1250);
+    });
+    expect(overlay.scrollTop).toBe(9);
+    expect(rafCallbacks.size).toBe(1);
+
+    // Switch to Interview tab -> active camera tracks stop & rAF cancels immediately
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Ôn Phản biện & Phỏng vấn/i })
+    );
+    for (const track of tracks) {
+      expect(track.stop).toHaveBeenCalledTimes(1);
+    }
+    expect(rafCallbacks.size).toBe(0);
+    expect(cancelRafSpy).toHaveBeenCalled();
+    expect(screen.getByTestId("interview-prep-panel")).toBeTruthy();
+
+    // Switch back to Studio tab -> camera idle, script preserved, start scroll and unmount -> rAF cancels
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Camera & Thuyết trình/i })
+    );
+    expect(screen.getByRole("button", { name: /Bật camera/i })).toBeTruthy();
+    const playScrollBtn = screen.getByRole("button", { name: /Chạy chữ/i });
+    expect(playScrollBtn.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(playScrollBtn);
+    expect(rafCallbacks.size).toBe(1);
+    unmount();
+    expect(rafCallbacks.size).toBe(0);
+  });
+
+  it("reads updated teleprompter speed smoothly in rAF without cancelling or restarting the animation loop", () => {
+    const rafCallbacks = new Map<number, FrameRequestCallback>();
+    let nextRafId = 1;
+
+    const rafSpy = vi.fn((cb: FrameRequestCallback) => {
+      const id = nextRafId++;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    globalThis.requestAnimationFrame = rafSpy;
+    const cancelRafSpy = vi.fn((id: number) => {
+      rafCallbacks.delete(id);
+    });
+    globalThis.cancelAnimationFrame = cancelRafSpy;
+
+    render(<WebcamView />);
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Máy nhắc chữ & Bấm giờ/i })
+    );
+    fireEvent.change(screen.getByLabelText("Nội dung kịch bản"), {
+      target: { value: "Đoạn 1.\nĐoạn 2.\nĐoạn 3." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Phủ trên camera/i }));
+
+    const overlay = screen.getByTestId("teleprompter-overlay");
+    Object.defineProperty(overlay, "clientHeight", {
+      configurable: true,
+      value: 100,
+    });
+    Object.defineProperty(overlay, "scrollHeight", {
+      configurable: true,
+      value: 500,
+    });
+    overlay.scrollTop = 0;
+
+    fireEvent.click(screen.getByRole("button", { name: /Chạy chữ/i }));
+    expect(rafSpy).toHaveBeenCalledTimes(1);
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+
+    // Baseline frame (t=1000ms) + frame at default speed 36 px/s (t=1250ms => +9px)
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1000);
+    });
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1250);
+    });
+    expect(overlay.scrollTop).toBe(9);
+    const rafCallsBeforeSpeedDrag = rafSpy.mock.calls.length;
+
+    // Drag speed slider from 36 to 72 px/s -> rAF loop must NOT cancel/restart
+    fireEvent.change(screen.getByLabelText(/Tốc độ cuộn/i), {
+      target: { value: "72" },
+    });
+    expect(cancelRafSpy).not.toHaveBeenCalled();
+    expect(rafSpy).toHaveBeenCalledTimes(rafCallsBeforeSpeedDrag);
+
+    // Next frame (t=1500ms => 250ms * 72 px/s = +18px -> total 27px)
+    act(() => {
+      const entries = Array.from(rafCallbacks.entries());
+      rafCallbacks.clear();
+      entries[0][1](1500);
+    });
+    expect(overlay.scrollTop).toBe(27);
+  });
 });

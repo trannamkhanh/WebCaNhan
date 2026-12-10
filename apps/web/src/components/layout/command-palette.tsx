@@ -115,15 +115,17 @@ const NAV_COMMANDS: Array<{
   {
     view: "work-webcam",
     title: "Webcam",
-    subtitle: "Cá nhân · Gương soi, chụp ảnh và quay video",
-    keywords: "webcam camera guong chup anh quay video",
+    subtitle: "Cá nhân · Gương soi, máy nhắc chữ và ôn phản biện",
+    keywords:
+      "webcam camera guong chup anh quay video may nhac chu teleprompter phan bien phong van bao ve do an",
     icon: Camera,
   },
   {
     view: "work-converter",
     title: "Chuyển đổi file",
-    subtitle: "Cá nhân · PDF, Word, ảnh và trích chữ",
-    keywords: "chuyen doi file pdf word anh ocr nen ky ten",
+    subtitle: "Cá nhân · PDF, Word, trích chữ và trợ lý tài liệu",
+    keywords:
+      "chuyen doi file pdf word anh ocr nen ky ten tom tat tai lieu soat bao cao email van phong",
     icon: ArrowLeftRight,
   },
   {

@@ -10,12 +10,16 @@ import {
   FlipVertical2,
   Grid3x3,
   Loader2,
+  MessageSquareText,
   Mic,
+  ScrollText,
   Square,
   SwitchCamera,
   Video,
   X,
 } from "lucide-react";
+import { InterviewPrepPanel } from "@/components/work/interview-prep-panel";
+import { TeleprompterPanel } from "@/components/work/teleprompter-panel";
 import {
   MAX_RECORDING_SECONDS,
   captureFlippedFrameToDataUrl,
@@ -24,10 +28,19 @@ import {
   stopMediaStream,
   type FlippedRecorderController,
 } from "@/lib/webcam/stream";
+import {
+  DEFAULT_TELEPROMPTER_SPEED,
+  clampTeleprompterSpeed,
+  computeScrollDeltaPx,
+  getTeleprompterTextClass,
+  type TeleprompterDisplayMode,
+  type TeleprompterFontSize,
+} from "@/lib/webcam/teleprompter";
 
 type CameraStatus = "idle" | "starting" | "active" | "error";
 type CountdownPreset = 0 | 3 | 5;
 type CameraFacingMode = "user" | "environment";
+type WebcamStudioTab = "studio" | "interview";
 
 const COUNTDOWN_OPTIONS: readonly CountdownPreset[] = [0, 3, 5];
 const BLOB_URL_REVOKE_DELAY_MS = 60_000;
@@ -125,8 +138,24 @@ export function WebcamView() {
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
   const [facingMode, setFacingMode] = useState<CameraFacingMode>("user");
   const [lastSavedName, setLastSavedName] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<WebcamStudioTab>("studio");
+  const [teleprompterOpen, setTeleprompterOpen] = useState(false);
+  const [teleprompterScript, setTeleprompterScript] = useState("");
+  const [isTeleprompterScrolling, setIsTeleprompterScrolling] = useState(false);
+  const [teleprompterSpeed, setTeleprompterSpeed] = useState(
+    DEFAULT_TELEPROMPTER_SPEED
+  );
+  const [teleprompterFontSize, setTeleprompterFontSize] =
+    useState<TeleprompterFontSize>("md");
+  const [teleprompterMirror, setTeleprompterMirror] = useState(false);
+  const [teleprompterDisplayMode, setTeleprompterDisplayMode] =
+    useState<TeleprompterDisplayMode>("panel");
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const panelScrollRef = useRef<HTMLDivElement | null>(null);
+  const overlayScrollRef = useRef<HTMLDivElement | null>(null);
+  const teleprompterRafRef = useRef<number | null>(null);
+  const teleprompterFractionRef = useRef(0);
   const streamRef = useRef<MediaStream | null>(null);
   const audioStreamRef = useRef<MediaStream | null>(null);
   const recorderControllerRef = useRef<FlippedRecorderController | null>(null);
@@ -136,6 +165,7 @@ export function WebcamView() {
   const isRecordingRef = useRef(false);
   const flipHRef = useRef(flipH);
   const flipVRef = useRef(flipV);
+  const teleprompterSpeedRef = useRef(teleprompterSpeed);
   const preferredFacingModeRef = useRef<CameraFacingMode | null>(null);
   const requestIdRef = useRef(0);
   const recordingSessionIdRef = useRef(0);
@@ -152,6 +182,10 @@ export function WebcamView() {
   useEffect(() => {
     flipVRef.current = flipV;
   }, [flipV]);
+
+  useEffect(() => {
+    teleprompterSpeedRef.current = teleprompterSpeed;
+  }, [teleprompterSpeed]);
 
   const detachAndStopStream = useCallback(() => {
     stopMediaStream(streamRef.current);
@@ -700,14 +734,211 @@ export function WebcamView() {
     revokeAllPendingBlobUrls,
   ]);
 
+  const handleToggleTeleprompter = useCallback(() => {
+    setTeleprompterOpen((prev) => {
+      const next = !prev;
+      if (!next) {
+        setIsTeleprompterScrolling(false);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCloseTeleprompter = useCallback(() => {
+    setIsTeleprompterScrolling(false);
+    setTeleprompterOpen(false);
+  }, []);
+
+  const handleToggleTeleprompterScroll = useCallback(() => {
+    setIsTeleprompterScrolling((prev) => {
+      if (!prev && teleprompterScript.trim().length === 0) {
+        return false;
+      }
+      return !prev;
+    });
+  }, [teleprompterScript]);
+
+  const handleResetTeleprompterScroll = useCallback(() => {
+    teleprompterFractionRef.current = 0;
+    if (panelScrollRef.current) {
+      panelScrollRef.current.scrollTop = 0;
+    }
+    if (overlayScrollRef.current) {
+      overlayScrollRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const handleTeleprompterSpeedChange = useCallback((nextSpeed: number) => {
+    setTeleprompterSpeed(clampTeleprompterSpeed(nextSpeed));
+  }, []);
+
+  const handleTeleprompterDisplayModeChange = useCallback(
+    (nextMode: TeleprompterDisplayMode) => {
+      teleprompterFractionRef.current = 0;
+      setTeleprompterDisplayMode(nextMode);
+    },
+    []
+  );
+
+  const handleTabChange = useCallback(
+    (nextTab: WebcamStudioTab) => {
+      if (nextTab === activeTab) {
+        return;
+      }
+      if (nextTab === "interview") {
+        setIsTeleprompterScrolling(false);
+        stopCamera();
+      }
+      setActiveTab(nextTab);
+    },
+    [activeTab, stopCamera]
+  );
+
+  useEffect(() => {
+    if (isTeleprompterScrolling && teleprompterScript.trim().length === 0) {
+      setIsTeleprompterScrolling(false);
+    }
+  }, [isTeleprompterScrolling, teleprompterScript]);
+
+  useEffect(() => {
+    const cancelPendingFrame = () => {
+      if (
+        teleprompterRafRef.current !== null &&
+        typeof cancelAnimationFrame === "function"
+      ) {
+        cancelAnimationFrame(teleprompterRafRef.current);
+      }
+      teleprompterRafRef.current = null;
+    };
+
+    const shouldScroll =
+      activeTab === "studio" &&
+      teleprompterOpen &&
+      isTeleprompterScrolling &&
+      teleprompterScript.trim().length > 0;
+
+    if (!shouldScroll || typeof requestAnimationFrame !== "function") {
+      cancelPendingFrame();
+      return;
+    }
+
+    let cancelled = false;
+    let lastTimestamp: number | null = null;
+
+    const step = (timestamp: number) => {
+      if (cancelled || !mountedRef.current) {
+        return;
+      }
+
+      const activeEl =
+        teleprompterDisplayMode === "overlay"
+          ? overlayScrollRef.current
+          : panelScrollRef.current;
+
+      if (lastTimestamp !== null && activeEl) {
+        const deltaMs = timestamp - lastTimestamp;
+        const deltaPx = computeScrollDeltaPx(
+          teleprompterSpeedRef.current,
+          deltaMs
+        );
+        teleprompterFractionRef.current += deltaPx;
+        const wholePx = Math.floor(teleprompterFractionRef.current);
+
+        if (wholePx >= 1) {
+          teleprompterFractionRef.current -= wholePx;
+          if (activeEl.clientHeight > 0) {
+            const maxTop = Math.max(
+              0,
+              activeEl.scrollHeight - activeEl.clientHeight
+            );
+            activeEl.scrollTop = Math.min(maxTop, activeEl.scrollTop + wholePx);
+          } else {
+            activeEl.scrollTop += wholePx;
+          }
+        }
+
+        if (
+          activeEl.clientHeight > 0 &&
+          activeEl.scrollTop + activeEl.clientHeight >= activeEl.scrollHeight
+        ) {
+          teleprompterRafRef.current = null;
+          setIsTeleprompterScrolling(false);
+          return;
+        }
+      }
+
+      lastTimestamp = timestamp;
+      teleprompterRafRef.current = requestAnimationFrame(step);
+    };
+
+    teleprompterRafRef.current = requestAnimationFrame(step);
+
+    return () => {
+      cancelled = true;
+      cancelPendingFrame();
+    };
+  }, [
+    activeTab,
+    isTeleprompterScrolling,
+    teleprompterDisplayMode,
+    teleprompterOpen,
+    teleprompterScript,
+  ]);
+
   const isActive = status === "active";
   const isStarting = status === "starting";
   const isCountingDown = countdownRemaining !== null;
   const alertMessage = status === "error" ? errorMessage : recordingError;
+  const showOverlayTeleprompter =
+    teleprompterOpen &&
+    teleprompterDisplayMode === "overlay" &&
+    teleprompterScript.trim().length > 0;
 
   return (
     <section className="space-y-4">
       <div className="ui-card p-3.5 sm:p-5">
+        {/* 2-Tab Studio Bar */}
+        <div
+          role="tablist"
+          aria-label="Chế độ phòng luyện"
+          className="mb-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:inline-grid sm:grid-cols-2"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "studio"}
+            onClick={() => handleTabChange("studio")}
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              activeTab === "studio"
+                ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+            <span>Camera &amp; Thuyết trình</span>
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "interview"}
+            onClick={() => handleTabChange("interview")}
+            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+              activeTab === "interview"
+                ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
+                : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            <MessageSquareText
+              className="h-3.5 w-3.5 shrink-0"
+              strokeWidth={1.7}
+            />
+            <span>Ôn Phản biện &amp; Phỏng vấn</span>
+          </button>
+        </div>
+
+        {activeTab === "studio" ? (
+          <>
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
@@ -862,10 +1093,30 @@ export function WebcamView() {
             </div>
           )}
 
+          {showOverlayTeleprompter && (
+            <div
+              ref={overlayScrollRef}
+              data-testid="teleprompter-overlay"
+              className={`absolute inset-x-3 z-10 mx-auto max-h-28 max-w-lg overflow-y-auto rounded-lg border border-zinc-700/80 bg-zinc-950/75 px-3.5 py-2.5 text-zinc-50 backdrop-blur-[1px] sm:max-h-32 ${
+                isActive && isRecording ? "top-12" : "top-3"
+              }`}
+            >
+              <div
+                data-testid="teleprompter-overlay-text"
+                style={{ transform: teleprompterMirror ? "scaleX(-1)" : "none" }}
+                className={`whitespace-pre-wrap ${getTeleprompterTextClass(
+                  teleprompterFontSize
+                )}`}
+              >
+                {teleprompterScript}
+              </div>
+            </div>
+          )}
+
           {isActive && isCountingDown && (
             <div
               aria-live="polite"
-              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950/60"
+              className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-zinc-950/60"
             >
               <div className="flex h-24 w-24 items-center justify-center rounded-full border border-zinc-600 bg-zinc-950/90 text-5xl font-semibold tabular-nums text-zinc-50">
                 {countdownRemaining}
@@ -1001,6 +1252,20 @@ export function WebcamView() {
               />
               <span>Thu âm micro</span>
             </label>
+
+            <button
+              type="button"
+              aria-expanded={teleprompterOpen}
+              onClick={handleToggleTeleprompter}
+              className={
+                teleprompterOpen
+                  ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
+                  : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
+              }
+            >
+              <ScrollText className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <span>Máy nhắc chữ &amp; Bấm giờ</span>
+            </button>
           </div>
 
           <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
@@ -1034,6 +1299,32 @@ export function WebcamView() {
             )}
           </div>
         </div>
+
+        {teleprompterOpen && (
+          <div className="mt-4 border-t border-[var(--border)] pt-4">
+            <TeleprompterPanel
+              script={teleprompterScript}
+              onScriptChange={setTeleprompterScript}
+              isScrolling={isTeleprompterScrolling}
+              onToggleScrolling={handleToggleTeleprompterScroll}
+              onResetScroll={handleResetTeleprompterScroll}
+              speed={teleprompterSpeed}
+              onSpeedChange={handleTeleprompterSpeedChange}
+              fontSize={teleprompterFontSize}
+              onFontSizeChange={setTeleprompterFontSize}
+              mirrorText={teleprompterMirror}
+              onToggleMirrorText={() => setTeleprompterMirror((prev) => !prev)}
+              displayMode={teleprompterDisplayMode}
+              onDisplayModeChange={handleTeleprompterDisplayModeChange}
+              panelScrollRef={panelScrollRef}
+              onClose={handleCloseTeleprompter}
+            />
+          </div>
+        )}
+        </>
+        ) : (
+          <InterviewPrepPanel />
+        )}
       </div>
     </section>
   );

@@ -247,3 +247,28 @@ export interface ToeicMistakeDoc {
   createdAt: number;
   updatedAt: number;
 }
+
+export type InterviewCategory =
+  | "defense"
+  | "architecture"
+  | "database"
+  | "frontend_backend"
+  | "behavioral_en";
+
+export type InterviewCardStatus = "new" | "learning" | "mastered";
+
+export interface InterviewCardDoc {
+  id: string;
+  category: InterviewCategory;
+  question: string;
+  answer: string;
+  keyPoints: string[];
+  isCustom: boolean;
+  status: InterviewCardStatus;
+  correctCount: number;
+  wrongCount: number;
+  nextReviewAt: number;
+  lastReviewedAt: number;
+  createdAt: number;
+  updatedAt: number;
+}

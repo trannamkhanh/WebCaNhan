@@ -153,6 +153,23 @@ rules_version = '2';
 //   - completedAt: number (required, >= 0, epoch milliseconds)
 //   - dayKey: string (required, 10 chars, format YYYY-MM-DD)
 //
+// Subcollection: users/{uid}/interviewCards
+// Document ID: {cardId}
+// Fields:
+//   - id: string (optional, must equal {cardId} if present)
+//   - category: string (required, enum: 'defense' | 'architecture' | 'database' | 'frontend_backend' | 'behavioral_en')
+//   - question: string (required, 1..600 chars)
+//   - answer: string (required, 1..4000 chars)
+//   - keyPoints: list (required, <= 8 items)
+//   - isCustom: bool (required)
+//   - status: string (required, enum: 'new' | 'learning' | 'mastered')
+//   - correctCount: number (required, 0..100000)
+//   - wrongCount: number (required, 0..100000)
+//   - nextReviewAt: number (required, >= 0, epoch milliseconds)
+//   - lastReviewedAt: number (required, >= 0, epoch milliseconds)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -701,6 +718,51 @@ service cloud.firestore {
              data.dayKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
     }
 
+    function isValidInterviewCard(cardId) {
+      let data = request.resource.data;
+      return cardId is string &&
+             cardId.size() > 0 &&
+             cardId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'category', 'question', 'answer', 'keyPoints',
+               'isCustom', 'status', 'correctCount', 'wrongCount',
+               'nextReviewAt', 'lastReviewedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'category', 'question', 'answer', 'keyPoints',
+               'isCustom', 'status', 'correctCount', 'wrongCount',
+               'nextReviewAt', 'lastReviewedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(cardId) &&
+             data.category in [
+               'defense', 'architecture', 'database',
+               'frontend_backend', 'behavioral_en'
+             ] &&
+             data.question is string &&
+             data.question.size() > 0 &&
+             data.question.size() <= 600 &&
+             data.answer is string &&
+             data.answer.size() > 0 &&
+             data.answer.size() <= 4000 &&
+             isValidList(data.keyPoints, 8) &&
+             data.isCustom is bool &&
+             data.status in ['new', 'learning', 'mastered'] &&
+             data.correctCount is number &&
+             data.correctCount >= 0 &&
+             data.correctCount <= 100000 &&
+             data.wrongCount is number &&
+             data.wrongCount >= 0 &&
+             data.wrongCount <= 100000 &&
+             data.nextReviewAt is number &&
+             data.nextReviewAt >= 0 &&
+             data.lastReviewedAt is number &&
+             data.lastReviewedAt >= 0 &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -795,6 +857,15 @@ service cloud.firestore {
         allow read: if isAuthorizedUser(uid);
         allow create: if isAuthorizedUser(uid) && isValidPomodoroSession(sessionId);
         allow update: if false;
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /interviewCards/{cardId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidInterviewCard(cardId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidInterviewCard(cardId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if isAuthorizedUser(uid);
       }
     }
