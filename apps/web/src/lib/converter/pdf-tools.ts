@@ -190,6 +190,99 @@ async function renderVietnameseWatermarkPng(text: string): Promise<Uint8Array> {
   }
 }
 
+interface VisiblePageGeometry {
+  boxX: number;
+  boxY: number;
+  boxWidth: number;
+  boxHeight: number;
+  visualWidth: number;
+  visualHeight: number;
+  rotationDeg: 0 | 90 | 180 | 270;
+}
+
+function getVisiblePageGeometry(
+  page: ReturnType<PDFDocument["getPage"]>
+): VisiblePageGeometry {
+  const mediaBox = page.getMediaBox();
+  const cropBox = page.getCropBox();
+
+  // Visible region is the intersection of MediaBox and CropBox (CropBox defaults to MediaBox)
+  const left = Math.max(mediaBox.x, cropBox.x);
+  const bottom = Math.max(mediaBox.y, cropBox.y);
+  const right = Math.min(mediaBox.x + mediaBox.width, cropBox.x + cropBox.width);
+  const top = Math.min(mediaBox.y + mediaBox.height, cropBox.y + cropBox.height);
+
+  const hasValidIntersection = right > left && top > bottom;
+  const boxX = hasValidIntersection ? left : cropBox.x;
+  const boxY = hasValidIntersection ? bottom : cropBox.y;
+  const boxWidth = Math.max(
+    1,
+    hasValidIntersection ? right - left : cropBox.width
+  );
+  const boxHeight = Math.max(
+    1,
+    hasValidIntersection ? top - bottom : cropBox.height
+  );
+
+  const rawAngle = page.getRotation().angle;
+  const normalizedAngle = ((Math.round(rawAngle / 90) * 90) % 360 + 360) % 360;
+  const rotationDeg: 0 | 90 | 180 | 270 =
+    normalizedAngle === 90 || normalizedAngle === 180 || normalizedAngle === 270
+      ? normalizedAngle
+      : 0;
+
+  const isQuarterTurn = rotationDeg === 90 || rotationDeg === 270;
+  return {
+    boxX,
+    boxY,
+    boxWidth,
+    boxHeight,
+    visualWidth: isQuarterTurn ? boxHeight : boxWidth,
+    visualHeight: isQuarterTurn ? boxWidth : boxHeight,
+    rotationDeg,
+  };
+}
+
+function mapVisualPointToUserSpace(
+  geom: VisiblePageGeometry,
+  visualX: number,
+  visualY: number
+): { x: number; y: number } {
+  switch (geom.rotationDeg) {
+    case 90:
+      return {
+        x: geom.boxX + geom.boxWidth - visualY,
+        y: geom.boxY + visualX,
+      };
+    case 180:
+      return {
+        x: geom.boxX + geom.boxWidth - visualX,
+        y: geom.boxY + geom.boxHeight - visualY,
+      };
+    case 270:
+      return {
+        x: geom.boxX + visualY,
+        y: geom.boxY + geom.boxHeight - visualX,
+      };
+    case 0:
+    default:
+      return {
+        x: geom.boxX + visualX,
+        y: geom.boxY + visualY,
+      };
+  }
+}
+
+function cosSinDeg(angleDeg: number): { cos: number; sin: number } {
+  const normalized = ((angleDeg % 360) + 360) % 360;
+  if (normalized === 0) return { cos: 1, sin: 0 };
+  if (normalized === 90) return { cos: 0, sin: 1 };
+  if (normalized === 180) return { cos: -1, sin: 0 };
+  if (normalized === 270) return { cos: 0, sin: -1 };
+  const rad = (angleDeg * Math.PI) / 180;
+  return { cos: Math.cos(rad), sin: Math.sin(rad) };
+}
+
 function drawCenteredRotatedImage(
   page: ReturnType<PDFDocument["getPage"]>,
   image: Awaited<ReturnType<PDFDocument["embedPng"]>>,
@@ -197,12 +290,10 @@ function drawCenteredRotatedImage(
   centerY: number,
   drawWidth: number,
   drawHeight: number,
-  angleDeg: -45 | 0,
-  opacity: number
+  angleDeg: number,
+  opacity?: number
 ): void {
-  const rad = (angleDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
+  const { cos, sin } = cosSinDeg(angleDeg);
   const halfW = drawWidth / 2;
   const halfH = drawHeight / 2;
 
@@ -215,7 +306,7 @@ function drawCenteredRotatedImage(
     width: drawWidth,
     height: drawHeight,
     rotate: degrees(angleDeg),
-    opacity,
+    ...(opacity !== undefined ? { opacity } : {}),
   });
 }
 
@@ -240,7 +331,9 @@ export async function compressPdfFile(
   throwIfAborted(signal, "Đã hủy nén file PDF.");
 
   const buffer = await file.arrayBuffer();
-  if (buffer.byteLength === 0) {
+  // Capture before pdfjs-dist getDocument() transfers and detaches the ArrayBuffer
+  const originalBytes = buffer.byteLength;
+  if (originalBytes === 0) {
     throw new Error("File PDF đang rỗng.");
   }
 
@@ -331,7 +424,6 @@ export async function compressPdfFile(
     throwIfAborted(signal, "Đã hủy nén file PDF.");
 
     const outBytes = await outDoc.save({ useObjectStreams: true });
-    const originalBytes = buffer.byteLength;
     const compressedBytes = outBytes.byteLength;
     const alreadyOptimal = compressedBytes >= originalBytes;
     const savedPercent = alreadyOptimal
@@ -425,23 +517,29 @@ export async function applyTextWatermarkToPdf(
 
   for (const pageNum of targetPages) {
     const page = pdfDoc.getPage(pageNum - 1);
-    const { width: pageWidth, height: pageHeight } = page.getSize();
+    const geom = getVisiblePageGeometry(page);
+    const pdfAngleDeg = geom.rotationDeg + angleDeg;
 
     if (layout === "center") {
-      const maxW = pageWidth * (angleDeg === -45 ? 0.68 : 0.62);
-      const maxH = pageHeight * 0.25;
+      const maxW = geom.visualWidth * (angleDeg === -45 ? 0.68 : 0.62);
+      const maxH = geom.visualHeight * 0.25;
       const scale = Math.min(maxW / imgWidth, maxH / imgHeight);
       const drawWidth = Math.max(1, imgWidth * scale);
       const drawHeight = Math.max(1, imgHeight * scale);
+      const userCenter = mapVisualPointToUserSpace(
+        geom,
+        geom.visualWidth / 2,
+        geom.visualHeight / 2
+      );
 
       drawCenteredRotatedImage(
         page,
         embeddedWatermark,
-        pageWidth / 2,
-        pageHeight / 2,
+        userCenter.x,
+        userCenter.y,
         drawWidth,
         drawHeight,
-        angleDeg,
+        pdfAngleDeg,
         opacity
       );
       continue;
@@ -449,8 +547,8 @@ export async function applyTextWatermarkToPdf(
 
     const cols = 2;
     const rows = 3;
-    const cellW = pageWidth / cols;
-    const cellH = pageHeight / rows;
+    const cellW = geom.visualWidth / cols;
+    const cellH = geom.visualHeight / rows;
     const maxW = cellW * 0.72;
     const maxH = cellH * 0.38;
     const scale = Math.min(maxW / imgWidth, maxH / imgHeight);
@@ -459,14 +557,19 @@ export async function applyTextWatermarkToPdf(
 
     for (let row = 0; row < rows; row += 1) {
       for (let col = 0; col < cols; col += 1) {
+        const userCenter = mapVisualPointToUserSpace(
+          geom,
+          (col + 0.5) * cellW,
+          (row + 0.5) * cellH
+        );
         drawCenteredRotatedImage(
           page,
           embeddedWatermark,
-          (col + 0.5) * cellW,
-          (row + 0.5) * cellH,
+          userCenter.x,
+          userCenter.y,
           drawWidth,
           drawHeight,
-          angleDeg,
+          pdfAngleDeg,
           opacity
         );
       }
@@ -531,17 +634,20 @@ export async function applySignatureToPdf(
 
   for (const pageNum of targetPages) {
     const page = pdfDoc.getPage(pageNum - 1);
-    const { width: pageWidth, height: pageHeight } = page.getSize();
+    const geom = getVisiblePageGeometry(page);
     const margin = Math.min(
       SIGNATURE_MARGIN_PT,
-      Math.max(0, pageWidth / 4),
-      Math.max(0, pageHeight / 4)
+      Math.max(0, geom.visualWidth / 4),
+      Math.max(0, geom.visualHeight / 4)
     );
 
-    const maxAvailableW = Math.max(1, pageWidth - margin * 2);
-    const maxAvailableH = Math.max(1, pageHeight - margin * 2);
+    const maxAvailableW = Math.max(1, geom.visualWidth - margin * 2);
+    const maxAvailableH = Math.max(1, geom.visualHeight - margin * 2);
 
-    let drawWidth = Math.max(1, Math.min(pageWidth * options.widthRatio, maxAvailableW));
+    let drawWidth = Math.max(
+      1,
+      Math.min(geom.visualWidth * options.widthRatio, maxAvailableW)
+    );
     let drawHeight = drawWidth * aspectRatio;
 
     if (drawHeight > maxAvailableH) {
@@ -549,21 +655,30 @@ export async function applySignatureToPdf(
       drawWidth = Math.max(1, drawHeight / aspectRatio);
     }
 
-    let x: number;
+    let visualX: number;
     if (options.position === "bottom-left") {
-      x = margin;
+      visualX = margin;
     } else if (options.position === "bottom-center") {
-      x = (pageWidth - drawWidth) / 2;
+      visualX = (geom.visualWidth - drawWidth) / 2;
     } else {
-      x = pageWidth - margin - drawWidth;
+      visualX = geom.visualWidth - margin - drawWidth;
     }
 
-    page.drawImage(embeddedSig, {
-      x,
-      y: margin,
-      width: drawWidth,
-      height: drawHeight,
-    });
+    const userCenter = mapVisualPointToUserSpace(
+      geom,
+      visualX + drawWidth / 2,
+      margin + drawHeight / 2
+    );
+
+    drawCenteredRotatedImage(
+      page,
+      embeddedSig,
+      userCenter.x,
+      userCenter.y,
+      drawWidth,
+      drawHeight,
+      geom.rotationDeg
+    );
   }
 
   return pdfDoc.save();

@@ -1,7 +1,15 @@
 import { inflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
-import { PDFArray, PDFDict, PDFDocument, PDFName, PDFRawStream } from "pdf-lib";
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFName,
+  PDFNumber,
+  PDFRawStream,
+  degrees,
+} from "pdf-lib";
 import {
   MAX_COMPRESS_PDF_PAGES,
   applySignatureToPdf,
@@ -18,6 +26,14 @@ const TINY_PNG_BYTES = Uint8Array.from(
   )
 );
 
+// Valid 4x2 non-square PNG (2:1 aspect ratio)
+const WIDE_PNG_4X2_BYTES = Uint8Array.from(
+  Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAC0lEQVR4nGNgIAQAACIAAV64IdsAAAAASUVORK5CYII=",
+    "base64"
+  )
+);
+
 // Valid 1x1 JPEG for compression canvas mock output
 const TINY_JPEG_BYTES = Uint8Array.from(
   Buffer.from(
@@ -30,6 +46,7 @@ const pdfjsMockState = vi.hoisted(() => ({
   numPages: 2,
   failPassword: false,
   onPageRendered: null as ((pageNum: number) => void) | null,
+  viewportScales: [] as number[],
   pageCleanupSpy: vi.fn(),
   docCleanupSpy: vi.fn().mockResolvedValue(undefined),
   destroySpy: vi.fn().mockResolvedValue(undefined),
@@ -37,17 +54,28 @@ const pdfjsMockState = vi.hoisted(() => ({
 
 vi.mock("pdfjs-dist", () => ({
   GlobalWorkerOptions: { workerSrc: "" },
-  getDocument: vi.fn(() => {
+  getDocument: vi.fn(({ data }: { data: Uint8Array }) => {
+    // Simulate real pdfjs-dist Worker transfer that detaches the caller's ArrayBuffer
+    if (data?.buffer instanceof ArrayBuffer && data.buffer.byteLength > 0) {
+      structuredClone(data, { transfer: [data.buffer] });
+    }
     const loadingTask = {
       promise: pdfjsMockState.failPassword
-        ? Promise.reject(Object.assign(new Error("Password required"), { name: "PasswordException" }))
+        ? Promise.reject(
+            Object.assign(new Error("Password required"), {
+              name: "PasswordException",
+            })
+          )
         : Promise.resolve({
             numPages: pdfjsMockState.numPages,
             getPage: vi.fn(async (pageNum: number) => ({
-              getViewport: vi.fn(({ scale }: { scale: number }) => ({
-                width: 595 * scale,
-                height: 842 * scale,
-              })),
+              getViewport: vi.fn(({ scale }: { scale: number }) => {
+                pdfjsMockState.viewportScales.push(scale);
+                return {
+                  width: 595 * scale,
+                  height: 842 * scale,
+                };
+              }),
               render: vi.fn(() => {
                 pdfjsMockState.onPageRendered?.(pageNum);
                 return { promise: Promise.resolve() };
@@ -81,6 +109,23 @@ function countPageXObjects(doc: PDFDocument, pageIndex: number): number {
   return xObjects ? xObjects.keys().length : 0;
 }
 
+function getPageExtGStateAlphas(doc: PDFDocument, pageIndex: number): number[] {
+  const page = doc.getPage(pageIndex);
+  const resources = page.node.Resources();
+  if (!resources) return [];
+  const extGStates = resources.lookupMaybe(PDFName.of("ExtGState"), PDFDict);
+  if (!extGStates) return [];
+  const alphas: number[] = [];
+  for (const key of extGStates.keys()) {
+    const gs = extGStates.lookupMaybe(key, PDFDict);
+    const ca = gs?.lookupMaybe(PDFName.of("ca"), PDFNumber);
+    if (ca) {
+      alphas.push(ca.asNumber());
+    }
+  }
+  return alphas;
+}
+
 function decodeSingleStream(stream: PDFRawStream): string {
   const filter = stream.dict.lookup(PDFName.of("Filter"));
   const rawBuf = Buffer.from(stream.contents);
@@ -111,6 +156,17 @@ function decodePageContentStream(doc: PDFDocument, pageIndex: number): string {
   return "";
 }
 
+function parseCmMatrices(streamText: string): number[][] {
+  const regex =
+    /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+cm/g;
+  const matrices: number[][] = [];
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(streamText)) !== null) {
+    matrices.push(match.slice(1, 7).map(Number));
+  }
+  return matrices;
+}
+
 describe("applyTextWatermarkToPdf", () => {
   it("applies watermark only to selected 1-based pages or all pages when omitted", async () => {
     const pdfBytes = await createSamplePdfBytes(2);
@@ -134,6 +190,11 @@ describe("applyTextWatermarkToPdf", () => {
     expect(countPageXObjects(docPage1Only, 0)).toBe(1);
     expect(countPageXObjects(docPage1Only, 1)).toBe(0);
 
+    // Verify -45 deg rotation matrix (cos(-45)=0.7071..., sin(-45)=-0.7071...)
+    const page1Stream = decodePageContentStream(docPage1Only, 0);
+    expect(page1Stream).toMatch(/0\.7071\d*\s+-0\.7071\d*\s+0\.7071\d*\s+0\.7071\d*\s+0\s+0\s+cm/);
+    expect(getPageExtGStateAlphas(docPage1Only, 0)).toEqual([0.25]);
+
     const allPagesBytes = await applyTextWatermarkToPdf(
       pdfBytes,
       {
@@ -152,7 +213,7 @@ describe("applyTextWatermarkToPdf", () => {
     expect(countPageXObjects(docAllTiled, 1)).toBe(6);
   });
 
-  it("rejects empty watermark text, >80 chars, and out-of-range pages", async () => {
+  it("rejects empty watermark text, >80 chars, and out-of-range pages, and clamps opacity to 0.05..0.85", async () => {
     const pdfBytes = await createSamplePdfBytes(2);
     const renderMock = vi.fn().mockResolvedValue(TINY_PNG_BYTES);
 
@@ -216,20 +277,65 @@ describe("applyTextWatermarkToPdf", () => {
 
     expect(renderMock).not.toHaveBeenCalled();
 
-    // Out-of-range opacity values are clamped cleanly and produce valid PDF
-    const clampedBytes = await applyTextWatermarkToPdf(
+    const lowClampedBytes = await applyTextWatermarkToPdf(
+      pdfBytes,
+      {
+        text: "BẢN SAO",
+        opacity: 0.01,
+        angleDeg: 0,
+        layout: "center",
+        pageNumbers1Based: [1],
+      },
+      renderMock
+    );
+    const loadedLow = await PDFDocument.load(lowClampedBytes);
+    expect(getPageExtGStateAlphas(loadedLow, 0)).toEqual([0.05]);
+
+    const highClampedBytes = await applyTextWatermarkToPdf(
       pdfBytes,
       {
         text: "BẢN SAO",
         opacity: 1.5,
         angleDeg: 0,
         layout: "center",
+        pageNumbers1Based: [1],
       },
       renderMock
     );
-    const loadedClamped = await PDFDocument.load(clampedBytes);
-    expect(loadedClamped.getPageCount()).toBe(2);
-    expect(countPageXObjects(loadedClamped, 0)).toBe(1);
+    const loadedHigh = await PDFDocument.load(highClampedBytes);
+    expect(getPageExtGStateAlphas(loadedHigh, 0)).toEqual([0.85]);
+  });
+
+  it("compensates for /Rotate 90 and CropBox offset so watermark stays upright and centered visually", async () => {
+    const doc = await PDFDocument.create();
+    // MediaBox 800x600, CropBox [40, 20, 700, 500], /Rotate 90 -> visual 500x700
+    const page = doc.addPage([800, 600]);
+    page.setCropBox(40, 20, 700, 500);
+    page.setRotation(degrees(90));
+    const pdfBytes = await doc.save();
+
+    const renderMock = vi.fn().mockResolvedValue(TINY_PNG_BYTES);
+    const outBytes = await applyTextWatermarkToPdf(
+      pdfBytes,
+      {
+        text: "BẢN CHÍNH",
+        opacity: 0.3,
+        angleDeg: 0,
+        layout: "center",
+      },
+      renderMock
+    );
+
+    const loaded = await PDFDocument.load(outBytes);
+    const streamText = decodePageContentStream(loaded, 0);
+    const matrices = parseCmMatrices(streamText);
+    // drawImage emits: translate [1,0,0,1,x,y], rotate [0,1,-1,0,0,0], scale [175,0,0,175,0,0]
+    expect(matrices[0]).toEqual([1, 0, 0, 1, 477.5, 182.5]);
+    expect(matrices[1]?.[0]).toBeCloseTo(0, 6);
+    expect(matrices[1]?.[1]).toBeCloseTo(1, 6);
+    expect(matrices[1]?.[2]).toBeCloseTo(-1, 6);
+    expect(matrices[1]?.[3]).toBeCloseTo(0, 6);
+    expect(matrices[2]).toEqual([175, 0, 0, 175, 0, 0]);
   });
 
   it("uses default canvas renderer with Vietnamese diacritics and cleans up canvas dimensions", async () => {
@@ -322,6 +428,84 @@ describe("applySignatureToPdf", () => {
       expect(streamText).toContain(`1 0 0 1 ${expectedX} 24 cm`);
       expect(streamText).toContain("125 0 0 125 0 0 cm");
     }
+  });
+
+  it("preserves non-square PNG aspect ratio (4x2 -> height = width * 0.5)", async () => {
+    const pdfBytes = await createSamplePdfBytes(1, [400, 600]);
+    const signedBytes = await applySignatureToPdf(pdfBytes, {
+      signaturePngBytes: WIDE_PNG_4X2_BYTES,
+      pageNumbers1Based: [1],
+      position: "bottom-right",
+      widthRatio: 0.25, // 100pt wide -> 50pt tall
+    });
+
+    const loaded = await PDFDocument.load(signedBytes);
+    const streamText = decodePageContentStream(loaded, 0);
+    expect(streamText).toContain("100 0 0 50 0 0 cm");
+    expect(streamText).toContain("1 0 0 1 276 24 cm"); // 400 - 24 - 100 = 276
+  });
+
+  it("places signature on visual bottom-right with upright orientation on /Rotate 90, 180, 270 and CropBox offset", async () => {
+    // Test /Rotate 90 with CropBox [20, 10, 700, 500] -> visual 500w x 700h
+    const doc90 = await PDFDocument.create();
+    const page90 = doc90.addPage([800, 600]);
+    page90.setCropBox(20, 10, 700, 500);
+    page90.setRotation(degrees(90));
+    const signed90 = await applySignatureToPdf(await doc90.save(), {
+      signaturePngBytes: TINY_PNG_BYTES,
+      pageNumbers1Based: [1],
+      position: "bottom-right",
+      widthRatio: 0.25, // 125x125
+    });
+    const stream90 = decodePageContentStream(await PDFDocument.load(signed90), 0);
+    const matrices90 = parseCmMatrices(stream90);
+    // Visual bottom-right origin in user space: x = 20+700-24 = 696, y = 10+351 = 361
+    expect(matrices90[0]).toEqual([1, 0, 0, 1, 696, 361]);
+    expect(matrices90[1]?.[0]).toBeCloseTo(0, 6);
+    expect(matrices90[1]?.[1]).toBeCloseTo(1, 6);
+    expect(matrices90[1]?.[2]).toBeCloseTo(-1, 6);
+    expect(matrices90[1]?.[3]).toBeCloseTo(0, 6);
+    expect(matrices90[2]).toEqual([125, 0, 0, 125, 0, 0]);
+
+    // Test /Rotate 180 on 500x700 page
+    const doc180 = await PDFDocument.create();
+    const page180 = doc180.addPage([500, 700]);
+    page180.setRotation(degrees(180));
+    const signed180 = await applySignatureToPdf(await doc180.save(), {
+      signaturePngBytes: TINY_PNG_BYTES,
+      pageNumbers1Based: [1],
+      position: "bottom-left",
+      widthRatio: 0.2, // 100x100
+    });
+    const stream180 = decodePageContentStream(await PDFDocument.load(signed180), 0);
+    const matrices180 = parseCmMatrices(stream180);
+    // Visual bottom-left (vx=24, vy=24) -> user (500-24, 700-24) = (476, 676), rotate 180
+    expect(matrices180[0]).toEqual([1, 0, 0, 1, 476, 676]);
+    expect(matrices180[1]?.[0]).toBeCloseTo(-1, 6);
+    expect(matrices180[1]?.[1]).toBeCloseTo(0, 6);
+    expect(matrices180[1]?.[2]).toBeCloseTo(0, 6);
+    expect(matrices180[1]?.[3]).toBeCloseTo(-1, 6);
+    expect(matrices180[2]).toEqual([100, 0, 0, 100, 0, 0]);
+
+    // Test /Rotate 270 on 700x500 page (visual 500w x 700h)
+    const doc270 = await PDFDocument.create();
+    const page270 = doc270.addPage([700, 500]);
+    page270.setRotation(degrees(270));
+    const signed270 = await applySignatureToPdf(await doc270.save(), {
+      signaturePngBytes: TINY_PNG_BYTES,
+      pageNumbers1Based: [1],
+      position: "bottom-right",
+      widthRatio: 0.25, // 125x125
+    });
+    const stream270 = decodePageContentStream(await PDFDocument.load(signed270), 0);
+    const matrices270 = parseCmMatrices(stream270);
+    // Visual bottom-right (vx=351, vy=24) -> user (24, 500-351) = (24, 149), rotate 270
+    expect(matrices270[0]).toEqual([1, 0, 0, 1, 24, 149]);
+    expect(matrices270[1]?.[0]).toBeCloseTo(0, 6);
+    expect(matrices270[1]?.[1]).toBeCloseTo(-1, 6);
+    expect(matrices270[1]?.[2]).toBeCloseTo(1, 6);
+    expect(matrices270[1]?.[3]).toBeCloseTo(0, 6);
+    expect(matrices270[2]).toEqual([125, 0, 0, 125, 0, 0]);
   });
 
   it("validates widthRatio bounds, page range, empty bytes, and invalid PNG bytes", async () => {
@@ -441,18 +625,22 @@ describe("buildMinimalDocxBlob", () => {
 
 describe("compressPdfFile", () => {
   let toBlobSpy: ReturnType<typeof vi.spyOn>;
+  let toBlobCalls: Array<{ mime?: string; quality?: number }>;
 
   beforeEach(() => {
     pdfjsMockState.numPages = 2;
     pdfjsMockState.failPassword = false;
     pdfjsMockState.onPageRendered = null;
+    pdfjsMockState.viewportScales = [];
     pdfjsMockState.pageCleanupSpy.mockClear();
     pdfjsMockState.docCleanupSpy.mockClear();
     pdfjsMockState.destroySpy.mockClear();
+    toBlobCalls = [];
 
     toBlobSpy = vi
       .spyOn(HTMLCanvasElement.prototype, "toBlob")
-      .mockImplementation((callback) => {
+      .mockImplementation((callback, mime, quality) => {
+        toBlobCalls.push({ mime, quality });
         callback(new Blob([TINY_JPEG_BYTES], { type: "image/jpeg" }));
       });
   });
@@ -472,6 +660,31 @@ describe("compressPdfFile", () => {
     );
     expect(pdfjsMockState.docCleanupSpy).toHaveBeenCalledTimes(1);
     expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("passes exact scale and JPEG quality for light, balanced, and sharp presets", async () => {
+    pdfjsMockState.numPages = 1;
+    const samplePdf = await createSamplePdfBytes(1);
+
+    const cases = [
+      { preset: "light" as const, scale: 1.2, quality: 0.62 },
+      { preset: "balanced" as const, scale: 1.55, quality: 0.76 },
+      { preset: "sharp" as const, scale: 2.0, quality: 0.86 },
+    ];
+
+    for (const entry of cases) {
+      pdfjsMockState.viewportScales = [];
+      toBlobCalls = [];
+      const file = new File([new Uint8Array(samplePdf)], `${entry.preset}.pdf`, {
+        type: "application/pdf",
+      });
+
+      await compressPdfFile(file, entry.preset);
+      expect(pdfjsMockState.viewportScales).toEqual([1, entry.scale]);
+      expect(toBlobCalls).toEqual([
+        { mime: "image/jpeg", quality: entry.quality },
+      ]);
+    }
   });
 
   it("compresses pages, reports progress, computes alreadyOptimal=true for tiny source PDFs, and cleans up canvases", async () => {
@@ -535,9 +748,8 @@ describe("compressPdfFile", () => {
     expect(pdfjsMockState.destroySpy).toHaveBeenCalledTimes(1);
   });
 
-  it("computes savedPercent > 0 and alreadyOptimal=false when compressedBytes < originalBytes", async () => {
+  it("preserves originalBytes and computes savedPercent accurately even when worker transfer detaches ArrayBuffer", async () => {
     pdfjsMockState.numPages = 1;
-    // Create an inflated source PDF larger than the compressed output
     const inflatedBytes = new Uint8Array(25_000);
     inflatedBytes.set([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34]);
     const file = new File([inflatedBytes], "nang.pdf", {
@@ -546,6 +758,7 @@ describe("compressPdfFile", () => {
 
     const result = await compressPdfFile(file, "balanced");
 
+    expect(result.originalBytes).toBe(25_000);
     expect(result.alreadyOptimal).toBe(false);
     expect(result.compressedBytes).toBeLessThan(result.originalBytes);
     expect(result.savedPercent).toBe(

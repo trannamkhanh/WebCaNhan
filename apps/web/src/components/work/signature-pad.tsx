@@ -450,7 +450,7 @@ export function SignaturePad({
             onPointerMove={handlePointerMove}
             onPointerUp={finishStroke}
             onPointerCancel={finishStroke}
-            className="block h-36 w-full cursor-crosshair touch-none select-none"
+            className="block aspect-[3/1] w-full cursor-crosshair touch-none select-none"
           />
 
           {!hasDrawnStroke && (
