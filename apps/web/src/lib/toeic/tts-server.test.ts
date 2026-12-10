@@ -98,6 +98,57 @@ describe("parseScriptToSpeechTurns", () => {
     expect(parsed.speakers[0].voice).not.toBe(parsed.speakers[1].voice);
   });
 
+  it("preserves leading unlabeled intro lines before multi-speaker turns without discarding text", () => {
+    const script = [
+      "Listen to the following conversation.",
+      "Questions 1 through 3 refer to this dialogue.",
+      "Sophie: Have you seen the updated shipping schedule?",
+      "Daniel: Yes, it arrived in my inbox ten minutes ago.",
+    ].join("\n");
+
+    const parsed = parseScriptToSpeechTurns(script, "US");
+
+    expect(parsed.input).toHaveLength(3);
+    expect(parsed.input[0]).toEqual({
+      type: "text",
+      text: "Listen to the following conversation. Questions 1 through 3 refer to this dialogue.",
+      annotations: [
+        {
+          type: "speech_metadata",
+          speaker: "Speaker1",
+          style: expect.stringContaining("American"),
+        },
+      ],
+    });
+    expect(parsed.input[1]).toEqual({
+      type: "text",
+      text: "Have you seen the updated shipping schedule?",
+      annotations: [
+        {
+          type: "speech_metadata",
+          speaker: "Speaker1",
+          style: expect.stringContaining("American"),
+        },
+      ],
+    });
+    expect(parsed.input[2]).toEqual({
+      type: "text",
+      text: "Yes, it arrived in my inbox ten minutes ago.",
+      annotations: [
+        {
+          type: "speech_metadata",
+          speaker: "Speaker2",
+          style: expect.stringContaining("American"),
+        },
+      ],
+    });
+    expect(parsed.speakers).toHaveLength(2);
+    expect(parsed.speakers.map((s) => s.speaker)).toEqual([
+      "Speaker1",
+      "Speaker2",
+    ]);
+  });
+
   it("handles single-narrator scripts with one Narrator turn and zero prompt instructions inside text", () => {
     const plain =
       "Good morning, everyone. The shuttle bus leaves at 3:30 PM from Gate B.";

@@ -695,7 +695,7 @@ function buildTestGenerationPrompts(
       input: `Hãy biên soạn bộ luyện điểm yếu gồm đúng 10 câu thuộc kỹ năng "${focusSkill}" (${focusLabel})${
         subtopicHint ? `, trọng tâm "${subtopicHint}"` : ""
       } cho người học mục tiêu ${safeTarget} điểm TOEIC.`,
-      maxOutputTokens: 8192,
+      maxOutputTokens: 16384,
     };
   }
 
@@ -714,7 +714,7 @@ function buildTestGenerationPrompts(
         readingGuideline,
       ].join(" "),
       input: `Hãy biên soạn Phần ${batchIndex} của đề thi thử TOEIC gồm 20 câu (5 listening, 5 grammar, 5 vocabulary, 5 reading) phù hợp người học đặt mục tiêu ${safeTarget} điểm TOEIC.`,
-      maxOutputTokens: 12288,
+      maxOutputTokens: 32768,
     };
   }
 
@@ -726,7 +726,7 @@ function buildTestGenerationPrompts(
       readingGuideline,
     ].join(" "),
     input: `Hãy biên soạn một đề kiểm tra TOEIC mới gồm 16 câu (4 listening, 4 grammar, 4 vocabulary, 4 reading) phù hợp người học đặt mục tiêu ${safeTarget} điểm TOEIC.`,
-    maxOutputTokens: 8192,
+    maxOutputTokens: 16384,
   };
 }
 

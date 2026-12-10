@@ -464,6 +464,9 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
       expect.objectContaining({
         model: "gemini-4-hydrogen",
         store: false,
+        generation_config: {
+          max_output_tokens: 16384,
+        },
       })
     );
   });
@@ -657,6 +660,9 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
         model: "gemini-4-hydrogen",
         store: false,
         input: expect.stringContaining("Part 5 — Từ loại"),
+        generation_config: {
+          max_output_tokens: 16384,
+        },
       })
     );
 
@@ -719,5 +725,14 @@ describe("Gemini JSON parsers & Interactions API resilience (Review Focus #4)", 
       questions: DiagnosticQuestion[];
     };
     expect(okMockBody.questions).toHaveLength(20);
+    expect(mockCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        model: "gemini-4-hydrogen",
+        store: false,
+        generation_config: {
+          max_output_tokens: 32768,
+        },
+      })
+    );
   });
 });

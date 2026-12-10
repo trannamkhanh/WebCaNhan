@@ -206,9 +206,25 @@ export function parseScriptToSpeechTurns(
   if (labeledEntries.length >= 2 && distinctKeys.size >= 2) {
     const speakerSlotMap = new Map<string, string>();
     const turns: SpeechTurnTextContent[] = [];
+    const leadingUnlabeled: string[] = [];
 
     for (const entry of parsedLines) {
       if (entry.matched) {
+        if (leadingUnlabeled.length > 0 && turns.length === 0) {
+          turns.push({
+            type: "text",
+            text: leadingUnlabeled.join(" ").trim(),
+            annotations: [
+              {
+                type: "speech_metadata",
+                speaker: "Speaker1",
+                style: profile.style,
+              },
+            ],
+          });
+          leadingUnlabeled.length = 0;
+        }
+
         let slotId = speakerSlotMap.get(entry.matched.key);
         if (!slotId) {
           slotId = speakerSlotMap.size % 2 === 0 ? "Speaker1" : "Speaker2";
@@ -230,6 +246,8 @@ export function parseScriptToSpeechTurns(
           ...turns[turns.length - 1],
           text: `${turns[turns.length - 1].text} ${entry.raw}`.trim(),
         };
+      } else {
+        leadingUnlabeled.push(entry.raw);
       }
     }
 
