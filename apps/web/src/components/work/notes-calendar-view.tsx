@@ -16,11 +16,15 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
+  ExternalLink,
   FileText,
+  ListTodo,
   Loader2,
   Pencil,
   Pin,
   Plus,
+  Repeat,
   RotateCcw,
   Search,
   Tag,
@@ -29,8 +33,19 @@ import {
 } from "lucide-react";
 import { collection, onSnapshot, orderBy, query } from "firebase/firestore";
 import { useAuth } from "@/components/auth/auth-provider";
+import { buildGoogleCalendarUrl, exportEventsToIcs } from "@/lib/calendar/export";
+import {
+  expandEventsForRange,
+  formatRecurrenceLabelVi,
+  type ExpandedCalendarOccurrence,
+} from "@/lib/calendar/recurrence";
 import { findDueReminders } from "@/lib/calendar/reminders";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
+import {
+  appendChecklistLine,
+  parseChecklistItems,
+  toggleChecklistLine,
+} from "@/lib/notes/checklist";
 import {
   computeEventSyncOps,
   deleteCalendarEvent,
@@ -41,16 +56,23 @@ import {
 import { parseNoteScheduleLines } from "@/lib/notes/time-parser";
 import type {
   CalendarEventDoc,
+  EventRecurrence,
   NoteDoc,
   ParsedScheduleLine,
+  RecurrenceFrequency,
   ReminderMinutes,
 } from "@/types/domain";
 
 export interface NotesCalendarViewProps {
   onTodayEventCountChange?: (count: number) => void;
+  initialSelectedNoteId?: string | null;
+  initialSelectedDateMs?: number | null;
+  pendingAction?: "new-note" | "new-event" | null;
+  navigationToken?: number;
 }
 
 type CalendarMode = "month" | "week" | "agenda";
+type RecurrenceChoice = "none" | RecurrenceFrequency;
 
 interface EventFormState {
   editingEvent: CalendarEventDoc | null;
@@ -60,10 +82,33 @@ interface EventFormState {
   startTimeStr: string;
   endTimeStr: string;
   reminderMinutes: ReminderMinutes;
+  recurrenceFreq: RecurrenceChoice;
+  recurrenceWeekdays: number[];
+  recurrenceMonthDay: number;
+  recurrenceInterval: number;
+  recurrenceUntil: number | null;
   description: string;
 }
 
 const WEEKDAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"];
+
+const WEEKDAY_PILL_OPTIONS: Array<{ day: number; label: string }> = [
+  { day: 1, label: "T2" },
+  { day: 2, label: "T3" },
+  { day: 3, label: "T4" },
+  { day: 4, label: "T5" },
+  { day: 5, label: "T6" },
+  { day: 6, label: "T7" },
+  { day: 0, label: "CN" },
+];
+
+const RECURRENCE_OPTIONS: Array<{ value: RecurrenceChoice; label: string }> = [
+  { value: "none", label: "Không lặp" },
+  { value: "daily", label: "Hàng ngày" },
+  { value: "weekdays", label: "Thứ 2 – Thứ 6" },
+  { value: "weekly", label: "Hàng tuần" },
+  { value: "monthly", label: "Hàng tháng" },
+];
 
 const REMINDER_OPTIONS: Array<{ value: ReminderMinutes; label: string }> = [
   { value: 0, label: "Đúng giờ" },
@@ -177,6 +222,56 @@ export function validateEventScheduleInput(params: {
 
 function startOfLocalDay(date: Date): Date {
   return new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0, 0);
+}
+
+function endOfLocalDayMs(date: Date): number {
+  return new Date(
+    date.getFullYear(),
+    date.getMonth(),
+    date.getDate(),
+    23,
+    59,
+    59,
+    999
+  ).getTime();
+}
+
+function parseDateStrLocal(dateStr: string): Date | null {
+  const m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(dateStr.trim());
+  if (!m) return null;
+  const year = Number.parseInt(m[1], 10);
+  const month = Number.parseInt(m[2], 10);
+  const day = Number.parseInt(m[3], 10);
+  const probe = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day
+  ) {
+    return null;
+  }
+  return probe;
+}
+
+function groupOccurrencesByDay(
+  occurrences: ExpandedCalendarOccurrence[]
+): Map<string, ExpandedCalendarOccurrence[]> {
+  const map = new Map<string, ExpandedCalendarOccurrence[]>();
+  for (const occ of occurrences) {
+    const key = toDayKey(new Date(occ.occurrenceStartAt));
+    const list = map.get(key) ?? [];
+    list.push(occ);
+    map.set(key, list);
+  }
+  for (const list of map.values()) {
+    list.sort((a, b) => {
+      if (a.masterEvent.allDay !== b.masterEvent.allDay) {
+        return a.masterEvent.allDay ? -1 : 1;
+      }
+      return a.occurrenceStartAt - b.occurrenceStartAt;
+    });
+  }
+  return map;
 }
 
 function addDays(date: Date, delta: number): Date {
@@ -405,6 +500,62 @@ function normalizeNoteSnapshot(id: string, raw: Record<string, unknown>): NoteDo
   };
 }
 
+function normalizeRecurrenceSnapshot(raw: unknown): EventRecurrence | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  const freq = obj.freq;
+  if (
+    freq !== "daily" &&
+    freq !== "weekly" &&
+    freq !== "weekdays" &&
+    freq !== "monthly"
+  ) {
+    return null;
+  }
+
+  const rawInterval = typeof obj.interval === "number" ? obj.interval : 1;
+  const interval = Number.isFinite(rawInterval)
+    ? Math.min(12, Math.max(1, Math.round(rawInterval)))
+    : 1;
+
+  const rec: EventRecurrence = { freq, interval };
+
+  if (Array.isArray(obj.byWeekday)) {
+    const days = Array.from(
+      new Set(
+        obj.byWeekday.filter(
+          (d): d is number =>
+            typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 6
+        )
+      )
+    ).sort((a, b) => a - b);
+    if (days.length > 0) {
+      rec.byWeekday = days;
+    }
+  }
+
+  if (
+    typeof obj.byMonthDay === "number" &&
+    Number.isInteger(obj.byMonthDay) &&
+    obj.byMonthDay >= 1 &&
+    obj.byMonthDay <= 31
+  ) {
+    rec.byMonthDay = obj.byMonthDay;
+  }
+
+  if (
+    typeof obj.until === "number" &&
+    Number.isFinite(obj.until) &&
+    obj.until >= 0
+  ) {
+    rec.until = obj.until;
+  }
+
+  return rec;
+}
+
 function normalizeEventSnapshot(
   id: string,
   raw: Record<string, unknown>
@@ -433,6 +584,8 @@ function normalizeEventSnapshot(
     sourceLineKey:
       typeof raw.sourceLineKey === "string" ? raw.sourceLineKey : null,
     autoDetected: Boolean(raw.autoDetected),
+    recurrence: normalizeRecurrenceSnapshot(raw.recurrence),
+    completed: Boolean(raw.completed),
     createdAt: typeof raw.createdAt === "number" ? raw.createdAt : Date.now(),
     updatedAt: typeof raw.updatedAt === "number" ? raw.updatedAt : Date.now(),
   };
@@ -440,10 +593,24 @@ function normalizeEventSnapshot(
 
 export function NotesCalendarView({
   onTodayEventCountChange,
+  initialSelectedNoteId,
+  initialSelectedDateMs,
+  pendingAction,
+  navigationToken,
 }: NotesCalendarViewProps) {
   const { user, isDemoMode } = useAuth();
   const modalTitleId = useId();
   const modalTitleInputRef = useRef<HTMLInputElement | null>(null);
+  const noteContentTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const focusContentEndRef = useRef(false);
+  const blobUrlsToRevokeRef = useRef<Set<string>>(new Set());
+  const revokeTimersRef = useRef<Set<number>>(new Set());
+  const handledNavTokenRef = useRef<number>(0);
+  const pendingNavRef = useRef<{
+    noteId: string | null;
+    action: "new-note" | "new-event" | null;
+    targetDate: Date | null;
+  } | null>(null);
 
   const [todayDate, setTodayDate] = useState<Date>(() =>
     startOfLocalDay(new Date())
@@ -507,6 +674,21 @@ export function NotesCalendarView({
   useEffect(() => {
     onTodayCountRef.current = onTodayEventCountChange;
   }, [onTodayEventCountChange]);
+
+  useEffect(() => {
+    const urls = blobUrlsToRevokeRef.current;
+    const timers = revokeTimersRef.current;
+    return () => {
+      for (const timerId of timers) {
+        window.clearTimeout(timerId);
+      }
+      timers.clear();
+      for (const url of urls) {
+        URL.revokeObjectURL(url);
+      }
+      urls.clear();
+    };
+  }, []);
 
   const loadNoteIntoDraft = useCallback((note: NoteDoc | null) => {
     if (!note) {
@@ -652,11 +834,11 @@ export function NotesCalendarView({
 
   // Emit today's event count to AppShell sidebar badge
   const todayKey = useMemo(() => toDayKey(todayDate), [todayDate]);
-  const todayEventCount = useMemo(
-    () =>
-      events.filter((ev) => toDayKey(new Date(ev.startAt)) === todayKey).length,
-    [events, todayKey]
-  );
+  const todayEventCount = useMemo(() => {
+    const startMs = startOfLocalDay(todayDate).getTime();
+    const endMs = endOfLocalDayMs(todayDate);
+    return expandEventsForRange(events, startMs, endMs).length;
+  }, [events, todayDate]);
 
   useEffect(() => {
     onTodayCountRef.current?.(todayEventCount);
@@ -741,6 +923,27 @@ export function NotesCalendarView({
       draftIgnoredKeys
     );
   }, [draftContent, draftIgnoredKeys, selectedNote, todayDate]);
+
+  const checklistItems = useMemo(
+    () => parseChecklistItems(draftContent),
+    [draftContent]
+  );
+
+  const completedChecklistCount = useMemo(
+    () => checklistItems.filter((item) => item.checked).length,
+    [checklistItems]
+  );
+
+  useEffect(() => {
+    if (!focusContentEndRef.current) return;
+    focusContentEndRef.current = false;
+    const el = noteContentTextareaRef.current;
+    if (el) {
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    }
+  }, [draftContent]);
 
   const filteredNotes = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1076,6 +1279,72 @@ export function NotesCalendarView({
     setDirtyNote(true);
   };
 
+  const handleAppendChecklistItem = () => {
+    focusContentEndRef.current = true;
+    setDraftContent((prev) => appendChecklistLine(prev));
+    setDirtyNote(true);
+  };
+
+  const handleToggleChecklistItem = useCallback(
+    async (lineIndex: number) => {
+      const prevContent = draftContent;
+      const nextContent = toggleChecklistLine(prevContent, lineIndex);
+      if (nextContent === prevContent) return;
+
+      setDraftContent(nextContent);
+      const noteToSave = buildNoteFromDraft({ content: nextContent });
+      if (!noteToSave) return;
+
+      const ok = await persistNoteSnapshot(noteToSave);
+      if (!ok) {
+        setDraftContent((curr) => (curr === nextContent ? prevContent : curr));
+        return;
+      }
+      if (tagInput.trim()) {
+        setDraftTags(noteToSave.tags);
+        setTagInput("");
+      }
+    },
+    [buildNoteFromDraft, draftContent, persistNoteSnapshot, tagInput]
+  );
+
+  const handleDownloadIcs = useCallback(
+    (targetEvents: CalendarEventDoc[], filename: string) => {
+      if (targetEvents.length === 0) return;
+      if (
+        typeof URL === "undefined" ||
+        typeof URL.createObjectURL !== "function"
+      ) {
+        return;
+      }
+
+      const icsContent = exportEventsToIcs(targetEvents);
+      const blob = new Blob([icsContent], {
+        type: "text/calendar;charset=utf-8",
+      });
+      const url = URL.createObjectURL(blob);
+      blobUrlsToRevokeRef.current.add(url);
+
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+
+      const timerId = window.setTimeout(() => {
+        revokeTimersRef.current.delete(timerId);
+        if (blobUrlsToRevokeRef.current.has(url)) {
+          URL.revokeObjectURL(url);
+          blobUrlsToRevokeRef.current.delete(url);
+        }
+      }, 1000);
+      revokeTimersRef.current.add(timerId);
+    },
+    []
+  );
+
   const handleToggleBrowserNotify = async () => {
     setNotifyHint(null);
     if (typeof window === "undefined" || !("Notification" in window)) {
@@ -1110,22 +1379,39 @@ export function NotesCalendarView({
     }
   };
 
-  const openCreateEventModal = (targetDate: Date) => {
+  const openCreateEventModal = useCallback((targetDate: Date) => {
+    const cleanDate = startOfLocalDay(targetDate);
     setEventModalError(null);
     setEventModal({
       editingEvent: null,
       title: "",
-      dateStr: toDayKey(targetDate),
+      dateStr: toDayKey(cleanDate),
       allDay: false,
       startTimeStr: "09:00",
       endTimeStr: "",
       reminderMinutes: 10,
+      recurrenceFreq: "none",
+      recurrenceWeekdays: [cleanDate.getDay()],
+      recurrenceMonthDay: cleanDate.getDate(),
+      recurrenceInterval: 1,
+      recurrenceUntil: null,
       description: "",
     });
-  };
+  }, []);
 
   const openEditEventModal = (event: CalendarEventDoc) => {
     const start = new Date(event.startAt);
+    const rec = event.recurrence ?? null;
+    const recurrenceFreq: RecurrenceChoice = rec ? rec.freq : "none";
+    const recurrenceWeekdays =
+      rec?.byWeekday && rec.byWeekday.length > 0
+        ? rec.byWeekday
+        : rec?.freq === "weekdays"
+          ? [1, 2, 3, 4, 5]
+          : [start.getDay()];
+    const recurrenceMonthDay =
+      typeof rec?.byMonthDay === "number" ? rec.byMonthDay : start.getDate();
+
     setEventModalError(null);
     setEventModal({
       editingEvent: event,
@@ -1135,9 +1421,79 @@ export function NotesCalendarView({
       startTimeStr: formatTimeHHMM(event.startAt),
       endTimeStr: event.endAt !== null ? formatTimeHHMM(event.endAt) : "",
       reminderMinutes: event.reminderMinutes,
+      recurrenceFreq,
+      recurrenceWeekdays,
+      recurrenceMonthDay,
+      recurrenceInterval: rec?.interval ?? 1,
+      recurrenceUntil: rec?.until ?? null,
       description: event.description,
     });
   };
+
+  // Deep-link handling for global Command Palette (Ctrl + K)
+  useEffect(() => {
+    if (typeof navigationToken !== "number" || navigationToken <= 0) {
+      return;
+    }
+
+    if (navigationToken !== handledNavTokenRef.current) {
+      handledNavTokenRef.current = navigationToken;
+      let targetDate: Date | null = null;
+      if (
+        typeof initialSelectedDateMs === "number" &&
+        Number.isFinite(initialSelectedDateMs)
+      ) {
+        targetDate = startOfLocalDay(new Date(initialSelectedDateMs));
+        setSelectedDate(targetDate);
+        setViewMonth(
+          new Date(targetDate.getFullYear(), targetDate.getMonth(), 1)
+        );
+      }
+      pendingNavRef.current = {
+        noteId: initialSelectedNoteId ?? null,
+        action: pendingAction ?? null,
+        targetDate,
+      };
+    }
+
+    const pending = pendingNavRef.current;
+    if (!pending || loading) {
+      return;
+    }
+
+    if (pending.noteId) {
+      const targetNote = notes.find((n) => n.id === pending.noteId) ?? null;
+      pending.noteId = null;
+      if (targetNote) {
+        void handleSelectNote(targetNote);
+      }
+    }
+
+    if (pending.action === "new-note") {
+      pending.action = null;
+      pending.noteId = null;
+      void handleCreateNote();
+    } else if (pending.action === "new-event") {
+      const modalDate = pending.targetDate ?? selectedDate;
+      pending.action = null;
+      openCreateEventModal(modalDate);
+    }
+
+    if (!pending.noteId && !pending.action) {
+      pendingNavRef.current = null;
+    }
+  }, [
+    handleCreateNote,
+    handleSelectNote,
+    initialSelectedDateMs,
+    initialSelectedNoteId,
+    loading,
+    navigationToken,
+    notes,
+    openCreateEventModal,
+    pendingAction,
+    selectedDate,
+  ]);
 
   const handleSaveEventModal = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -1173,6 +1529,47 @@ export function NotesCalendarView({
       endAtMs = validated.endAtMs;
     }
 
+    let nextRecurrence: EventRecurrence | null = null;
+    if (isLinked && editing) {
+      nextRecurrence = editing.recurrence ?? null;
+    } else if (eventModal.recurrenceFreq !== "none") {
+      const startDate = new Date(startAtMs);
+      if (eventModal.recurrenceFreq === "daily") {
+        nextRecurrence = {
+          freq: "daily",
+          interval: eventModal.recurrenceInterval,
+        };
+      } else if (eventModal.recurrenceFreq === "weekdays") {
+        nextRecurrence = {
+          freq: "weekdays",
+          interval: eventModal.recurrenceInterval,
+          byWeekday: [1, 2, 3, 4, 5],
+        };
+      } else if (eventModal.recurrenceFreq === "weekly") {
+        const days =
+          eventModal.recurrenceWeekdays.length > 0
+            ? [...eventModal.recurrenceWeekdays].sort((a, b) => a - b)
+            : [startDate.getDay()];
+        nextRecurrence = {
+          freq: "weekly",
+          interval: eventModal.recurrenceInterval,
+          byWeekday: days,
+        };
+      } else {
+        nextRecurrence = {
+          freq: "monthly",
+          interval: eventModal.recurrenceInterval,
+          byMonthDay: startDate.getDate(),
+        };
+      }
+      if (
+        eventModal.recurrenceUntil !== null &&
+        eventModal.recurrenceUntil >= 0
+      ) {
+        nextRecurrence.until = eventModal.recurrenceUntil;
+      }
+    }
+
     const nowMs = Date.now();
     const nextEvent: CalendarEventDoc = {
       id: editing ? editing.id : makeClientId("ev"),
@@ -1186,6 +1583,8 @@ export function NotesCalendarView({
       sourceNoteId: editing ? editing.sourceNoteId : null,
       sourceLineKey: editing ? editing.sourceLineKey : null,
       autoDetected: editing ? editing.autoDetected : false,
+      recurrence: nextRecurrence,
+      completed: editing ? Boolean(editing.completed) : false,
       createdAt: editing ? editing.createdAt : nowMs,
       updatedAt: nowMs,
     };
@@ -1296,39 +1695,53 @@ export function NotesCalendarView({
     ]
   );
 
-  // Calendar groupings
-  const eventsByDay = useMemo(() => {
-    const map = new Map<string, CalendarEventDoc[]>();
-    for (const ev of events) {
-      const key = toDayKey(new Date(ev.startAt));
-      const list = map.get(key) ?? [];
-      list.push(ev);
-      map.set(key, list);
-    }
-    return map;
-  }, [events]);
-
+  // Calendar groupings via expandEventsForRange
   const monthDays = useMemo(() => buildMonthGrid(viewMonth), [viewMonth]);
+
+  const monthOccurrencesByDay = useMemo(() => {
+    const startMs = startOfLocalDay(monthDays[0]).getTime();
+    const endMs = endOfLocalDayMs(monthDays[monthDays.length - 1]);
+    return groupOccurrencesByDay(expandEventsForRange(events, startMs, endMs));
+  }, [events, monthDays]);
 
   const weekDays = useMemo(() => {
     const monday = getMondayOfWeek(selectedDate);
     return Array.from({ length: 7 }, (_, i) => addDays(monday, i));
   }, [selectedDate]);
 
+  const weekOccurrencesByDay = useMemo(() => {
+    const startMs = startOfLocalDay(weekDays[0]).getTime();
+    const endMs = endOfLocalDayMs(weekDays[weekDays.length - 1]);
+    return groupOccurrencesByDay(expandEventsForRange(events, startMs, endMs));
+  }, [events, weekDays]);
+
   const selectedDayKey = toDayKey(selectedDate);
-  const selectedDayEvents = useMemo(
-    () => eventsByDay.get(selectedDayKey) ?? [],
-    [eventsByDay, selectedDayKey]
-  );
+  const selectedDayOccurrences = useMemo(() => {
+    const startMs = startOfLocalDay(selectedDate).getTime();
+    const endMs = endOfLocalDayMs(selectedDate);
+    const expanded = expandEventsForRange(events, startMs, endMs);
+    return expanded.sort((a, b) => {
+      if (a.masterEvent.allDay !== b.masterEvent.allDay) {
+        return a.masterEvent.allDay ? -1 : 1;
+      }
+      return a.occurrenceStartAt - b.occurrenceStartAt;
+    });
+  }, [events, selectedDate]);
 
   const agendaDayGroups = useMemo(() => {
-    const startKey = toDayKey(selectedDate);
-    const endKey = toDayKey(addDays(selectedDate, 14));
+    const rangeStart = startOfLocalDay(selectedDate);
+    const rangeEnd = addDays(selectedDate, 14);
+    const occurrencesByDay = groupOccurrencesByDay(
+      expandEventsForRange(
+        events,
+        rangeStart.getTime(),
+        endOfLocalDayMs(rangeEnd)
+      )
+    );
+    const startKey = toDayKey(rangeStart);
     const keys = new Set<string>([startKey]);
-    for (const k of eventsByDay.keys()) {
-      if (k >= startKey && k <= endKey) {
-        keys.add(k);
-      }
+    for (const k of occurrencesByDay.keys()) {
+      keys.add(k);
     }
     return Array.from(keys)
       .sort()
@@ -1337,10 +1750,10 @@ export function NotesCalendarView({
         return {
           key,
           date: new Date(y, m - 1, d),
-          items: eventsByDay.get(key) ?? [],
+          items: occurrencesByDay.get(key) ?? [],
         };
       });
-  }, [eventsByDay, selectedDate]);
+  }, [events, selectedDate]);
 
   const navigatePeriod = (dir: -1 | 1) => {
     if (calendarMode === "month") {
@@ -1378,7 +1791,14 @@ export function NotesCalendarView({
     return `Ngày ${formatDateVi(selectedDate)}`;
   }, [calendarMode, selectedDate, viewMonth, weekDays]);
 
-  const renderEventRow = (ev: CalendarEventDoc) => {
+  const renderEventRow = (occ: ExpandedCalendarOccurrence) => {
+    const ev = occ.masterEvent;
+    const isCompleted = ev.completed === true;
+    const recurrenceLabel = formatRecurrenceLabelVi(ev.recurrence);
+    const googleCalUrl = buildGoogleCalendarUrl(ev, occ.occurrenceStartAt);
+    const singleIcsName = `nook-su-kien-${toDayKey(
+      new Date(occ.occurrenceStartAt)
+    )}.ics`;
     const sourceNoteExists =
       ev.autoDetected &&
       ev.sourceNoteId &&
@@ -1386,30 +1806,42 @@ export function NotesCalendarView({
 
     return (
       <div
-        key={ev.id}
+        key={occ.occurrenceKey}
         className="ui-row-hover flex items-start justify-between gap-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5"
       >
         <div className="flex min-w-0 flex-1 items-start gap-2.5">
           <span
             className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-              ev.autoDetected
-                ? "bg-[var(--text-muted)]"
-                : "bg-[var(--text)]"
+              isCompleted
+                ? "bg-[var(--text-subtle)] opacity-50"
+                : ev.autoDetected
+                  ? "bg-[var(--text-muted)]"
+                  : "bg-[var(--text)]"
             }`}
             aria-hidden="true"
           />
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="tabular-nums text-xs font-semibold text-[var(--text)]">
+              <span
+                className={`tabular-nums text-xs font-semibold ${
+                  isCompleted ? "text-[var(--text-subtle)]" : "text-[var(--text)]"
+                }`}
+              >
                 {ev.allDay
                   ? "Cả ngày"
-                  : ev.endAt !== null
-                    ? `${formatTimeHHMM(ev.startAt)} – ${formatTimeHHMM(
-                        ev.endAt
+                  : occ.occurrenceEndAt !== null
+                    ? `${formatTimeHHMM(occ.occurrenceStartAt)} – ${formatTimeHHMM(
+                        occ.occurrenceEndAt
                       )}`
-                    : formatTimeHHMM(ev.startAt)}
+                    : formatTimeHHMM(occ.occurrenceStartAt)}
               </span>
-              <span className="truncate text-sm font-medium text-[var(--text)]">
+              <span
+                className={`truncate text-sm font-medium ${
+                  isCompleted
+                    ? "line-through text-[var(--text-subtle)]"
+                    : "text-[var(--text)]"
+                }`}
+              >
                 {ev.title}
               </span>
             </div>
@@ -1449,12 +1881,47 @@ export function NotesCalendarView({
                 </span>
               )}
 
+              {recurrenceLabel && (
+                <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                  <Repeat className="h-3 w-3" strokeWidth={1.7} />
+                  <span>{recurrenceLabel}</span>
+                </span>
+              )}
+
+              {isCompleted && (
+                <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                  <Check className="h-3 w-3" strokeWidth={1.7} />
+                  <span>Đã xong</span>
+                </span>
+              )}
+
               {ev.reminderMinutes !== null && (
                 <span className="tabular-nums inline-flex items-center gap-1 rounded border border-[var(--border)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
                   <Bell className="h-3 w-3" strokeWidth={1.7} />
                   <span>Nhắc {formatReminderLabel(ev.reminderMinutes)}</span>
                 </span>
               )}
+
+              <a
+                href={googleCalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={`Thêm ${ev.title} vào Google Calendar`}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                <ExternalLink className="h-3 w-3" strokeWidth={1.7} />
+                <span>Google Calendar</span>
+              </a>
+
+              <button
+                type="button"
+                onClick={() => handleDownloadIcs([ev], singleIcsName)}
+                aria-label={`Tải .ics cho ${ev.title}`}
+                className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              >
+                <Download className="h-3 w-3" strokeWidth={1.7} />
+                <span>Tải .ics</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1767,44 +2234,56 @@ export function NotesCalendarView({
                     </button>
                   </div>
 
-                  {/* Tags */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {draftTags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
-                      >
-                        <Tag className="h-2.5 w-2.5" strokeWidth={1.7} />
-                        <span>{tag}</span>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveTag(tag)}
-                          aria-label={`Gỡ thẻ ${tag}`}
-                          className="ml-0.5 text-[var(--text-subtle)] hover:text-[var(--text)]"
+                  {/* Tags & Quick Checklist Insert */}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {draftTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
                         >
-                          <X className="h-2.5 w-2.5" strokeWidth={1.7} />
-                        </button>
-                      </span>
-                    ))}
-                    <input
-                      type="text"
-                      value={tagInput}
-                      maxLength={40}
-                      onChange={(e) => setTagInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === ",") {
-                          e.preventDefault();
-                          handleAddTag();
-                        }
-                      }}
-                      onBlur={handleAddTag}
-                      placeholder="+ Thêm thẻ"
-                      aria-label="Thêm thẻ ghi chú"
-                      className="ui-input h-6.5 w-28 px-2 text-[11px]"
-                    />
+                          <Tag className="h-2.5 w-2.5" strokeWidth={1.7} />
+                          <span>{tag}</span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveTag(tag)}
+                            aria-label={`Gỡ thẻ ${tag}`}
+                            className="ml-0.5 text-[var(--text-subtle)] hover:text-[var(--text)]"
+                          >
+                            <X className="h-2.5 w-2.5" strokeWidth={1.7} />
+                          </button>
+                        </span>
+                      ))}
+                      <input
+                        type="text"
+                        value={tagInput}
+                        maxLength={40}
+                        onChange={(e) => setTagInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" || e.key === ",") {
+                            e.preventDefault();
+                            handleAddTag();
+                          }
+                        }}
+                        onBlur={handleAddTag}
+                        placeholder="+ Thêm thẻ"
+                        aria-label="Thêm thẻ ghi chú"
+                        className="ui-input h-6.5 w-28 px-2 text-[11px]"
+                      />
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAppendChecklistItem}
+                      className="ui-btn-outline h-6.5 shrink-0 px-2 text-[11px]"
+                    >
+                      <ListTodo className="h-3 w-3" strokeWidth={1.7} />
+                      <span>+ Thêm mục việc</span>
+                    </button>
                   </div>
 
                   <textarea
+                    ref={noteContentTextareaRef}
                     value={draftContent}
                     maxLength={50000}
                     onChange={(e) => {
@@ -1825,6 +2304,68 @@ export function NotesCalendarView({
                     className="ui-input min-h-[168px] resize-y p-3 text-xs leading-relaxed"
                   />
 
+                  {/* Interactive Checklist Panel */}
+                  {checklistItems.length > 0 && (
+                    <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-[var(--text)]">
+                          Việc cần làm
+                        </span>
+                        <span className="tabular-nums text-[var(--text-subtle)]">
+                          {completedChecklistCount}/{checklistItems.length} hoàn
+                          thành
+                        </span>
+                      </div>
+
+                      <div
+                        role="progressbar"
+                        aria-label="Tiến độ việc cần làm"
+                        aria-valuenow={completedChecklistCount}
+                        aria-valuemin={0}
+                        aria-valuemax={checklistItems.length}
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]"
+                      >
+                        <div
+                          className="h-full rounded-full bg-[var(--text)] transition-all duration-150"
+                          style={{
+                            width: `${Math.round(
+                              (completedChecklistCount / checklistItems.length) *
+                                100
+                            )}%`,
+                          }}
+                        />
+                      </div>
+
+                      <ul className="space-y-1">
+                        {checklistItems.map((item) => (
+                          <li key={item.lineIndex}>
+                            <label className="ui-row-hover flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs">
+                              <input
+                                type="checkbox"
+                                checked={item.checked}
+                                onChange={() => {
+                                  void handleToggleChecklistItem(
+                                    item.lineIndex
+                                  );
+                                }}
+                                className="h-3.5 w-3.5 shrink-0 accent-[var(--accent)]"
+                              />
+                              <span
+                                className={`min-w-0 flex-1 break-words ${
+                                  item.checked
+                                    ? "line-through text-[var(--text-subtle)]"
+                                    : "text-[var(--text)]"
+                                }`}
+                              >
+                                {item.text}
+                              </span>
+                            </label>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   {/* Live Extracted Schedule Lines */}
                   <div className="space-y-2 border-t border-[var(--border)] pt-3">
                     <div className="flex items-center justify-between text-xs">
@@ -1844,63 +2385,89 @@ export function NotesCalendarView({
                       </p>
                     ) : (
                       <ul className="space-y-1.5">
-                        {parsedLines.map((line) => (
-                          <li
-                            key={line.lineKey}
-                            className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 text-xs"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text)]">
-                                  {formatRelativeDayPrefix(
-                                    line.startAt,
-                                    todayDate
-                                  )}{" "}
-                                  · {line.timeLabel}
-                                </span>
-                                <span
-                                  className={`truncate ${
-                                    line.muted
-                                      ? "line-through text-[var(--text-subtle)]"
-                                      : "font-medium text-[var(--text)]"
-                                  }`}
-                                >
-                                  {line.title}
-                                </span>
+                        {parsedLines.map((line) => {
+                          const recurrenceLabel = formatRecurrenceLabelVi(
+                            line.recurrence
+                          );
+                          return (
+                            <li
+                              key={line.lineKey}
+                              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                                    {formatRelativeDayPrefix(
+                                      line.startAt,
+                                      todayDate
+                                    )}{" "}
+                                    · {line.timeLabel}
+                                  </span>
+                                  {recurrenceLabel && (
+                                    <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                                      <Repeat
+                                        className="h-2.5 w-2.5"
+                                        strokeWidth={1.7}
+                                      />
+                                      <span>{recurrenceLabel}</span>
+                                    </span>
+                                  )}
+                                  {line.completed && (
+                                    <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text-subtle)]">
+                                      <Check
+                                        className="h-2.5 w-2.5"
+                                        strokeWidth={1.7}
+                                      />
+                                      <span>Đã xong</span>
+                                    </span>
+                                  )}
+                                  <span
+                                    className={`truncate ${
+                                      line.muted || line.completed
+                                        ? "line-through text-[var(--text-subtle)]"
+                                        : "font-medium text-[var(--text)]"
+                                    }`}
+                                  >
+                                    {line.title}
+                                  </span>
+                                </div>
                               </div>
-                            </div>
 
-                            {line.muted ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void handleToggleMuteLine(
-                                    line.lineKey,
-                                    false
-                                  );
-                                }}
-                                className="ui-btn-outline h-7 shrink-0 px-2 text-[11px]"
-                              >
-                                <RotateCcw
-                                  className="h-3 w-3"
-                                  strokeWidth={1.7}
-                                />
-                                <span>Gắn lại</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void handleToggleMuteLine(line.lineKey, true);
-                                }}
-                                className="ui-btn-ghost h-7 shrink-0 px-2 text-[11px]"
-                              >
-                                <X className="h-3 w-3" strokeWidth={1.7} />
-                                <span>Bỏ khỏi lịch</span>
-                              </button>
-                            )}
-                          </li>
-                        ))}
+                              {line.muted ? (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleToggleMuteLine(
+                                      line.lineKey,
+                                      false
+                                    );
+                                  }}
+                                  className="ui-btn-outline h-7 shrink-0 px-2 text-[11px]"
+                                >
+                                  <RotateCcw
+                                    className="h-3 w-3"
+                                    strokeWidth={1.7}
+                                  />
+                                  <span>Gắn lại</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void handleToggleMuteLine(
+                                      line.lineKey,
+                                      true
+                                    );
+                                  }}
+                                  className="ui-btn-ghost h-7 shrink-0 px-2 text-[11px]"
+                                >
+                                  <X className="h-3 w-3" strokeWidth={1.7} />
+                                  <span>Bỏ khỏi lịch</span>
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
                   </div>
@@ -2016,6 +2583,26 @@ export function NotesCalendarView({
 
                   <button
                     type="button"
+                    onClick={() =>
+                      handleDownloadIcs(
+                        events,
+                        `nook-lich-${toDayKey(todayDate)}.ics`
+                      )
+                    }
+                    disabled={events.length === 0}
+                    title={
+                      events.length === 0
+                        ? "Chưa có sự kiện để xuất"
+                        : "Xuất toàn bộ lịch ra file .ics"
+                    }
+                    className="ui-btn-outline h-8 px-2.5 text-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Xuất .ics</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => openCreateEventModal(selectedDate)}
                     className="ui-btn-primary h-8 px-3 text-xs"
                   >
@@ -2043,7 +2630,8 @@ export function NotesCalendarView({
                         day.getMonth() === viewMonth.getMonth();
                       const isToday = key === todayKey;
                       const isSelected = key === selectedDayKey;
-                      const dayEvents = eventsByDay.get(key) ?? [];
+                      const dayOccurrences =
+                        monthOccurrencesByDay.get(key) ?? [];
 
                       return (
                         <button
@@ -2072,22 +2660,24 @@ export function NotesCalendarView({
                             {day.getDate()}
                           </span>
 
-                          {dayEvents.length > 0 && (
+                          {dayOccurrences.length > 0 && (
                             <div className="flex w-full items-center gap-1 pt-1">
-                              {dayEvents.slice(0, 3).map((ev) => (
+                              {dayOccurrences.slice(0, 3).map((occ) => (
                                 <span
-                                  key={ev.id}
+                                  key={occ.occurrenceKey}
                                   className={`h-1.5 w-1.5 rounded-full ${
-                                    ev.autoDetected
-                                      ? "bg-[var(--text-muted)]"
-                                      : "bg-[var(--text)]"
+                                    occ.masterEvent.completed
+                                      ? "bg-[var(--text-subtle)] opacity-45"
+                                      : occ.masterEvent.autoDetected
+                                        ? "bg-[var(--text-muted)]"
+                                        : "bg-[var(--text)]"
                                   }`}
                                   aria-hidden="true"
                                 />
                               ))}
-                              {dayEvents.length > 3 && (
+                              {dayOccurrences.length > 3 && (
                                 <span className="tabular-nums text-[10px] text-[var(--text-subtle)]">
-                                  +{dayEvents.length - 3}
+                                  +{dayOccurrences.length - 3}
                                 </span>
                               )}
                             </div>
@@ -2105,7 +2695,8 @@ export function NotesCalendarView({
                     const key = toDayKey(day);
                     const isSelected = key === selectedDayKey;
                     const isToday = key === todayKey;
-                    const dayEvents = eventsByDay.get(key) ?? [];
+                    const dayOccurrences =
+                      weekOccurrencesByDay.get(key) ?? [];
 
                     return (
                       <button
@@ -2135,28 +2726,32 @@ export function NotesCalendarView({
                           </span>
                         </div>
                         <div className="mt-2 w-full space-y-1">
-                          {dayEvents.length === 0 ? (
+                          {dayOccurrences.length === 0 ? (
                             <span className="block text-[11px] text-[var(--text-subtle)]">
                               Trống
                             </span>
                           ) : (
-                            dayEvents.slice(0, 3).map((ev) => (
+                            dayOccurrences.slice(0, 3).map((occ) => (
                               <div
-                                key={ev.id}
-                                className="truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
+                                key={occ.occurrenceKey}
+                                className={`truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] ${
+                                  occ.masterEvent.completed
+                                    ? "line-through text-[var(--text-subtle)]"
+                                    : "text-[var(--text)]"
+                                }`}
                               >
                                 <span className="tabular-nums font-medium">
-                                  {ev.allDay
+                                  {occ.masterEvent.allDay
                                     ? "Cả ngày"
-                                    : formatTimeHHMM(ev.startAt)}
+                                    : formatTimeHHMM(occ.occurrenceStartAt)}
                                 </span>{" "}
-                                <span>{ev.title}</span>
+                                <span>{occ.masterEvent.title}</span>
                               </div>
                             ))
                           )}
-                          {dayEvents.length > 3 && (
+                          {dayOccurrences.length > 3 && (
                             <span className="tabular-nums block text-[10px] text-[var(--text-subtle)]">
-                              +{dayEvents.length - 3} mục nữa
+                              +{dayOccurrences.length - 3} mục nữa
                             </span>
                           )}
                         </div>
@@ -2217,7 +2812,7 @@ export function NotesCalendarView({
                       </span>
                     )}
                     <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
-                      {selectedDayEvents.length}
+                      {selectedDayOccurrences.length}
                     </span>
                   </div>
 
@@ -2231,7 +2826,7 @@ export function NotesCalendarView({
                   </button>
                 </div>
 
-                {selectedDayEvents.length === 0 ? (
+                {selectedDayOccurrences.length === 0 ? (
                   <p className="mt-3 rounded-lg border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
                     Chưa có lịch nào trong ngày {formatDateVi(selectedDate)}.
                     Hãy thêm sự kiện mới hoặc viết dòng có mốc giờ trong ghi
@@ -2239,7 +2834,7 @@ export function NotesCalendarView({
                   </p>
                 ) : (
                   <div className="mt-3 space-y-2">
-                    {selectedDayEvents.map(renderEventRow)}
+                    {selectedDayOccurrences.map(renderEventRow)}
                   </div>
                 )}
               </div>
@@ -2264,7 +2859,7 @@ export function NotesCalendarView({
             role="dialog"
             aria-modal="true"
             aria-labelledby={modalTitleId}
-            className="ui-card relative z-10 w-full max-w-md overflow-hidden shadow-lg"
+            className="ui-card relative z-10 max-h-[90vh] w-full max-w-md overflow-y-auto shadow-lg"
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] px-5 py-4">
               <div className="flex items-center gap-2.5">
@@ -2308,6 +2903,12 @@ export function NotesCalendarView({
                 </div>
               )}
 
+              {eventModal.editingEvent?.recurrence && (
+                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs text-[var(--text-muted)]">
+                  Đang chỉnh sửa toàn bộ chuỗi lặp lại.
+                </div>
+              )}
+
               <div className="space-y-1.5">
                 <label
                   htmlFor="event-title-input"
@@ -2345,11 +2946,33 @@ export function NotesCalendarView({
                     type="date"
                     disabled={Boolean(eventModal.editingEvent?.autoDetected)}
                     value={eventModal.dateStr}
-                    onChange={(e) =>
-                      setEventModal((prev) =>
-                        prev ? { ...prev, dateStr: e.target.value } : prev
-                      )
-                    }
+                    onChange={(e) => {
+                      const nextDateStr = e.target.value;
+                      setEventModal((prev) => {
+                        if (!prev) return prev;
+                        const oldDate = parseDateStrLocal(prev.dateStr);
+                        const nextDate = parseDateStrLocal(nextDateStr);
+                        let nextWeekdays = prev.recurrenceWeekdays;
+                        let nextMonthDay = prev.recurrenceMonthDay;
+                        if (nextDate) {
+                          nextMonthDay = nextDate.getDate();
+                          if (
+                            prev.recurrenceFreq === "weekly" &&
+                            prev.recurrenceWeekdays.length === 1 &&
+                            oldDate &&
+                            prev.recurrenceWeekdays[0] === oldDate.getDay()
+                          ) {
+                            nextWeekdays = [nextDate.getDay()];
+                          }
+                        }
+                        return {
+                          ...prev,
+                          dateStr: nextDateStr,
+                          recurrenceWeekdays: nextWeekdays,
+                          recurrenceMonthDay: nextMonthDay,
+                        };
+                      });
+                    }}
                     className="ui-input h-9 px-3 text-xs"
                   />
                 </div>
@@ -2421,6 +3044,126 @@ export function NotesCalendarView({
 
               <div className="space-y-1.5">
                 <span className="block text-xs font-medium text-[var(--text-muted)]">
+                  Lặp lại
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {RECURRENCE_OPTIONS.map((opt) => {
+                    const active = eventModal.recurrenceFreq === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        disabled={Boolean(
+                          eventModal.editingEvent?.autoDetected
+                        )}
+                        aria-pressed={active}
+                        onClick={() =>
+                          setEventModal((prev) => {
+                            if (!prev) return prev;
+                            const eventDate =
+                              parseDateStrLocal(prev.dateStr) ?? selectedDate;
+                            if (opt.value === "weekly") {
+                              const nextWeekdays =
+                                prev.recurrenceFreq === "weekly" &&
+                                prev.recurrenceWeekdays.length > 0
+                                  ? prev.recurrenceWeekdays
+                                  : [eventDate.getDay()];
+                              return {
+                                ...prev,
+                                recurrenceFreq: "weekly",
+                                recurrenceWeekdays: nextWeekdays,
+                              };
+                            }
+                            if (opt.value === "weekdays") {
+                              return {
+                                ...prev,
+                                recurrenceFreq: "weekdays",
+                                recurrenceWeekdays: [1, 2, 3, 4, 5],
+                              };
+                            }
+                            if (opt.value === "monthly") {
+                              return {
+                                ...prev,
+                                recurrenceFreq: "monthly",
+                                recurrenceMonthDay: eventDate.getDate(),
+                              };
+                            }
+                            return {
+                              ...prev,
+                              recurrenceFreq: opt.value,
+                            };
+                          })
+                        }
+                        className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                          active
+                            ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {eventModal.recurrenceFreq === "weekly" && (
+                  <div className="flex flex-wrap gap-1 pt-1">
+                    {WEEKDAY_PILL_OPTIONS.map((wp) => {
+                      const active = eventModal.recurrenceWeekdays.includes(
+                        wp.day
+                      );
+                      return (
+                        <button
+                          key={wp.day}
+                          type="button"
+                          disabled={Boolean(
+                            eventModal.editingEvent?.autoDetected
+                          )}
+                          aria-pressed={active}
+                          onClick={() =>
+                            setEventModal((prev) => {
+                              if (!prev) return prev;
+                              const exists =
+                                prev.recurrenceWeekdays.includes(wp.day);
+                              if (
+                                exists &&
+                                prev.recurrenceWeekdays.length === 1
+                              ) {
+                                return prev;
+                              }
+                              const nextDays = exists
+                                ? prev.recurrenceWeekdays.filter(
+                                    (d) => d !== wp.day
+                                  )
+                                : [...prev.recurrenceWeekdays, wp.day];
+                              return {
+                                ...prev,
+                                recurrenceWeekdays: nextDays,
+                              };
+                            })
+                          }
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                            active
+                              ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                              : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)]"
+                          }`}
+                        >
+                          {wp.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {eventModal.recurrenceFreq === "monthly" && (
+                  <p className="text-[11px] text-[var(--text-subtle)]">
+                    Lặp vào ngày {eventModal.recurrenceMonthDay} hàng tháng
+                  </p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <span className="block text-xs font-medium text-[var(--text-muted)]">
                   Nhắc trước giờ hẹn
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -2480,32 +3223,68 @@ export function NotesCalendarView({
                 </p>
               )}
 
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEventModal(null);
-                    setEventModalError(null);
-                  }}
-                  className="ui-btn-outline h-8.5 px-3 text-xs"
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingEvent}
-                  className="ui-btn-primary h-8.5 px-4 text-xs"
-                >
-                  {savingEvent && (
-                    <Loader2
-                      className="h-3.5 w-3.5 animate-spin"
-                      strokeWidth={1.7}
-                    />
-                  )}
-                  <span>
-                    {eventModal.editingEvent ? "Lưu thay đổi" : "Tạo sự kiện"}
-                  </span>
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {eventModal.editingEvent ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <a
+                      href={buildGoogleCalendarUrl(eventModal.editingEvent)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ui-btn-outline h-8 px-2.5 text-xs"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Google Calendar</span>
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = eventModal.editingEvent;
+                        if (target) {
+                          handleDownloadIcs(
+                            [target],
+                            `nook-su-kien-${toDayKey(
+                              new Date(target.startAt)
+                            )}.ics`
+                          );
+                        }
+                      }}
+                      className="ui-btn-outline h-8 px-2.5 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <span>Tải .ics</span>
+                    </button>
+                  </div>
+                ) : (
+                  <span />
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEventModal(null);
+                      setEventModalError(null);
+                    }}
+                    className="ui-btn-outline h-8.5 px-3 text-xs"
+                  >
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingEvent}
+                    className="ui-btn-primary h-8.5 px-4 text-xs"
+                  >
+                    {savingEvent && (
+                      <Loader2
+                        className="h-3.5 w-3.5 animate-spin"
+                        strokeWidth={1.7}
+                      />
+                    )}
+                    <span>
+                      {eventModal.editingEvent ? "Lưu thay đổi" : "Tạo sự kiện"}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>

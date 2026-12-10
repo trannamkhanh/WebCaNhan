@@ -599,4 +599,355 @@ describe("NotesCalendarView (authenticated mode)", () => {
     expect(secondSavedNote.ignoredLineKeys).toContain(parsed[0].lineKey);
     expect(secondSavedNote.ignoredLineKeys).toContain(parsed[1].lineKey);
   });
+
+  it("preserves recurrence and completed fields from Firestore snapshots", () => {
+    const mondayMs = new Date(2026, 11, 14, 8, 0, 0).getTime();
+    const recurringEv: CalendarEventDoc = {
+      id: "ev-rec-snap",
+      title: "Họp đầu tuần",
+      description: "",
+      startAt: mondayMs,
+      endAt: null,
+      allDay: false,
+      color: "#18181b",
+      reminderMinutes: 10,
+      sourceNoteId: null,
+      sourceLineKey: null,
+      autoDetected: false,
+      recurrence: { freq: "weekly", interval: 1, byWeekday: [1, 3] },
+      completed: false,
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    render(<NotesCalendarView />);
+    act(() => {
+      firestoreHandlers.notesNext?.(makeSnap([]));
+      firestoreHandlers.eventsNext?.(makeSnap([recurringEv]));
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Chọn ngày 16/12/2026" }));
+    expect(screen.getByText("Họp đầu tuần")).toBeTruthy();
+    expect(screen.getByText("Mỗi T2, T4")).toBeTruthy();
+  });
+
+  it("renders checklist panel, toggles [ ] to [x], persists completed state, and suppresses reminders", async () => {
+    const actualSync = await vi.importActual<typeof import("@/lib/notes/sync")>(
+      "@/lib/notes/sync"
+    );
+    const actualParser = await vi.importActual<
+      typeof import("@/lib/notes/time-parser")
+    >("@/lib/notes/time-parser");
+
+    const note: NoteDoc = {
+      id: "note-chk",
+      title: "Việc tuần này",
+      content: "- [ ] 18h thứ 6 nộp báo cáo\n- [x] Chuẩn bị slide",
+      tags: [],
+      pinned: false,
+      ignoredLineKeys: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    };
+
+    const initialParsed = actualParser.parseNoteScheduleLines(
+      note.content,
+      new Date(2026, 11, 10),
+      []
+    );
+    const initialOps = actualSync.computeEventSyncOps(
+      note.id,
+      initialParsed,
+      [],
+      1000
+    );
+
+    syncSpies.saveNoteWithCalendarBatch.mockImplementation(
+      async (
+        _uid: string,
+        savedNote: NoteDoc,
+        existingLinked: CalendarEventDoc[],
+        refDate: Date
+      ) => {
+        const parsed = actualParser.parseNoteScheduleLines(
+          savedNote.content,
+          refDate,
+          savedNote.ignoredLineKeys
+        );
+        return actualSync.computeEventSyncOps(
+          savedNote.id,
+          parsed,
+          existingLinked,
+          2000
+        );
+      }
+    );
+
+    render(<NotesCalendarView />);
+    act(() => {
+      firestoreHandlers.notesNext?.(makeSnap([note]));
+      firestoreHandlers.eventsNext?.(makeSnap(initialOps.toUpsert));
+    });
+
+    expect(screen.getByText("Việc cần làm")).toBeTruthy();
+    expect(screen.getByText("1/2 hoàn thành")).toBeTruthy();
+
+    const firstCheckbox = screen.getByRole("checkbox", {
+      name: /18h thứ 6 nộp báo cáo/i,
+    }) as HTMLInputElement;
+    expect(firstCheckbox.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(firstCheckbox);
+    });
+
+    expect(screen.getByText("2/2 hoàn thành")).toBeTruthy();
+    expect(syncSpies.saveNoteWithCalendarBatch).toHaveBeenCalledTimes(1);
+
+    const savedNoteArg = syncSpies.saveNoteWithCalendarBatch.mock
+      .calls[0][1] as NoteDoc;
+    expect(savedNoteArg.content).toContain("- [x] 18h thứ 6 nộp báo cáo");
+
+    const batchResult = await syncSpies.saveNoteWithCalendarBatch.mock.results[0]
+      .value;
+    expect(batchResult.toUpsert[0].completed).toBe(true);
+
+    act(() => {
+      firestoreHandlers.eventsNext?.(makeSnap(batchResult.toUpsert));
+    });
+
+    // Select Friday 11/12/2026: event remains on calendar marked Đã xong
+    fireEvent.click(screen.getByRole("button", { name: "Chọn ngày 11/12/2026" }));
+    const daySection = screen
+      .getByRole("heading", { name: "Lịch ngày 11/12/2026" })
+      .closest(".ui-card")! as HTMLElement;
+    const completedTitle = within(daySection).getByText("nộp báo cáo");
+    expect(completedTitle.className).toContain("line-through");
+    expect(within(daySection).getAllByText("Đã xong").length).toBeGreaterThan(0);
+
+    // Advance to Friday 17:55 (10 minutes before 18:00): no reminder should fire
+    act(() => {
+      vi.setSystemTime(new Date(2026, 11, 11, 17, 55, 0));
+      vi.advanceTimersByTime(30_000);
+    });
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+});
+
+describe("NotesCalendarView v2 upgrades (demo mode)", () => {
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+
+  afterEach(() => {
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    vi.restoreAllMocks();
+  });
+
+  it("adds a new checklist item with + Thêm mục việc and toggles it cleanly", () => {
+    render(<NotesCalendarView />);
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ Thêm mục việc/i }));
+    const textarea = screen.getByLabelText(
+      "Nội dung ghi chú"
+    ) as HTMLTextAreaElement;
+    expect(textarea.value.endsWith("- [ ] ")).toBe(true);
+
+    fireEvent.change(textarea, {
+      target: { value: `${textarea.value}Kiểm tra tài liệu` },
+    });
+    expect(screen.getByText("Việc cần làm")).toBeTruthy();
+    expect(screen.getByText("0/1 hoàn thành")).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Kiểm tra tài liệu/i })
+    );
+    expect(screen.getByText("1/1 hoàn thành")).toBeTruthy();
+    expect(textarea.value).toContain("- [x] Kiểm tra tài liệu");
+  });
+
+  it("projects recurring note lines across Month/Week/Agenda and supports modal recurrence", () => {
+    render(<NotesCalendarView />);
+
+    const textarea = screen.getByLabelText("Nội dung ghi chú");
+    fireEvent.change(textarea, {
+      target: { value: "mỗi thứ 2 8h họp nhóm" },
+    });
+
+    const extractedContainer = screen
+      .getByText("Đã gắn lên lịch")
+      .closest("div")!.parentElement!;
+    expect(within(extractedContainer).getByText("họp nhóm")).toBeTruthy();
+    expect(within(extractedContainer).getByText("Mỗi T2")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Lưu & đồng bộ/i }));
+
+    // Projected onto Dec 14 and Dec 21 Mondays
+    fireEvent.click(screen.getByRole("button", { name: "Chọn ngày 14/12/2026" }));
+    expect(screen.getAllByText("họp nhóm").length).toBeGreaterThanOrEqual(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Chọn ngày 21/12/2026" }));
+    const day21Section = screen
+      .getByRole("heading", { name: "Lịch ngày 21/12/2026" })
+      .closest(".ui-card")! as HTMLElement;
+    expect(within(day21Section).getByText("họp nhóm")).toBeTruthy();
+    expect(within(day21Section).getByText("Mỗi T2")).toBeTruthy();
+
+    // Week view shows occurrence on Monday Dec 21
+    fireEvent.click(screen.getByRole("tab", { name: "Tuần" }));
+    expect(screen.getAllByText("họp nhóm").length).toBeGreaterThanOrEqual(2);
+
+    // Agenda view shows multiple occurrences across the 14-day window (Dec 21 and Dec 28)
+    fireEvent.click(screen.getByRole("tab", { name: "Lịch ngày" }));
+    expect(screen.getAllByText("họp nhóm").length).toBeGreaterThanOrEqual(3);
+
+    // Switch back to Month view and edit recurring occurrence -> shows series edit notice
+    fireEvent.click(screen.getByRole("tab", { name: "Tháng" }));
+    const refreshedDay21Section = screen
+      .getByRole("heading", { name: "Lịch ngày 21/12/2026" })
+      .closest(".ui-card")! as HTMLElement;
+
+    fireEvent.click(
+      within(refreshedDay21Section).getByRole("button", {
+        name: "Chỉnh sửa họp nhóm",
+      })
+    );
+    const editDialog = screen.getByRole("dialog");
+    expect(
+      within(editDialog).getByText("Đang chỉnh sửa toàn bộ chuỗi lặp lại.")
+    ).toBeTruthy();
+    fireEvent.click(
+      within(editDialog).getByRole("button", { name: "Đóng hộp thoại sự kiện" })
+    );
+
+    // Create standalone recurring event via modal
+    fireEvent.click(screen.getByRole("button", { name: /^Sự kiện$/i }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Tiêu đề"), {
+      target: { value: "Tập thể dục buổi sáng" },
+    });
+    expect(within(dialog).getByRole("button", { name: "Không lặp" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Hàng ngày" })).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", { name: "Thứ 2 – Thứ 6" })
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Hàng tuần" })).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", { name: "Hàng tháng" })
+    ).toBeTruthy();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Hàng tuần" }));
+    expect(within(dialog).getByRole("button", { name: "T2" })).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "T4" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Tạo sự kiện" }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Chọn ngày 23/12/2026" }));
+    expect(screen.getByText("Tập thể dục buổi sáng")).toBeTruthy();
+  });
+
+  it("exports full calendar .ics, revokes Blob URLs safely, and provides per-event Google Calendar + .ics links", async () => {
+    const createdBlobs: Blob[] = [];
+    let urlSeq = 0;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      if (blob instanceof Blob) {
+        createdBlobs.push(blob);
+      }
+      return `blob:nook-${++urlSeq}`;
+    });
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    const { unmount } = render(<NotesCalendarView />);
+
+    fireEvent.click(screen.getByRole("button", { name: /Xuất \.ics/i }));
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+    expect(createdBlobs[0]?.type).toBe("text/calendar;charset=utf-8");
+
+    act(() => {
+      vi.advanceTimersByTime(1500);
+    });
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:nook-1");
+
+    // Per-event Google Calendar anchor and single-event Tải .ics
+    const daySection = screen
+      .getByRole("heading", { name: "Lịch ngày 10/12/2026" })
+      .closest(".ui-card")! as HTMLElement;
+    const googleLinks = within(daySection).getAllByRole("link", {
+      name: /Google Calendar/i,
+    });
+    expect(googleLinks.length).toBeGreaterThan(0);
+    const firstHref = googleLinks[0].getAttribute("href") ?? "";
+    expect(firstHref.startsWith("https://calendar.google.com/calendar/render?")).toBe(
+      true
+    );
+    expect(googleLinks[0].getAttribute("target")).toBe("_blank");
+    expect(googleLinks[0].getAttribute("rel")).toBe("noopener noreferrer");
+
+    const singleIcsButtons = within(daySection).getAllByRole("button", {
+      name: /Tải \.ics/i,
+    });
+    fireEvent.click(singleIcsButtons[0]);
+    expect(URL.createObjectURL).toHaveBeenCalledTimes(2);
+
+    // Edit modal also exposes Google Calendar link and Tải .ics button
+    fireEvent.click(
+      within(daySection).getAllByRole("button", { name: /Chỉnh sửa/i })[0]
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(
+      within(dialog).getByRole("link", { name: /Google Calendar/i })
+    ).toBeTruthy();
+    expect(
+      within(dialog).getByRole("button", { name: /Tải \.ics/i })
+    ).toBeTruthy();
+
+    // Unmounting before timeout fires still revokes pending Blob URL
+    unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:nook-2");
+  });
+
+  it("supports deep-link navigationToken props for note selection, date jump, and pendingAction", () => {
+    const targetDateMs = new Date(2026, 11, 20, 10, 0, 0).getTime();
+    const { rerender } = render(
+      <NotesCalendarView
+        initialSelectedNoteId="demo-note-toeic"
+        initialSelectedDateMs={targetDateMs}
+        navigationToken={1}
+      />
+    );
+
+    const titleInput = screen.getByLabelText(
+      "Tiêu đề ghi chú"
+    ) as HTMLInputElement;
+    expect(titleInput.value).toBe("Kế hoạch ôn tập TOEIC");
+    expect(
+      screen.getByRole("heading", { name: "Lịch ngày 20/12/2026" })
+    ).toBeTruthy();
+
+    rerender(
+      <NotesCalendarView
+        initialSelectedDateMs={new Date(2026, 11, 25).getTime()}
+        pendingAction="new-event"
+        navigationToken={2}
+      />
+    );
+    const dialog = screen.getByRole("dialog");
+    const dateInput = within(dialog).getByLabelText("Ngày") as HTMLInputElement;
+    expect(dateInput.value).toBe("2026-12-25");
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: "Đóng hộp thoại sự kiện" })
+    );
+
+    rerender(
+      <NotesCalendarView
+        pendingAction="new-note"
+        navigationToken={3}
+      />
+    );
+    expect((screen.getByLabelText("Tiêu đề ghi chú") as HTMLInputElement).value).toBe(
+      ""
+    );
+  });
 });
