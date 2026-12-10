@@ -1,6 +1,7 @@
 import React from "react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_RECORDING_SECONDS } from "@/lib/webcam/stream";
 import { WebcamView } from "./webcam-view";
 
 interface MockTrack {
@@ -22,6 +23,18 @@ function createMockStream(trackCount = 2, deviceId = "cam-1") {
 describe("WebcamView", () => {
   const getUserMediaMock = vi.fn();
   const enumerateDevicesMock = vi.fn();
+  const originalPlay = HTMLMediaElement.prototype.play;
+  const originalMediaRecorder = globalThis.MediaRecorder;
+  const originalMediaStream = globalThis.MediaStream;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
+  const originalCaptureStream = (
+    HTMLCanvasElement.prototype as HTMLCanvasElement & {
+      captureStream?: (frameRate?: number) => MediaStream;
+    }
+  ).captureStream;
 
   beforeEach(() => {
     getUserMediaMock.mockReset();
@@ -29,6 +42,8 @@ describe("WebcamView", () => {
     enumerateDevicesMock.mockResolvedValue([
       { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
     ]);
+
+    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
 
     Object.defineProperty(navigator, "mediaDevices", {
       configurable: true,
@@ -43,7 +58,20 @@ describe("WebcamView", () => {
 
   afterEach(() => {
     cleanup();
-    vi.clearAllMocks();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    HTMLMediaElement.prototype.play = originalPlay;
+    globalThis.MediaRecorder = originalMediaRecorder;
+    globalThis.MediaStream = originalMediaStream;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
+    (
+      HTMLCanvasElement.prototype as HTMLCanvasElement & {
+        captureStream?: (frameRate?: number) => MediaStream;
+      }
+    ).captureStream = originalCaptureStream;
   });
 
   it("does not auto-start camera on mount", () => {
@@ -237,5 +265,696 @@ describe("WebcamView", () => {
       audio: false,
     });
     expect(screen.getByRole("button", { name: /Tắt camera/i })).toBeTruthy();
+  });
+});
+
+describe("WebcamView countdown and flipped webm recording", () => {
+  const getUserMediaMock = vi.fn();
+  const enumerateDevicesMock = vi.fn();
+  const originalPlay = HTMLMediaElement.prototype.play;
+  const originalMediaRecorder = globalThis.MediaRecorder;
+  const originalMediaStream = globalThis.MediaStream;
+  const originalCreateObjectURL = URL.createObjectURL;
+  const originalRevokeObjectURL = URL.revokeObjectURL;
+  const originalGetContext = HTMLCanvasElement.prototype.getContext;
+  const originalToDataURL = HTMLCanvasElement.prototype.toDataURL;
+  const originalCaptureStream = (
+    HTMLCanvasElement.prototype as HTMLCanvasElement & {
+      captureStream?: (frameRate?: number) => MediaStream;
+    }
+  ).captureStream;
+  const originalRaf = globalThis.requestAnimationFrame;
+  const originalCancelRaf = globalThis.cancelAnimationFrame;
+
+  interface RecorderEnv {
+    canvasTracks: Array<{ kind: string; stop: ReturnType<typeof vi.fn> }>;
+    createdCanvases: HTMLCanvasElement[];
+    recorders: Array<{
+      stream: MediaStream;
+      state: string;
+      start: ReturnType<typeof vi.fn>;
+      stop: ReturnType<typeof vi.fn>;
+      ondataavailable: ((ev: BlobEvent) => void) | null;
+      onstop: (() => void) | null;
+      onerror: ((ev: Event) => void) | null;
+    }>;
+    downloadClicks: Array<{ href: string; download: string }>;
+    cancelRafSpy: ReturnType<typeof vi.fn>;
+    activeRafIds: Set<number>;
+    createObjectUrlMock: ReturnType<typeof vi.fn>;
+    revokeObjectUrlMock: ReturnType<typeof vi.fn>;
+    drawCtx: {
+      save: ReturnType<typeof vi.fn>;
+      restore: ReturnType<typeof vi.fn>;
+      translate: ReturnType<typeof vi.fn>;
+      scale: ReturnType<typeof vi.fn>;
+      drawImage: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  function setupBrowserRecordingMocks(options?: {
+    supportedMime?: string | null;
+  }): RecorderEnv {
+    const supportedMime =
+      options && "supportedMime" in options
+        ? options.supportedMime
+        : "video/webm;codecs=vp9,opus";
+    const canvasTracks: RecorderEnv["canvasTracks"] = [];
+    const createdCanvases: HTMLCanvasElement[] = [];
+    const recorders: RecorderEnv["recorders"] = [];
+    const downloadClicks: RecorderEnv["downloadClicks"] = [];
+    const activeRafIds = new Set<number>();
+    let nextRafId = 1;
+
+    const drawCtx = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      translate: vi.fn(),
+      scale: vi.fn(),
+      drawImage: vi.fn(),
+    };
+
+    const origCreateElement = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation((tagName: string) => {
+      const el = origCreateElement(tagName);
+      if (tagName.toLowerCase() === "canvas") {
+        createdCanvases.push(el as HTMLCanvasElement);
+      }
+      return el;
+    });
+
+    HTMLCanvasElement.prototype.getContext = vi.fn(
+      () => drawCtx as unknown as CanvasRenderingContext2D
+    ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.toDataURL = vi.fn(
+      () => "data:image/png;base64,snapshot"
+    );
+    (
+      HTMLCanvasElement.prototype as HTMLCanvasElement & {
+        captureStream?: (frameRate?: number) => MediaStream;
+      }
+    ).captureStream = vi.fn(() => {
+      const track = { kind: "video", stop: vi.fn() };
+      canvasTracks.push(track);
+      return {
+        getTracks: () => [track],
+        getVideoTracks: () => [track],
+        getAudioTracks: () => [],
+      } as unknown as MediaStream;
+    });
+
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      downloadClicks.push({
+        href: this.getAttribute("href") ?? this.href,
+        download: this.download,
+      });
+    });
+
+    let blobCounter = 1;
+    const createObjectUrlMock = vi.fn(() => `blob:mock-video-${blobCounter++}`);
+    const revokeObjectUrlMock = vi.fn();
+    URL.createObjectURL = createObjectUrlMock;
+    URL.revokeObjectURL = revokeObjectUrlMock;
+
+    globalThis.requestAnimationFrame = vi.fn(() => {
+      const id = nextRafId++;
+      activeRafIds.add(id);
+      return id;
+    });
+    const cancelRafSpy = vi.fn((id: number) => {
+      activeRafIds.delete(id);
+    });
+    globalThis.cancelAnimationFrame = cancelRafSpy;
+
+    class MockMediaStream {
+      private tracks: MediaStreamTrack[];
+      constructor(tracks: MediaStreamTrack[] = []) {
+        this.tracks = tracks;
+      }
+      getTracks() {
+        return this.tracks;
+      }
+      getVideoTracks() {
+        return this.tracks.filter((t) => t.kind === "video");
+      }
+      getAudioTracks() {
+        return this.tracks.filter((t) => t.kind === "audio");
+      }
+    }
+
+    class MockMediaRecorder {
+      static isTypeSupported = vi.fn(
+        (mime: string) => supportedMime !== null && mime === supportedMime
+      );
+      stream: MediaStream;
+      state = "inactive";
+      mimeType: string;
+      ondataavailable: ((ev: BlobEvent) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: ((ev: Event) => void) | null = null;
+      start = vi.fn(() => {
+        this.state = "recording";
+      });
+      stop = vi.fn(() => {
+        if (this.state === "inactive") return;
+        this.state = "inactive";
+        this.ondataavailable?.({
+          data: new Blob(["webm-bytes"], { type: this.mimeType }),
+        } as BlobEvent);
+        this.onstop?.();
+      });
+
+      constructor(stream: MediaStream, recOptions?: MediaRecorderOptions) {
+        this.stream = stream;
+        this.mimeType = recOptions?.mimeType ?? "video/webm";
+        recorders.push(this);
+      }
+    }
+
+    globalThis.MediaStream = MockMediaStream as unknown as typeof MediaStream;
+    globalThis.MediaRecorder =
+      MockMediaRecorder as unknown as typeof MediaRecorder;
+
+    return {
+      canvasTracks,
+      createdCanvases,
+      recorders,
+      downloadClicks,
+      cancelRafSpy,
+      activeRafIds,
+      createObjectUrlMock,
+      revokeObjectUrlMock,
+      drawCtx,
+    };
+  }
+
+  function setVideoDimensions(container: HTMLElement, width = 1280, height = 720) {
+    const video = container.querySelector("video") as HTMLVideoElement;
+    Object.defineProperty(video, "videoWidth", {
+      configurable: true,
+      value: width,
+    });
+    Object.defineProperty(video, "videoHeight", {
+      configurable: true,
+      value: height,
+    });
+    return video;
+  }
+
+  beforeEach(() => {
+    getUserMediaMock.mockReset();
+    enumerateDevicesMock.mockReset();
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
+    ]);
+    HTMLMediaElement.prototype.play = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "mediaDevices", {
+      configurable: true,
+      value: {
+        getUserMedia: getUserMediaMock,
+        enumerateDevices: enumerateDevicesMock,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      },
+    });
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    HTMLMediaElement.prototype.play = originalPlay;
+    globalThis.MediaRecorder = originalMediaRecorder;
+    globalThis.MediaStream = originalMediaStream;
+    URL.createObjectURL = originalCreateObjectURL;
+    URL.revokeObjectURL = originalRevokeObjectURL;
+    HTMLCanvasElement.prototype.getContext = originalGetContext;
+    HTMLCanvasElement.prototype.toDataURL = originalToDataURL;
+    (
+      HTMLCanvasElement.prototype as HTMLCanvasElement & {
+        captureStream?: (frameRate?: number) => MediaStream;
+      }
+    ).captureStream = originalCaptureStream;
+    globalThis.requestAnimationFrame = originalRaf;
+    globalThis.cancelAnimationFrame = originalCancelRaf;
+  });
+
+  it("defaults countdown to 0s and microphone recording toggle to false without prompting audio", async () => {
+    const { stream } = createMockStream(1);
+    getUserMediaMock.mockResolvedValue(stream);
+
+    render(<WebcamView />);
+
+    const btn0s = screen.getByRole("button", { name: "0s" });
+    const btn3s = screen.getByRole("button", { name: "3s" });
+    const btn5s = screen.getByRole("button", { name: "5s" });
+    expect(btn0s.getAttribute("aria-pressed")).toBe("true");
+    expect(btn3s.getAttribute("aria-pressed")).toBe("false");
+    expect(btn5s.getAttribute("aria-pressed")).toBe("false");
+
+    const micCheckbox = screen.getByRole("checkbox", {
+      name: /Thu âm micro/i,
+    }) as HTMLInputElement;
+    expect(micCheckbox.checked).toBe(false);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+
+    expect(getUserMediaMock).toHaveBeenCalledTimes(1);
+    expect(getUserMediaMock).toHaveBeenCalledWith({
+      video: true,
+      audio: false,
+    });
+  });
+
+  it("runs 3s and 5s snapshot countdowns and captures flipped PNG at 0", async () => {
+    vi.useFakeTimers();
+    const env = setupBrowserRecordingMocks();
+    const { stream } = createMockStream(1);
+    getUserMediaMock.mockResolvedValue(stream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container, 640, 480);
+
+    fireEvent.click(screen.getByRole("button", { name: "3s" }));
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+
+    expect(screen.getByText("3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Hủy" })).toBeTruthy();
+    expect(env.downloadClicks).toHaveLength(0);
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText("2")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByText("1")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+
+    expect(screen.queryByRole("button", { name: "Hủy" })).toBeNull();
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.downloadClicks[0].download).toMatch(/^nook-snapshot-\d+\.png$/);
+    expect(env.drawCtx.scale).toHaveBeenLastCalledWith(-1, 1);
+    expect(screen.getByText(/Đã lưu nook-snapshot-.*\.png/i)).toBeTruthy();
+
+    // Also verify 5s preset starts at 5 and picks up live flip toggle mid-countdown
+    fireEvent.click(screen.getByRole("button", { name: "5s" }));
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    expect(screen.getByText("5")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Lật ngang/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(env.downloadClicks).toHaveLength(2);
+    expect(env.drawCtx.scale).toHaveBeenLastCalledWith(1, 1);
+  });
+
+  it("cancels active countdown via Hủy, Tắt camera, device switch, and unmount without downloading", async () => {
+    vi.useFakeTimers();
+    const env = setupBrowserRecordingMocks();
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
+      { kind: "videoinput", deviceId: "cam-2", label: "Camera 2" },
+    ]);
+    const cam1 = createMockStream(1, "cam-1");
+    const cam2 = createMockStream(1, "cam-2");
+    getUserMediaMock
+      .mockResolvedValueOnce(cam1.stream)
+      .mockResolvedValueOnce(cam2.stream)
+      .mockResolvedValueOnce(cam1.stream);
+
+    const { container, unmount } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    // 1. Cancel via Hủy button
+    fireEvent.click(screen.getByRole("button", { name: "3s" }));
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(1000);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(env.downloadClicks).toHaveLength(0);
+
+    // 2. Cancel via device switch
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Thiết bị/i), {
+        target: { value: "cam-2" },
+      });
+    });
+    expect(screen.queryByRole("button", { name: "Hủy" })).toBeNull();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(env.downloadClicks).toHaveLength(0);
+
+    // 3. Cancel via Tắt camera
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(env.downloadClicks).toHaveLength(0);
+
+    // 4. Cancel via unmount
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Chụp ảnh/i }));
+    unmount();
+    await act(async () => {
+      vi.advanceTimersByTime(5000);
+    });
+    expect(env.downloadClicks).toHaveLength(0);
+  });
+
+  it("records mirrored webm video with opt-in micro, tracks MM:SS / 05:00 timer, downloads on stop, and cleans up Blob URL", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2026, 11, 10, 14, 5, 9));
+    const env = setupBrowserRecordingMocks();
+    const videoStream = createMockStream(1, "cam-1");
+    const audioTrack = { kind: "audio", stop: vi.fn() };
+    const audioStream = {
+      getTracks: () => [audioTrack],
+      getAudioTracks: () => [audioTrack],
+    } as unknown as MediaStream;
+
+    getUserMediaMock
+      .mockResolvedValueOnce(videoStream.stream)
+      .mockResolvedValueOnce(audioStream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container, 1280, 720);
+
+    // Opt into microphone recording right before starting recording
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Thu âm micro/i })
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+
+    expect(getUserMediaMock).toHaveBeenNthCalledWith(2, {
+      audio: true,
+      video: false,
+    });
+    expect(screen.getByText("00:00 / 05:00")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByText("00:02 / 05:00")).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dừng & lưu/i }));
+    });
+
+    expect(audioTrack.stop).toHaveBeenCalledTimes(1);
+    expect(env.canvasTracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.downloadClicks[0].download).toBe("nook-video-20261210-140511.webm");
+    expect(
+      screen.getByText("Đã lưu nook-video-20261210-140511.webm")
+    ).toBeTruthy();
+
+    // Blob URL is revoked automatically after timeout
+    expect(env.createObjectUrlMock).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(env.revokeObjectUrlMock).toHaveBeenCalledWith("blob:mock-video-1");
+  });
+
+  it("stops pending microphone audio stream immediately if unmounted or camera stopped before getUserMedia resolves", async () => {
+    const env = setupBrowserRecordingMocks();
+    const camStream = createMockStream(1, "cam-1");
+    let resolveMicUnmount!: (stream: MediaStream) => void;
+    let resolveMicStop!: (stream: MediaStream) => void;
+
+    getUserMediaMock
+      .mockResolvedValueOnce(camStream.stream)
+      .mockImplementationOnce(
+        () =>
+          new Promise<MediaStream>((resolve) => {
+            resolveMicStop = resolve;
+          })
+      )
+      .mockResolvedValueOnce(camStream.stream)
+      .mockImplementationOnce(
+        () =>
+          new Promise<MediaStream>((resolve) => {
+            resolveMicUnmount = resolve;
+          })
+      );
+
+    const { container, unmount } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Thu âm micro/i })
+    );
+    fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+
+    // Stop camera while mic permission promise is pending
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+
+    const lateAudioStop = { kind: "audio", stop: vi.fn() };
+    await act(async () => {
+      resolveMicStop({
+        getTracks: () => [lateAudioStop],
+        getAudioTracks: () => [lateAudioStop],
+      } as unknown as MediaStream);
+    });
+
+    expect(lateAudioStop.stop).toHaveBeenCalledTimes(1);
+    expect(env.recorders).toHaveLength(0);
+
+    // Restart camera, trigger mic request again, and unmount while pending
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+    fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    unmount();
+
+    const lateAudioUnmount = { kind: "audio", stop: vi.fn() };
+    await act(async () => {
+      resolveMicUnmount({
+        getTracks: () => [lateAudioUnmount],
+        getAudioTracks: () => [lateAudioUnmount],
+      } as unknown as MediaStream);
+    });
+
+    expect(lateAudioUnmount.stop).toHaveBeenCalledTimes(1);
+    expect(env.recorders).toHaveLength(0);
+  });
+
+  it("aborts recording, cancels rAF, resets canvas, stops BOTH video and audio tracks, and revokes pending Blob URLs on Tắt camera, device switch, and unmount", async () => {
+    vi.useFakeTimers();
+    const env = setupBrowserRecordingMocks();
+    enumerateDevicesMock.mockResolvedValue([
+      { kind: "videoinput", deviceId: "cam-1", label: "Camera 1" },
+      { kind: "videoinput", deviceId: "cam-2", label: "Camera 2" },
+    ]);
+
+    const cam1 = createMockStream(1, "cam-1");
+    const mic1Track = { kind: "audio", stop: vi.fn() };
+    const mic1 = {
+      getTracks: () => [mic1Track],
+      getAudioTracks: () => [mic1Track],
+    } as unknown as MediaStream;
+
+    const cam2 = createMockStream(1, "cam-2");
+    const mic2Track = { kind: "audio", stop: vi.fn() };
+    const mic2 = {
+      getTracks: () => [mic2Track],
+      getAudioTracks: () => [mic2Track],
+    } as unknown as MediaStream;
+
+    const cam3 = createMockStream(1, "cam-1");
+    const mic3Track = { kind: "audio", stop: vi.fn() };
+    const mic3 = {
+      getTracks: () => [mic3Track],
+      getAudioTracks: () => [mic3Track],
+    } as unknown as MediaStream;
+
+    getUserMediaMock
+      .mockResolvedValueOnce(cam1.stream)
+      .mockResolvedValueOnce(mic1)
+      .mockResolvedValueOnce(cam2.stream)
+      .mockResolvedValueOnce(mic2)
+      .mockResolvedValueOnce(cam3.stream)
+      .mockResolvedValueOnce(mic3);
+
+    const { container, unmount } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    // Record once & save so a pending Blob URL timer exists
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Thu âm micro/i })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Dừng & lưu/i }));
+    });
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.revokeObjectUrlMock).not.toHaveBeenCalled();
+
+    // Start recording 2 -> switch device mid-recording
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    expect(env.activeRafIds.size).toBeGreaterThan(0);
+
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText(/Thiết bị/i), {
+        target: { value: "cam-2" },
+      });
+    });
+
+    expect(cam1.tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(mic1Track.stop).toHaveBeenCalledTimes(1);
+    expect(env.revokeObjectUrlMock).toHaveBeenCalledWith("blob:mock-video-1");
+    expect(env.activeRafIds.size).toBe(0);
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.createdCanvases[env.createdCanvases.length - 1].width).toBe(0);
+
+    // Start recording 3 -> Tắt camera mid-recording
+    setVideoDimensions(container);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Tắt camera/i }));
+
+    expect(cam2.tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(mic2Track.stop).toHaveBeenCalledTimes(1);
+    expect(env.activeRafIds.size).toBe(0);
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.createdCanvases[env.createdCanvases.length - 1].width).toBe(0);
+
+    // Start recording 4 -> unmount mid-recording
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    unmount();
+
+    expect(cam3.tracks[0].stop).toHaveBeenCalledTimes(1);
+    expect(mic3Track.stop).toHaveBeenCalledTimes(1);
+    expect(env.activeRafIds.size).toBe(0);
+    expect(env.downloadClicks).toHaveLength(1);
+  });
+
+  it("auto-stops recording gracefully at MAX_RECORDING_SECONDS (300s) and downloads webm clip", async () => {
+    vi.useFakeTimers();
+    const env = setupBrowserRecordingMocks();
+    const camStream = createMockStream(1, "cam-1");
+    getUserMediaMock.mockResolvedValueOnce(camStream.stream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    // Microphone toggle stays false -> getUserMedia NOT called for audio
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+    expect(getUserMediaMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("00:00 / 05:00")).toBeTruthy();
+
+    await act(async () => {
+      vi.advanceTimersByTime(MAX_RECORDING_SECONDS * 1000);
+    });
+
+    expect(env.recorders[0].stop).toHaveBeenCalledTimes(1);
+    expect(env.downloadClicks).toHaveLength(1);
+    expect(env.downloadClicks[0].download).toMatch(
+      /^nook-video-\d{8}-\d{6}\.webm$/
+    );
+    expect(screen.queryByText(/\/ 05:00/)).toBeNull();
+  });
+
+  it("shows jargon-free Vietnamese errors when MediaRecorder is unsupported or mic permission is denied without leaking streams", async () => {
+    const env = setupBrowserRecordingMocks({ supportedMime: null });
+    const camStream = createMockStream(1, "cam-1");
+    const micTrack = { kind: "audio", stop: vi.fn() };
+    const micStream = {
+      getTracks: () => [micTrack],
+      getAudioTracks: () => [micTrack],
+    } as unknown as MediaStream;
+
+    getUserMediaMock
+      .mockResolvedValueOnce(camStream.stream)
+      .mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"))
+      .mockResolvedValueOnce(micStream);
+
+    const { container } = render(<WebcamView />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Bật camera/i }));
+    });
+    setVideoDimensions(container);
+
+    // 1. Mic permission denied -> error banner, camera remains active
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Thu âm micro/i })
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+
+    const micAlert = screen.getByRole("alert").textContent ?? "";
+    expect(micAlert).toMatch(/micro/i);
+    expect(micAlert).not.toMatch(
+      /MediaRecorder|captureStream|Blob|WebRTC|Canvas|rAF/i
+    );
+    expect(screen.getByRole("button", { name: /Tắt camera/i })).toBeTruthy();
+
+    // 2. Unsupported recorder -> error banner, acquired mic stream MUST be stopped
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Quay video/i }));
+    });
+
+    const recorderAlert = screen.getByRole("alert").textContent ?? "";
+    expect(recorderAlert).toMatch(/không hỗ trợ quay video/i);
+    expect(recorderAlert).not.toMatch(
+      /MediaRecorder|captureStream|Blob|WebRTC|Canvas|rAF/i
+    );
+    expect(micTrack.stop).toHaveBeenCalledTimes(1);
+    expect(env.recorders).toHaveLength(0);
   });
 });

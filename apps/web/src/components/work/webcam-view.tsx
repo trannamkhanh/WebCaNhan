@@ -10,15 +10,25 @@ import {
   FlipVertical2,
   Grid3x3,
   Loader2,
+  Mic,
+  Square,
   Video,
+  X,
 } from "lucide-react";
 import {
+  MAX_RECORDING_SECONDS,
   captureFlippedFrameToDataUrl,
   getFlipTransform,
+  startFlippedVideoRecording,
   stopMediaStream,
+  type FlippedRecorderController,
 } from "@/lib/webcam/stream";
 
 type CameraStatus = "idle" | "starting" | "active" | "error";
+type CountdownPreset = 0 | 3 | 5;
+
+const COUNTDOWN_OPTIONS: readonly CountdownPreset[] = [0, 3, 5];
+const BLOB_URL_REVOKE_DELAY_MS = 60_000;
 
 interface VideoDeviceOption {
   deviceId: string;
@@ -44,6 +54,22 @@ function getCameraErrorMessage(error: unknown): string {
   return "Không thể bật camera. Vui lòng kiểm tra kết nối thiết bị và thử lại.";
 }
 
+function getMicrophoneErrorMessage(error: unknown): string {
+  const name =
+    error instanceof DOMException || error instanceof Error ? error.name : "";
+
+  if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+    return "Bạn đã từ chối quyền sử dụng micro. Hãy cấp quyền hoặc tắt thu âm micro rồi thử lại.";
+  }
+  if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+    return "Không tìm thấy thiết bị micro trên máy.";
+  }
+  if (name === "NotReadableError" || name === "TrackStartError") {
+    return "Micro đang được ứng dụng khác sử dụng hoặc không thể khởi động.";
+  }
+  return "Không thể bật micro để thu âm. Vui lòng thử lại.";
+}
+
 function isMediaDevicesSupported(): boolean {
   return (
     typeof navigator !== "undefined" &&
@@ -52,20 +78,74 @@ function isMediaDevicesSupported(): boolean {
   );
 }
 
+function formatDuration(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatVideoFileName(date: Date = new Date()): string {
+  const yyyy = String(date.getFullYear());
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const dd = String(date.getDate()).padStart(2, "0");
+  const hh = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  const ss = String(date.getSeconds()).padStart(2, "0");
+  return `nook-video-${yyyy}${mm}${dd}-${hh}${min}${ss}.webm`;
+}
+
+function triggerFileDownload(href: string, fileName: string): void {
+  const link = document.createElement("a");
+  link.href = href;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+}
+
 export function WebcamView() {
   const [status, setStatus] = useState<CameraStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const [flipH, setFlipH] = useState(true);
   const [flipV, setFlipV] = useState(false);
   const [showGrid, setShowGrid] = useState(false);
+  const [countdownPreset, setCountdownPreset] = useState<CountdownPreset>(0);
+  const [countdownRemaining, setCountdownRemaining] = useState<number | null>(
+    null
+  );
+  const [recordWithAudio, setRecordWithAudio] = useState(false);
+  const [isPreparingRecording, setIsPreparingRecording] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [devices, setDevices] = useState<VideoDeviceOption[]>([]);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string>("");
-  const [lastSnapshotName, setLastSnapshotName] = useState<string | null>(null);
+  const [lastSavedName, setLastSavedName] = useState<string | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const recorderControllerRef = useRef<FlippedRecorderController | null>(null);
   const mountedRef = useRef(true);
+  const statusRef = useRef<CameraStatus>("idle");
+  const flipHRef = useRef(flipH);
+  const flipVRef = useRef(flipV);
   const requestIdRef = useRef(0);
+  const recordingSessionIdRef = useRef(0);
+  const countdownTimerRef = useRef<number | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingStartedAtRef = useRef(0);
+  const pendingBlobUrlsRef = useRef<Set<string>>(new Set());
+  const revokeTimersRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    flipHRef.current = flipH;
+  }, [flipH]);
+
+  useEffect(() => {
+    flipVRef.current = flipV;
+  }, [flipV]);
 
   const detachAndStopStream = useCallback(() => {
     stopMediaStream(streamRef.current);
@@ -73,6 +153,108 @@ export function WebcamView() {
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
+  }, []);
+
+  const abortActiveCountdown = useCallback(() => {
+    if (countdownTimerRef.current !== null) {
+      window.clearInterval(countdownTimerRef.current);
+      countdownTimerRef.current = null;
+    }
+    if (mountedRef.current) {
+      setCountdownRemaining(null);
+    }
+  }, []);
+
+  const clearRecordingTimer = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+  }, []);
+
+  const abortActiveRecording = useCallback(() => {
+    recordingSessionIdRef.current += 1;
+    clearRecordingTimer();
+
+    if (recorderControllerRef.current) {
+      const controller = recorderControllerRef.current;
+      recorderControllerRef.current = null;
+      controller.abort();
+    }
+
+    stopMediaStream(audioStreamRef.current);
+    audioStreamRef.current = null;
+
+    if (mountedRef.current) {
+      setIsPreparingRecording(false);
+      setIsRecording(false);
+      setRecordingSeconds(0);
+    }
+  }, [clearRecordingTimer]);
+
+  const revokeAllPendingBlobUrls = useCallback(() => {
+    for (const timerId of revokeTimersRef.current) {
+      window.clearTimeout(timerId);
+    }
+    revokeTimersRef.current.clear();
+
+    for (const url of pendingBlobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL?.(url);
+      } catch {
+        // Ignore revocation errors during cleanup.
+      }
+    }
+    pendingBlobUrlsRef.current.clear();
+  }, []);
+
+  const scheduleBlobDownloadAndRevoke = useCallback(
+    (blob: Blob, fileName: string) => {
+      if (
+        typeof URL === "undefined" ||
+        typeof URL.createObjectURL !== "function"
+      ) {
+        return;
+      }
+
+      const url = URL.createObjectURL(blob);
+      pendingBlobUrlsRef.current.add(url);
+      triggerFileDownload(url, fileName);
+
+      const timerId = window.setTimeout(() => {
+        revokeTimersRef.current.delete(timerId);
+        if (pendingBlobUrlsRef.current.has(url)) {
+          pendingBlobUrlsRef.current.delete(url);
+          try {
+            URL.revokeObjectURL?.(url);
+          } catch {
+            // Ignore revocation errors on timeout cleanup.
+          }
+        }
+      }, BLOB_URL_REVOKE_DELAY_MS);
+      revokeTimersRef.current.add(timerId);
+    },
+    []
+  );
+
+  const captureAndDownloadSnapshot = useCallback(() => {
+    const video = videoRef.current;
+    if (!video || statusRef.current !== "active") {
+      return;
+    }
+
+    const dataUrl = captureFlippedFrameToDataUrl(
+      video,
+      flipHRef.current,
+      flipVRef.current
+    );
+    if (!dataUrl) {
+      return;
+    }
+
+    const fileName = `nook-snapshot-${Date.now()}.png`;
+    triggerFileDownload(dataUrl, fileName);
+    setLastSavedName(fileName);
   }, []);
 
   const refreshVideoDevices = useCallback(async (requestId?: number) => {
@@ -126,9 +308,14 @@ export function WebcamView() {
       requestIdRef.current += 1;
       const requestId = requestIdRef.current;
 
+      abortActiveCountdown();
+      abortActiveRecording();
+      revokeAllPendingBlobUrls();
       detachAndStopStream();
+      setRecordingError(null);
 
       if (!isMediaDevicesSupported()) {
+        statusRef.current = "error";
         setStatus("error");
         setErrorMessage("Trình duyệt hiện tại không hỗ trợ truy cập camera.");
         return;
@@ -139,6 +326,7 @@ export function WebcamView() {
         ? { deviceId: { exact: targetDeviceId } }
         : true;
 
+      statusRef.current = "starting";
       setStatus("starting");
       setErrorMessage(null);
 
@@ -167,6 +355,7 @@ export function WebcamView() {
           }
         }
 
+        statusRef.current = "active";
         setStatus("active");
         void refreshVideoDevices(requestId);
       } catch (err) {
@@ -178,50 +367,260 @@ export function WebcamView() {
         if (errName === "OverconstrainedError") {
           setSelectedDeviceId("");
         }
+        statusRef.current = "error";
         setStatus("error");
         setErrorMessage(getCameraErrorMessage(err));
       }
     },
-    [detachAndStopStream, refreshVideoDevices, selectedDeviceId]
+    [
+      abortActiveCountdown,
+      abortActiveRecording,
+      detachAndStopStream,
+      refreshVideoDevices,
+      revokeAllPendingBlobUrls,
+      selectedDeviceId,
+    ]
   );
 
   const stopCamera = useCallback(() => {
     requestIdRef.current += 1;
+    abortActiveCountdown();
+    abortActiveRecording();
+    revokeAllPendingBlobUrls();
     detachAndStopStream();
+    statusRef.current = "idle";
     setStatus("idle");
     setErrorMessage(null);
-  }, [detachAndStopStream]);
+    setRecordingError(null);
+  }, [
+    abortActiveCountdown,
+    abortActiveRecording,
+    detachAndStopStream,
+    revokeAllPendingBlobUrls,
+  ]);
 
   const handleDeviceChange = useCallback(
     (nextDeviceId: string) => {
       setSelectedDeviceId(nextDeviceId);
-      if (status === "active" || status === "starting") {
+      if (statusRef.current === "active" || statusRef.current === "starting") {
         void startCamera(nextDeviceId);
       }
     },
-    [startCamera, status]
+    [startCamera]
   );
 
   const handleCaptureSnapshot = useCallback(() => {
-    const video = videoRef.current;
-    if (!video || status !== "active") {
+    if (
+      statusRef.current !== "active" ||
+      !videoRef.current ||
+      countdownTimerRef.current !== null ||
+      isRecording ||
+      isPreparingRecording
+    ) {
       return;
     }
 
-    const dataUrl = captureFlippedFrameToDataUrl(video, flipH, flipV);
-    if (!dataUrl) {
+    setRecordingError(null);
+
+    if (countdownPreset === 0) {
+      captureAndDownloadSnapshot();
       return;
     }
 
-    const fileName = `nook-snapshot-${Date.now()}.png`;
-    const link = document.createElement("a");
-    link.href = dataUrl;
-    link.download = fileName;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setLastSnapshotName(fileName);
-  }, [flipH, flipV, status]);
+    let remaining = countdownPreset;
+    setCountdownRemaining(remaining);
+
+    countdownTimerRef.current = window.setInterval(() => {
+      if (!mountedRef.current || statusRef.current !== "active") {
+        abortActiveCountdown();
+        return;
+      }
+
+      remaining -= 1;
+      if (remaining <= 0) {
+        if (countdownTimerRef.current !== null) {
+          window.clearInterval(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setCountdownRemaining(null);
+        captureAndDownloadSnapshot();
+        return;
+      }
+
+      setCountdownRemaining(remaining);
+    }, 1000);
+  }, [
+    abortActiveCountdown,
+    captureAndDownloadSnapshot,
+    countdownPreset,
+    isPreparingRecording,
+    isRecording,
+  ]);
+
+  const stopRecording = useCallback(() => {
+    clearRecordingTimer();
+    recorderControllerRef.current?.stop();
+  }, [clearRecordingTimer]);
+
+  const startRecording = useCallback(async () => {
+    if (
+      !mountedRef.current ||
+      statusRef.current !== "active" ||
+      !videoRef.current ||
+      isRecording ||
+      isPreparingRecording ||
+      recorderControllerRef.current !== null
+    ) {
+      return;
+    }
+
+    abortActiveCountdown();
+    setRecordingError(null);
+
+    recordingSessionIdRef.current += 1;
+    const sessionId = recordingSessionIdRef.current;
+    const cameraRequestId = requestIdRef.current;
+
+    let audioStream: MediaStream | null = null;
+    if (recordWithAudio) {
+      if (!isMediaDevicesSupported()) {
+        setRecordingError("Trình duyệt hiện tại không hỗ trợ thu âm micro.");
+        return;
+      }
+
+      setIsPreparingRecording(true);
+      try {
+        const acquiredAudioStream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: false,
+        });
+
+        // Release audio stream immediately if unmounted, stopped, or superseded while pending.
+        if (
+          !mountedRef.current ||
+          sessionId !== recordingSessionIdRef.current ||
+          cameraRequestId !== requestIdRef.current ||
+          statusRef.current !== "active" ||
+          !videoRef.current
+        ) {
+          stopMediaStream(acquiredAudioStream);
+          if (mountedRef.current) {
+            setIsPreparingRecording(false);
+          }
+          return;
+        }
+
+        audioStream = acquiredAudioStream;
+      } catch (err) {
+        if (!mountedRef.current) {
+          return;
+        }
+        setIsPreparingRecording(false);
+        if (
+          sessionId === recordingSessionIdRef.current &&
+          cameraRequestId === requestIdRef.current
+        ) {
+          setRecordingError(getMicrophoneErrorMessage(err));
+        }
+        return;
+      }
+    }
+
+    const activeVideo = videoRef.current;
+    if (
+      !mountedRef.current ||
+      sessionId !== recordingSessionIdRef.current ||
+      cameraRequestId !== requestIdRef.current ||
+      statusRef.current !== "active" ||
+      !activeVideo
+    ) {
+      stopMediaStream(audioStream);
+      if (mountedRef.current) {
+        setIsPreparingRecording(false);
+      }
+      return;
+    }
+
+    audioStreamRef.current = audioStream;
+    let syncFailed = false;
+
+    const controller = startFlippedVideoRecording({
+      video: activeVideo,
+      getFlip: () => ({ flipH: flipHRef.current, flipV: flipVRef.current }),
+      audioStream,
+      onComplete: (blob) => {
+        clearRecordingTimer();
+        recorderControllerRef.current = null;
+        stopMediaStream(audioStreamRef.current);
+        audioStreamRef.current = null;
+
+        if (!mountedRef.current || sessionId !== recordingSessionIdRef.current) {
+          return;
+        }
+
+        setIsPreparingRecording(false);
+        setIsRecording(false);
+        setRecordingSeconds(0);
+
+        const fileName = formatVideoFileName();
+        scheduleBlobDownloadAndRevoke(blob, fileName);
+        setLastSavedName(fileName);
+      },
+      onError: (message) => {
+        syncFailed = true;
+        clearRecordingTimer();
+        recorderControllerRef.current = null;
+        stopMediaStream(audioStreamRef.current);
+        audioStreamRef.current = null;
+
+        if (!mountedRef.current || sessionId !== recordingSessionIdRef.current) {
+          return;
+        }
+
+        setIsPreparingRecording(false);
+        setIsRecording(false);
+        setRecordingSeconds(0);
+        setRecordingError(message);
+      },
+    });
+
+    if (syncFailed) {
+      stopMediaStream(audioStreamRef.current);
+      audioStreamRef.current = null;
+      recorderControllerRef.current = null;
+      return;
+    }
+
+    recorderControllerRef.current = controller;
+    setIsPreparingRecording(false);
+    setIsRecording(true);
+    setRecordingSeconds(0);
+    recordingStartedAtRef.current = Date.now();
+
+    recordingTimerRef.current = window.setInterval(() => {
+      if (!mountedRef.current || sessionId !== recordingSessionIdRef.current) {
+        clearRecordingTimer();
+        return;
+      }
+      const elapsed = Math.min(
+        MAX_RECORDING_SECONDS,
+        Math.max(0, Math.floor((Date.now() - recordingStartedAtRef.current) / 1000))
+      );
+      setRecordingSeconds(elapsed);
+
+      if (elapsed >= MAX_RECORDING_SECONDS) {
+        stopRecording();
+      }
+    }, 1000);
+  }, [
+    abortActiveCountdown,
+    clearRecordingTimer,
+    isPreparingRecording,
+    isRecording,
+    recordWithAudio,
+    scheduleBlobDownloadAndRevoke,
+    stopRecording,
+  ]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -238,12 +637,23 @@ export function WebcamView() {
       mountedRef.current = false;
       requestIdRef.current += 1;
       mediaDevices?.removeEventListener?.("devicechange", handleDevicesUpdated);
+      abortActiveCountdown();
+      abortActiveRecording();
+      revokeAllPendingBlobUrls();
       detachAndStopStream();
     };
-  }, [detachAndStopStream, refreshVideoDevices]);
+  }, [
+    abortActiveCountdown,
+    abortActiveRecording,
+    detachAndStopStream,
+    refreshVideoDevices,
+    revokeAllPendingBlobUrls,
+  ]);
 
   const isActive = status === "active";
   const isStarting = status === "starting";
+  const isCountingDown = countdownRemaining !== null;
+  const alertMessage = status === "error" ? errorMessage : recordingError;
 
   return (
     <section className="space-y-4">
@@ -258,7 +668,7 @@ export function WebcamView() {
                 Webcam
               </h1>
               <p className="text-xs text-[var(--text-muted)]">
-                Kiểm tra khung hình, lật gương, bật lưới căn khung và chụp nhanh ảnh PNG.
+                Kiểm tra khung hình, lật gương, bật lưới căn khung, chụp ảnh hẹn giờ và quay video.
               </p>
             </div>
           </div>
@@ -291,15 +701,72 @@ export function WebcamView() {
               </button>
             )}
 
+            <div
+              role="group"
+              aria-label="Hẹn giờ chụp ảnh"
+              className="inline-flex h-9 items-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5"
+            >
+              {COUNTDOWN_OPTIONS.map((seconds) => {
+                const selected = countdownPreset === seconds;
+                return (
+                  <button
+                    key={seconds}
+                    type="button"
+                    aria-pressed={selected}
+                    disabled={isCountingDown || isRecording || isPreparingRecording}
+                    onClick={() => setCountdownPreset(seconds)}
+                    className={
+                      selected
+                        ? "h-7.5 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--text)] transition-colors"
+                        : "h-7.5 rounded-md border border-transparent px-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-45"
+                    }
+                  >
+                    {seconds}s
+                  </button>
+                );
+              })}
+            </div>
+
             <button
               type="button"
               onClick={handleCaptureSnapshot}
-              disabled={!isActive}
+              disabled={
+                !isActive || isCountingDown || isRecording || isPreparingRecording
+              }
               className="ui-btn-outline h-9 px-3.5 text-xs"
             >
               <Download className="h-4 w-4" strokeWidth={1.7} />
               <span>Chụp ảnh</span>
             </button>
+
+            {isRecording ? (
+              <button
+                type="button"
+                onClick={stopRecording}
+                className="ui-btn-primary h-9 px-3.5 text-xs"
+              >
+                <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.7} />
+                <span>Dừng &amp; lưu</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  void startRecording();
+                }}
+                disabled={!isActive || isCountingDown || isPreparingRecording}
+                className="ui-btn-outline h-9 px-3.5 text-xs"
+              >
+                {isPreparingRecording ? (
+                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+                ) : (
+                  <Video className="h-4 w-4" strokeWidth={1.7} />
+                )}
+                <span>
+                  {isPreparingRecording ? "Đang chuẩn bị..." : "Quay video"}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -331,6 +798,39 @@ export function WebcamView() {
             </div>
           )}
 
+          {isActive && isRecording && (
+            <div className="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-2 rounded-full border border-zinc-700 bg-zinc-950/85 px-3 py-1 text-xs font-medium text-zinc-50">
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 animate-pulse rounded-full bg-red-500"
+              />
+              <span>Đang quay</span>
+              <span className="font-mono tabular-nums text-zinc-200">
+                {formatDuration(recordingSeconds)} /{" "}
+                {formatDuration(MAX_RECORDING_SECONDS)}
+              </span>
+            </div>
+          )}
+
+          {isActive && isCountingDown && (
+            <div
+              aria-live="polite"
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950/60"
+            >
+              <div className="flex h-24 w-24 items-center justify-center rounded-full border border-zinc-600 bg-zinc-950/90 text-5xl font-semibold tabular-nums text-zinc-50">
+                {countdownRemaining}
+              </div>
+              <button
+                type="button"
+                onClick={abortActiveCountdown}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-600 bg-zinc-900 px-3 text-xs font-medium text-zinc-100 transition-colors hover:bg-zinc-800"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.7} />
+                <span>Hủy</span>
+              </button>
+            </div>
+          )}
+
           {!isActive && (
             <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]">
@@ -355,13 +855,13 @@ export function WebcamView() {
         </div>
 
         {/* Error banner */}
-        {status === "error" && errorMessage && (
+        {alertMessage && (
           <div
             role="alert"
             className="mt-3 flex items-start gap-2.5 rounded-lg border border-[var(--status-err-border)] bg-[var(--status-err-bg)] px-3.5 py-2.5 text-xs text-[var(--status-err)]"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
-            <span>{errorMessage}</span>
+            <span>{alertMessage}</span>
           </div>
         )}
 
@@ -371,7 +871,11 @@ export function WebcamView() {
             <button
               type="button"
               aria-pressed={flipH}
-              onClick={() => setFlipH((prev) => !prev)}
+              onClick={() => {
+                const next = !flipH;
+                flipHRef.current = next;
+                setFlipH(next);
+              }}
               className={
                 flipH
                   ? "ui-btn-primary h-8 px-3 text-xs"
@@ -385,7 +889,11 @@ export function WebcamView() {
             <button
               type="button"
               aria-pressed={flipV}
-              onClick={() => setFlipV((prev) => !prev)}
+              onClick={() => {
+                const next = !flipV;
+                flipVRef.current = next;
+                setFlipV(next);
+              }}
               className={
                 flipV
                   ? "ui-btn-primary h-8 px-3 text-xs"
@@ -409,6 +917,24 @@ export function WebcamView() {
               <Grid3x3 className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Lưới căn khung</span>
             </button>
+
+            <label className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)]">
+              <input
+                type="checkbox"
+                checked={recordWithAudio}
+                disabled={isRecording || isPreparingRecording}
+                onChange={(e) => {
+                  setRecordWithAudio(e.target.checked);
+                  setRecordingError(null);
+                }}
+                className="h-3.5 w-3.5 rounded border-[var(--border-strong)] accent-zinc-900 dark:accent-zinc-100"
+              />
+              <Mic
+                className="h-3.5 w-3.5 text-[var(--text-muted)]"
+                strokeWidth={1.7}
+              />
+              <span>Thu âm micro</span>
+            </label>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -435,9 +961,9 @@ export function WebcamView() {
               </div>
             )}
 
-            {lastSnapshotName && (
+            {lastSavedName && (
               <span className="text-xs text-[var(--text-muted)]">
-                Đã lưu {lastSnapshotName}
+                Đã lưu {lastSavedName}
               </span>
             )}
           </div>
