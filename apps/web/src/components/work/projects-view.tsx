@@ -815,11 +815,24 @@ export function ProjectsView({
 }: ProjectsViewProps) {
   const { user, isDemoMode } = useAuth();
   const isDemo = isDemoMode || !user?.uid || !isFirebaseConfigured();
+  const tabIdPrefix = useId();
 
-  const [projects, setProjects] = useState<ProjectDoc[]>([]);
-  const [tasks, setTasks] = useState<ProjectTaskDoc[]>([]);
-  const [resources, setResources] = useState<ProjectResourceDoc[]>([]);
-  const [loadingProjects, setLoadingProjects] = useState<boolean>(!isDemo);
+  const [initialDemoSeed] = useState(() =>
+    isDemo ? createDemoProjectsSeed(new Date()) : null
+  );
+  const [projects, setProjects] = useState<ProjectDoc[]>(() =>
+    initialDemoSeed ? sortProjects(initialDemoSeed.projects) : []
+  );
+  const [tasks, setTasks] = useState<ProjectTaskDoc[]>(() =>
+    initialDemoSeed ? sortProjectTasks(initialDemoSeed.tasks) : []
+  );
+  const [resources, setResources] = useState<ProjectResourceDoc[]>(() =>
+    initialDemoSeed ? sortProjectResources(initialDemoSeed.resources) : []
+  );
+  const [projectsInitialized, setProjectsInitialized] = useState<boolean>(
+    () => isDemo
+  );
+  const [loadingProjects, setLoadingProjects] = useState<boolean>(() => !isDemo);
 
   const [projectsLoadError, setProjectsLoadError] = useState<string | null>(
     null
@@ -831,7 +844,19 @@ export function ProjectsView({
   const [mutationError, setMutationError] = useState<string | null>(null);
 
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    null
+    () => {
+      if (initialDemoSeed) {
+        const sorted = sortProjects(initialDemoSeed.projects);
+        if (
+          initialProjectId &&
+          sorted.some((p) => p.id === initialProjectId)
+        ) {
+          return initialProjectId;
+        }
+        return sorted[0]?.id ?? null;
+      }
+      return null;
+    }
   );
   const [activeSubTab, setActiveSubTab] = useState<ProjectSubTab>("kanban");
   const [highlightTaskId, setHighlightTaskId] = useState<string | null>(null);
@@ -852,6 +877,7 @@ export function ProjectsView({
   const [deletingProject, setDeletingProject] = useState(false);
 
   const mountedRef = useRef(true);
+  const usedInitialDemoSeedRef = useRef(Boolean(initialDemoSeed));
   const onOpenTaskCountRef = useRef(onOpenTaskCountChange);
   const handledNavTokenRef = useRef(0);
   const pendingNavRef = useRef<{
@@ -873,12 +899,17 @@ export function ProjectsView({
   // Data lifecycle: Demo Mode seed OR 3 simple Live Mode collection listeners (zero composite indexes)
   useEffect(() => {
     if (isDemo) {
+      if (usedInitialDemoSeedRef.current) {
+        usedInitialDemoSeedRef.current = false;
+        return;
+      }
       const seed = createDemoProjectsSeed(new Date());
       const sortedProjects = sortProjects(seed.projects);
       setProjects(sortedProjects);
       setTasks(sortProjectTasks(seed.tasks));
       setResources(sortProjectResources(seed.resources));
       setSelectedProjectId(sortedProjects[0]?.id ?? null);
+      setProjectsInitialized(true);
       setLoadingProjects(false);
       setProjectsLoadError(null);
       setTasksLoadError(null);
@@ -886,6 +917,13 @@ export function ProjectsView({
       setMutationError(null);
       return;
     }
+
+    usedInitialDemoSeedRef.current = false;
+    setProjects([]);
+    setTasks([]);
+    setResources([]);
+    setSelectedProjectId(null);
+    setProjectsInitialized(false);
 
     const uid = user?.uid;
     if (!uid) {
@@ -913,10 +951,12 @@ export function ProjectsView({
           )
         );
         setProjects(nextProjects);
+        setProjectsInitialized(true);
         setLoadingProjects(false);
         setProjectsLoadError(null);
       },
       () => {
+        setProjectsInitialized(true);
         setLoadingProjects(false);
         setProjectsLoadError(
           "Không thể tải danh sách dự án lúc này. Vui lòng thử lại."
@@ -987,9 +1027,15 @@ export function ProjectsView({
     onOpenTaskCountRef.current?.(totalOpenTaskCount);
   }, [totalOpenTaskCount]);
 
+  const selectedProject = useMemo(
+    () =>
+      projects.find((p) => p.id === selectedProjectId) ?? projects[0] ?? null,
+    [projects, selectedProjectId]
+  );
+
   // Auto-select the first project if selectedProjectId is missing or deleted
   useEffect(() => {
-    if (loadingProjects) {
+    if (loadingProjects || !projectsInitialized) {
       return;
     }
     if (projects.length === 0) {
@@ -1009,7 +1055,7 @@ export function ProjectsView({
           : projects[0].id;
       setSelectedProjectId(target);
     }
-  }, [loadingProjects, projects, selectedProjectId]);
+  }, [loadingProjects, projects, projectsInitialized, selectedProjectId]);
 
   // Deep-link handling from Command Palette (navigationToken > 0)
   useEffect(() => {
@@ -1043,7 +1089,7 @@ export function ProjectsView({
     }
 
     const pending = pendingNavRef.current;
-    if (!pending || loadingProjects) {
+    if (!pending || loadingProjects || !projectsInitialized) {
       return;
     }
 
@@ -1056,16 +1102,13 @@ export function ProjectsView({
       const targetId = pending.projectId;
       const exists = projects.some((p) => p.id === targetId);
       pending.projectId = null;
-      if (exists && selectedProjectId !== targetId) {
+      if (exists && selectedProject?.id !== targetId) {
         setSelectedProjectId(targetId);
         return;
       }
     }
 
-    if (
-      !selectedProjectId ||
-      !projects.some((p) => p.id === selectedProjectId)
-    ) {
+    if (!selectedProject) {
       return;
     }
 
@@ -1091,13 +1134,9 @@ export function ProjectsView({
     navigationToken,
     pendingAction,
     projects,
-    selectedProjectId,
+    projectsInitialized,
+    selectedProject,
   ]);
-
-  const selectedProject = useMemo(
-    () => projects.find((p) => p.id === selectedProjectId) ?? null,
-    [projects, selectedProjectId]
-  );
 
   const selectedProjectTasks = useMemo(
     () =>
@@ -1204,14 +1243,9 @@ export function ProjectsView({
       return;
     }
 
+    let saved: ProjectDoc;
     try {
-      const saved = await saveProjectDoc(uid, newProject);
-      if (starterTasks.length > 0) {
-        await seedProjectTasksBatch(uid, starterTasks);
-      }
-      if (mountedRef.current) {
-        setSelectedProjectId(saved.id);
-      }
+      saved = await saveProjectDoc(uid, newProject);
     } catch (err) {
       if (mountedRef.current) {
         setMutationError(
@@ -1220,11 +1254,29 @@ export function ProjectsView({
             "Không thể tạo dự án Đồ án HK2 lúc này. Vui lòng thử lại."
           )
         );
-      }
-    } finally {
-      if (mountedRef.current) {
         setCreatingOnboarding(false);
       }
+      return;
+    }
+
+    if (mountedRef.current) {
+      setSelectedProjectId(saved.id);
+    }
+
+    if (starterTasks.length > 0) {
+      try {
+        await seedProjectTasksBatch(uid, starterTasks);
+      } catch {
+        if (mountedRef.current) {
+          setMutationError(
+            'Đã tạo dự án Đồ án HK2 nhưng chưa thể nạp sẵn 7 mốc đồ án CNTT. Bạn có thể bấm "Nạp 7 mốc đồ án CNTT" trực tiếp trên bảng việc.'
+          );
+        }
+      }
+    }
+
+    if (mountedRef.current) {
+      setCreatingOnboarding(false);
     }
   }, [creatingOnboarding, isDemo, onboardingSeedMilestones, user?.uid]);
 
@@ -1284,27 +1336,41 @@ export function ProjectsView({
         return "Phiên đăng nhập chưa sẵn sàng. Vui lòng thử lại.";
       }
 
+      let saved: ProjectDoc;
       try {
-        const saved = await saveProjectDoc(uid, candidate);
-        if (starterTasks.length > 0) {
-          await seedProjectTasksBatch(uid, starterTasks);
-        }
-        if (mountedRef.current) {
-          setSelectedProjectId(saved.id);
-          setProjectModalOpen(false);
-          setEditingProject(null);
-        }
-        return null;
+        saved = await saveProjectDoc(uid, candidate);
       } catch (err) {
+        if (mountedRef.current) {
+          setSavingProject(false);
+        }
         return getFriendlyProjectError(
           err,
           "Không thể lưu thông tin dự án lúc này. Vui lòng thử lại."
         );
-      } finally {
-        if (mountedRef.current) {
-          setSavingProject(false);
+      }
+
+      if (mountedRef.current) {
+        setSelectedProjectId(saved.id);
+        setProjectModalOpen(false);
+        setEditingProject(null);
+      }
+
+      if (starterTasks.length > 0) {
+        try {
+          await seedProjectTasksBatch(uid, starterTasks);
+        } catch {
+          if (mountedRef.current) {
+            setMutationError(
+              'Đã tạo dự án nhưng chưa thể nạp sẵn 7 mốc đồ án CNTT. Bạn có thể bấm "Nạp 7 mốc đồ án CNTT" trực tiếp trên bảng việc.'
+            );
+          }
         }
       }
+
+      if (mountedRef.current) {
+        setSavingProject(false);
+      }
+      return null;
     },
     [editingProject, isDemo, user?.uid]
   );
@@ -1825,7 +1891,7 @@ export function ProjectsView({
                     type="button"
                     disabled={deletingProject}
                     onClick={() => void performDeleteProject(selectedProject)}
-                    className="ui-btn-outline h-8 px-3 text-xs font-semibold"
+                    className="ui-btn-outline h-10 px-3 text-xs font-semibold sm:h-9"
                     style={{
                       color: "var(--status-err)",
                       borderColor: "var(--status-err-border)",
@@ -1838,7 +1904,7 @@ export function ProjectsView({
                     type="button"
                     disabled={deletingProject}
                     onClick={() => setConfirmDeleteBarOpen(false)}
-                    className="ui-btn-ghost h-8 px-2.5 text-xs"
+                    className="ui-btn-ghost h-10 px-2.5 text-xs sm:h-9"
                   >
                     Hủy
                   </button>
@@ -1908,9 +1974,11 @@ export function ProjectsView({
             className="no-scrollbar flex gap-1.5 overflow-x-auto pb-0.5"
           >
             <button
+              id={`${tabIdPrefix}-tab-kanban`}
               type="button"
               role="tab"
               aria-selected={activeSubTab === "kanban"}
+              aria-controls={`${tabIdPrefix}-panel`}
               onClick={() => handleSelectSubTab("kanban")}
               className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors sm:min-h-9 ${
                 activeSubTab === "kanban"
@@ -1926,9 +1994,11 @@ export function ProjectsView({
             </button>
 
             <button
+              id={`${tabIdPrefix}-tab-resources`}
               type="button"
               role="tab"
               aria-selected={activeSubTab === "resources"}
+              aria-controls={`${tabIdPrefix}-panel`}
               onClick={() => handleSelectSubTab("resources")}
               className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors sm:min-h-9 ${
                 activeSubTab === "resources"
@@ -1944,9 +2014,11 @@ export function ProjectsView({
             </button>
 
             <button
+              id={`${tabIdPrefix}-tab-github`}
               type="button"
               role="tab"
               aria-selected={activeSubTab === "github"}
+              aria-controls={`${tabIdPrefix}-panel`}
               onClick={() => handleSelectSubTab("github")}
               className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors sm:min-h-9 ${
                 activeSubTab === "github"
@@ -1966,7 +2038,11 @@ export function ProjectsView({
             </button>
           </div>
 
-          <div role="tabpanel">
+          <div
+            role="tabpanel"
+            id={`${tabIdPrefix}-panel`}
+            aria-labelledby={`${tabIdPrefix}-tab-${activeSubTab}`}
+          >
             {activeSubTab === "kanban" && (
               <ProjectKanbanPanel
                 project={selectedProject}

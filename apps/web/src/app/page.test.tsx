@@ -289,4 +289,40 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
       "ring-2"
     );
   });
+
+  it("opens creation dialogs immediately on fresh-mounted ProjectsView when triggered from Ghi chú & Lịch via Ctrl+K quick actions", () => {
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+
+    // Trigger "Thêm việc đồ án mới" directly from Ghi chú & Lịch (ProjectsView not yet mounted)
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette1 = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input1 = within(palette1).getByRole("combobox");
+    fireEvent.change(input1, { target: { value: "them viec do an" } });
+    fireEvent.click(
+      within(palette1).getByRole("option", { name: /Thêm việc đồ án mới/i })
+    );
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
+
+    // Reset to a fresh HomePage on Ghi chú & Lịch and trigger "Lưu tài liệu tham khảo"
+    cleanup();
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette2 = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input2 = within(palette2).getByRole("combobox");
+    fireEvent.change(input2, { target: { value: "luu tai lieu tham khao" } });
+    fireEvent.click(
+      within(palette2).getByRole("option", { name: /Lưu tài liệu tham khảo/i })
+    );
+    expect(
+      screen.getByRole("dialog", { name: /Lưu tài liệu mới/i })
+    ).toBeTruthy();
+  });
 });

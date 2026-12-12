@@ -605,4 +605,106 @@ describe("ProjectsView", () => {
     expect(alert.textContent).not.toMatch(BANNED_UI_JARGON_REGEX);
     expect(alert.textContent).toContain("Không thể xóa dự án");
   });
+
+  it("opens creation modals immediately on fresh mount in Demo Mode for pendingAction new-task and new-resource, and wires tabpanel accessibility", () => {
+    render(<ProjectsView pendingAction="new-task" navigationToken={1} />);
+
+    // Sub-tabs and active tabpanel share matching ARIA linkage
+    const tablist = screen.getByRole("tablist", {
+      name: "Khu vực quản lý dự án",
+    });
+    const kanbanTab = within(tablist).getByRole("tab", { name: /Bảng việc/i });
+    const tabpanel = screen.getByRole("tabpanel");
+    expect(kanbanTab.id).toBeTruthy();
+    expect(kanbanTab.getAttribute("aria-controls")).toBe(tabpanel.id);
+    expect(tabpanel.getAttribute("aria-labelledby")).toBe(kanbanTab.id);
+
+    // Fresh-mounted Demo Mode opens task creation modal immediately
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
+
+    cleanup();
+    render(<ProjectsView pendingAction="new-resource" navigationToken={1} />);
+    expect(
+      screen.getByRole("dialog", { name: /Lưu tài liệu mới/i })
+    ).toBeTruthy();
+  });
+
+  it("preserves non-first initialProjectId and pendingAction across asynchronous Live Mode snapshots", () => {
+    authState.isDemoMode = false;
+    authState.uid = "live-user-deeplink";
+
+    render(
+      <ProjectsView
+        initialProjectId="proj-second"
+        pendingAction="new-task"
+        navigationToken={1}
+      />
+    );
+
+    const p1 = makeProject({
+      id: "proj-first",
+      name: "Dự án thứ nhất",
+      createdAt: 100,
+    });
+    const p2 = makeProject({
+      id: "proj-second",
+      name: "Dự án thứ hai",
+      createdAt: 200,
+    });
+
+    act(() => {
+      firestoreHandlers.projectsNext?.(makeSnap([p1, p2]));
+      firestoreHandlers.tasksNext?.(makeSnap([]));
+      firestoreHandlers.resourcesNext?.(makeSnap([]));
+    });
+
+    const selector = screen.getByLabelText("Chọn dự án") as HTMLSelectElement;
+    expect(selector.value).toBe("proj-second");
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
+  });
+
+  it("closes create modal after saveProjectDoc succeeds even if seedProjectTasksBatch fails, preventing duplicate project creation", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "live-user-partial";
+
+    render(<ProjectsView />);
+
+    const existing = makeProject({ id: "proj-existing", name: "Dự án hiện có" });
+    act(() => {
+      firestoreHandlers.projectsNext?.(makeSnap([existing]));
+      firestoreHandlers.tasksNext?.(makeSnap([]));
+      firestoreHandlers.resourcesNext?.(makeSnap([]));
+    });
+
+    syncSpies.seedProjectTasksBatch.mockRejectedValueOnce(
+      new Error("Firestore unavailable")
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /\+ Dự án mới/i }));
+    const createDialog = screen.getByRole("dialog", { name: /Tạo dự án mới/i });
+    fireEvent.change(within(createDialog).getByLabelText(/Tên dự án/i), {
+      target: { value: "Dự án Mới Đã Lưu" },
+    });
+    fireEvent.click(
+      within(createDialog).getByLabelText(/Nạp sẵn 7 mốc đồ án CNTT/i)
+    );
+
+    await act(async () => {
+      fireEvent.click(
+        within(createDialog).getByRole("button", { name: /^Tạo dự án$/i })
+      );
+    });
+
+    // saveProjectDoc ran once and modal closed so user cannot resubmit a duplicate project
+    expect(syncSpies.saveProjectDoc).toHaveBeenCalledTimes(1);
+    expect(syncSpies.seedProjectTasksBatch).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByRole("dialog", { name: /Tạo dự án mới/i })
+    ).toBeNull();
+
+    // Clear Vietnamese partial-failure alert surfaced
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).not.toMatch(BANNED_UI_JARGON_REGEX);
+    expect(alert.textContent).toContain("Nạp 7 mốc đồ án CNTT");
+  });
 });
