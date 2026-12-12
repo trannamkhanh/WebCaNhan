@@ -106,4 +106,36 @@ describe("command-search", () => {
     expect(emptyQuery.map((i) => i.group)).toEqual(["nav", "vocab"]);
     expect(emptyQuery).toHaveLength(2);
   });
+
+  it("orders project group right after action and before note", () => {
+    const items: CommandSearchItem[] = [
+      {
+        id: "note-1",
+        group: "note",
+        title: "Alpha note",
+        subtitle: "Ghi chú",
+        keywords: "",
+      },
+      {
+        id: "proj-1",
+        group: "project",
+        title: "Alpha task",
+        subtitle: "Đồ án",
+        keywords: "",
+      },
+      {
+        id: "act-1",
+        group: "action",
+        title: "Alpha action",
+        subtitle: "Thao tác",
+        keywords: "",
+      },
+    ];
+
+    const emptyOrder = filterCommandItems(items, "", 5);
+    expect(emptyOrder.map((i) => i.group)).toEqual(["action", "project", "note"]);
+
+    const queryOrder = filterCommandItems(items, "alpha", 5);
+    expect(queryOrder.map((i) => i.group)).toEqual(["action", "project", "note"]);
+  });
 });

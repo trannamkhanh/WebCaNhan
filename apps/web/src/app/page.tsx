@@ -9,6 +9,10 @@ import { CommandPalette } from "@/components/layout/command-palette";
 import { PomodoroWidget } from "@/components/layout/pomodoro-widget";
 import { useTheme } from "@/components/layout/theme-provider";
 import { NotesCalendarView } from "@/components/work/notes-calendar-view";
+import {
+  ProjectsView,
+  type ProjectSubTab,
+} from "@/components/work/projects-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
@@ -31,6 +35,15 @@ interface VocabDeepLinkState {
   token: number;
 }
 
+interface ProjectsDeepLinkState {
+  subTab: ProjectSubTab | null;
+  projectId: string | null;
+  taskId: string | null;
+  resourceId: string | null;
+  pendingAction: "new-task" | "new-resource" | null;
+  token: number;
+}
+
 const INITIAL_NOTES_DEEP_LINK: NotesDeepLinkState = {
   noteId: null,
   dateMs: null,
@@ -44,10 +57,21 @@ const INITIAL_VOCAB_DEEP_LINK: VocabDeepLinkState = {
   token: 0,
 };
 
+const INITIAL_PROJECTS_DEEP_LINK: ProjectsDeepLinkState = {
+  subTab: null,
+  projectId: null,
+  taskId: null,
+  resourceId: null,
+  pendingAction: null,
+  token: 0,
+};
+
 function renderView(
   activeView: NavViewId,
   onTodayEventCountChange: (count: number) => void,
   notesDeepLink: NotesDeepLinkState,
+  onProjectOpenTaskCountChange: (count: number) => void,
+  projectsDeepLink: ProjectsDeepLinkState,
   onWeatherTempLabelChange: (label: string | null) => void,
   preferredVocabTier: VocabTier | null,
   vocabDeepLink: VocabDeepLinkState,
@@ -67,6 +91,20 @@ function renderView(
         initialSelectedDateMs={notesDeepLink.dateMs}
         pendingAction={notesDeepLink.pendingAction}
         navigationToken={notesDeepLink.token}
+      />
+    );
+  }
+
+  if (activeView === "work-projects") {
+    return (
+      <ProjectsView
+        onOpenTaskCountChange={onProjectOpenTaskCountChange}
+        initialSubTab={projectsDeepLink.subTab}
+        initialProjectId={projectsDeepLink.projectId}
+        initialTaskId={projectsDeepLink.taskId}
+        initialResourceId={projectsDeepLink.resourceId}
+        pendingAction={projectsDeepLink.pendingAction}
+        navigationToken={projectsDeepLink.token}
       />
     );
   }
@@ -119,6 +157,7 @@ export default function HomePage() {
   const [pomodoroToggleSignal, setPomodoroToggleSignal] = useState(0);
 
   const [todayEventCount, setTodayEventCount] = useState(0);
+  const [projectOpenTaskCount, setProjectOpenTaskCount] = useState(0);
   const [weatherTempLabel, setWeatherTempLabel] = useState<string | null>(null);
   const [vocabDueCount, setVocabDueCount] = useState(0);
   const [latestToeicScore, setLatestToeicScore] = useState<number | null>(null);
@@ -134,9 +173,12 @@ export default function HomePage() {
   const [vocabDeepLink, setVocabDeepLink] = useState<VocabDeepLinkState>(
     INITIAL_VOCAB_DEEP_LINK
   );
+  const [projectsDeepLink, setProjectsDeepLink] =
+    useState<ProjectsDeepLinkState>(INITIAL_PROJECTS_DEEP_LINK);
 
   const notesSeqRef = useRef(0);
   const vocabSeqRef = useRef(0);
+  const projectsSeqRef = useRef(0);
 
   const currentUid = user?.uid ?? null;
   useEffect(() => {
@@ -144,12 +186,14 @@ export default function HomePage() {
     setCommandPaletteOpen(false);
     setPomodoroToggleSignal(0);
     setTodayEventCount(0);
+    setProjectOpenTaskCount(0);
     setWeatherTempLabel(null);
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setDemoMistakes(createDemoMistakesSeed());
   }, [currentUid]);
 
@@ -177,6 +221,7 @@ export default function HomePage() {
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setActiveView(view);
   }, []);
 
@@ -184,6 +229,7 @@ export default function HomePage() {
     setPreferredVocabTier(tier);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setActiveView("toeic-vocab");
   }, []);
 
@@ -191,12 +237,14 @@ export default function HomePage() {
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setActiveView("toeic-listening");
   }, []);
 
   const handleSelectNoteFromPalette = useCallback((noteId: string) => {
     setPreferredVocabTier(null);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setNotesDeepLink({
       noteId,
       dateMs: null,
@@ -209,6 +257,7 @@ export default function HomePage() {
   const handleSelectEventFromPalette = useCallback((eventStartAtMs: number) => {
     setPreferredVocabTier(null);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setNotesDeepLink({
       noteId: null,
       dateMs: eventStartAtMs,
@@ -221,6 +270,7 @@ export default function HomePage() {
   const handleCreateNoteFromPalette = useCallback(() => {
     setPreferredVocabTier(null);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setNotesDeepLink({
       noteId: null,
       dateMs: null,
@@ -233,6 +283,7 @@ export default function HomePage() {
   const handleCreateEventFromPalette = useCallback(() => {
     setPreferredVocabTier(null);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setNotesDeepLink({
       noteId: null,
       dateMs: null,
@@ -245,6 +296,7 @@ export default function HomePage() {
   const handleSelectVocabFromPalette = useCallback(
     (tier: VocabTier | "custom", wordQuery: string) => {
       setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
       setPreferredVocabTier(tier === "custom" ? null : tier);
       setVocabDeepLink({
         tab: tier,
@@ -256,6 +308,72 @@ export default function HomePage() {
     []
   );
 
+  const handleSelectProjectTaskFromPalette = useCallback(
+    (projectId: string, taskId: string) => {
+      setPreferredVocabTier(null);
+      setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+      setProjectsDeepLink({
+        subTab: "kanban",
+        projectId,
+        taskId,
+        resourceId: null,
+        pendingAction: null,
+        token: ++projectsSeqRef.current,
+      });
+      setActiveView("work-projects");
+    },
+    []
+  );
+
+  const handleSelectProjectResourceFromPalette = useCallback(
+    (projectId: string, resourceId: string) => {
+      setPreferredVocabTier(null);
+      setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+      setProjectsDeepLink({
+        subTab: "resources",
+        projectId,
+        taskId: null,
+        resourceId,
+        pendingAction: null,
+        token: ++projectsSeqRef.current,
+      });
+      setActiveView("work-projects");
+    },
+    []
+  );
+
+  const handleCreateProjectTaskFromPalette = useCallback(() => {
+    setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink({
+      subTab: "kanban",
+      projectId: null,
+      taskId: null,
+      resourceId: null,
+      pendingAction: "new-task",
+      token: ++projectsSeqRef.current,
+    });
+    setActiveView("work-projects");
+  }, []);
+
+  const handleCreateProjectResourceFromPalette = useCallback(() => {
+    setPreferredVocabTier(null);
+    setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+    setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink({
+      subTab: "resources",
+      projectId: null,
+      taskId: null,
+      resourceId: null,
+      pendingAction: "new-resource",
+      token: ++projectsSeqRef.current,
+    });
+    setActiveView("work-projects");
+  }, []);
+
   const handleTogglePomodoro = useCallback(() => {
     setPomodoroToggleSignal((prev) => prev + 1);
   }, []);
@@ -265,12 +383,14 @@ export default function HomePage() {
     setCommandPaletteOpen(false);
     setPomodoroToggleSignal(0);
     setTodayEventCount(0);
+    setProjectOpenTaskCount(0);
     setWeatherTempLabel(null);
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+    setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setDemoMistakes(createDemoMistakesSeed());
     void signOutUser();
   }, [signOutUser]);
@@ -289,6 +409,7 @@ export default function HomePage() {
         activeView={activeView}
         onNavigate={handleNavigate}
         sidebarEventCount={todayEventCount}
+        projectOpenTaskCount={projectOpenTaskCount}
         weatherTempLabel={weatherTempLabel}
         vocabDueCount={vocabDueCount}
         latestToeicScore={latestToeicScore}
@@ -322,6 +443,8 @@ export default function HomePage() {
             activeView,
             setTodayEventCount,
             notesDeepLink,
+            setProjectOpenTaskCount,
+            projectsDeepLink,
             setWeatherTempLabel,
             preferredVocabTier,
             vocabDeepLink,
@@ -348,6 +471,10 @@ export default function HomePage() {
         onTogglePomodoro={handleTogglePomodoro}
         onToggleTheme={toggleTheme}
         onSelectVocab={handleSelectVocabFromPalette}
+        onSelectProjectTask={handleSelectProjectTaskFromPalette}
+        onSelectProjectResource={handleSelectProjectResourceFromPalette}
+        onCreateProjectTask={handleCreateProjectTaskFromPalette}
+        onCreateProjectResource={handleCreateProjectResourceFromPalette}
         theme={theme}
       />
 

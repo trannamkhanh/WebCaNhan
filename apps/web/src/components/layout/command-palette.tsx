@@ -16,8 +16,10 @@ import {
   CloudSun,
   CornerDownLeft,
   FileText,
+  FolderKanban,
   Gauge,
   Headphones,
+  ListChecks,
   Loader2,
   Moon,
   Plus,
@@ -34,11 +36,15 @@ import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import { computeEventSyncOps } from "@/lib/notes/sync";
 import { parseNoteScheduleLines } from "@/lib/notes/time-parser";
 import {
+  PROJECT_COLUMNS,
+  createDemoProjectsSeed,
+} from "@/lib/projects/helpers";
+import {
   filterCommandItems,
   type CommandGroup,
   type CommandSearchItem,
 } from "@/lib/search/command-search";
-import type { NavViewId, VocabTier } from "@/types/domain";
+import type { NavViewId, ProjectTaskColumn, VocabTier } from "@/types/domain";
 
 export interface CommandPaletteProps {
   open: boolean;
@@ -52,6 +58,10 @@ export interface CommandPaletteProps {
   onTogglePomodoro: () => void;
   onToggleTheme: () => void;
   onSelectVocab: (tier: VocabTier | "custom", wordQuery: string) => void;
+  onSelectProjectTask?: (projectId: string, taskId: string) => void;
+  onSelectProjectResource?: (projectId: string, resourceId: string) => void;
+  onCreateProjectTask?: () => void;
+  onCreateProjectResource?: () => void;
   theme?: "light" | "dark";
 }
 
@@ -78,14 +88,47 @@ interface IndexedVocab {
   topic: string;
 }
 
+interface IndexedProjectTask {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string;
+  stage: string | null;
+  column: ProjectTaskColumn;
+}
+
+interface IndexedProjectResource {
+  id: string;
+  projectId: string;
+  title: string;
+  authors: string | null;
+  year: string | null;
+  tags: string[];
+  takeaway: string;
+}
+
 type ExecutableCommandItem = CommandSearchItem & {
   icon: LucideIcon;
   execute: () => void;
 };
 
+const VALID_PROJECT_COLUMNS = new Set<ProjectTaskColumn>([
+  "idea",
+  "in_progress",
+  "review",
+  "done",
+]);
+
+const PROJECT_COLUMN_LABELS: Record<ProjectTaskColumn, string> =
+  Object.fromEntries(PROJECT_COLUMNS.map((c) => [c.id, c.label])) as Record<
+    ProjectTaskColumn,
+    string
+  >;
+
 const GROUP_LABELS: Record<CommandGroup, string> = {
   nav: "Điều hướng",
   action: "Thao tác nhanh",
+  project: "Dự án",
   note: "Ghi chú",
   event: "Sự kiện lịch",
   vocab: "Từ vựng TOEIC",
@@ -104,6 +147,14 @@ const NAV_COMMANDS: Array<{
     subtitle: "Cá nhân · Soạn ghi chú, checklist và lịch",
     keywords: "ghi chu lich calendar notes checklist",
     icon: CalendarDays,
+  },
+  {
+    view: "work-projects",
+    title: "Dự án",
+    subtitle: "Cá nhân · Bảng mốc đồ án, tài liệu tham khảo và GitHub",
+    keywords:
+      "du an do an hk2 kanban cot moc cong viec tai lieu trich dan ieee apa github pr commit issue",
+    icon: FolderKanban,
   },
   {
     view: "work-weather",
@@ -267,6 +318,10 @@ export function CommandPalette({
   onTogglePomodoro,
   onToggleTheme,
   onSelectVocab,
+  onSelectProjectTask,
+  onSelectProjectResource,
+  onCreateProjectTask,
+  onCreateProjectResource,
   theme = "light",
 }: CommandPaletteProps) {
   const { user, isDemoMode } = useAuth();
@@ -285,6 +340,10 @@ export function CommandPalette({
   const [notes, setNotes] = useState<IndexedNote[]>([]);
   const [events, setEvents] = useState<IndexedEvent[]>([]);
   const [customVocab, setCustomVocab] = useState<IndexedVocab[]>([]);
+  const [projectTasks, setProjectTasks] = useState<IndexedProjectTask[]>([]);
+  const [projectResources, setProjectResources] = useState<
+    IndexedProjectResource[]
+  >([]);
 
   // Unmount guard: invalidate any pending getDocs fetches
   useEffect(() => {
@@ -359,10 +418,33 @@ export function CommandPalette({
     const seq = ++fetchSeqRef.current;
 
     if (isDemoMode || !user?.uid || !isFirebaseConfigured()) {
-      const demo = buildDemoIndex(new Date());
+      const nowDate = new Date();
+      const demo = buildDemoIndex(nowDate);
+      const demoProjects = createDemoProjectsSeed(nowDate);
       setNotes(demo.notes);
       setEvents(demo.events);
       setCustomVocab([]);
+      setProjectTasks(
+        demoProjects.tasks.map((t) => ({
+          id: t.id,
+          projectId: t.projectId,
+          title: t.title,
+          description: t.description,
+          stage: t.stage,
+          column: t.column,
+        }))
+      );
+      setProjectResources(
+        demoProjects.resources.map((r) => ({
+          id: r.id,
+          projectId: r.projectId,
+          title: r.title,
+          authors: r.authors,
+          year: r.year,
+          tags: r.tags,
+          takeaway: r.takeaway,
+        }))
+      );
       setLoadingRemote(false);
       setRemoteError(null);
       return;
@@ -387,12 +469,24 @@ export function CommandPalette({
       orderBy("createdAt", "desc"),
       limit(200)
     );
+    const projectTasksQ = query(
+      collection(db, "users", user.uid, "projectTasks"),
+      orderBy("updatedAt", "desc"),
+      limit(100)
+    );
+    const projectResourcesQ = query(
+      collection(db, "users", user.uid, "projectResources"),
+      orderBy("updatedAt", "desc"),
+      limit(100)
+    );
 
     void Promise.allSettled([
       getDocs(notesQ),
       getDocs(eventsQ),
       getDocs(vocabQ),
-    ]).then(([notesRes, eventsRes, vocabRes]) => {
+      getDocs(projectTasksQ),
+      getDocs(projectResourcesQ),
+    ]).then(([notesRes, eventsRes, vocabRes, tasksRes, resourcesRes]) => {
       if (fetchSeqRef.current !== seq) {
         return;
       }
@@ -457,8 +551,70 @@ export function CommandPalette({
         failedCount += 1;
       }
 
-      if (failedCount === 3) {
-        setRemoteError("Không thể tải ghi chú và lịch để tìm kiếm lúc này.");
+      if (tasksRes.status === "fulfilled") {
+        const nextTasks: IndexedProjectTask[] = [];
+        for (const d of tasksRes.value.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          const projectId =
+            typeof raw.projectId === "string" ? raw.projectId.trim() : "";
+          const title =
+            typeof raw.title === "string" ? raw.title.trim() : "";
+          if (!projectId || !title) continue;
+          const col = VALID_PROJECT_COLUMNS.has(raw.column as ProjectTaskColumn)
+            ? (raw.column as ProjectTaskColumn)
+            : "idea";
+          nextTasks.push({
+            id: d.id,
+            projectId,
+            title,
+            description:
+              typeof raw.description === "string" ? raw.description : "",
+            stage:
+              typeof raw.stage === "string" && raw.stage.trim()
+                ? raw.stage.trim()
+                : null,
+            column: col,
+          });
+        }
+        setProjectTasks(nextTasks);
+      } else {
+        failedCount += 1;
+      }
+
+      if (resourcesRes.status === "fulfilled") {
+        const nextResources: IndexedProjectResource[] = [];
+        for (const d of resourcesRes.value.docs) {
+          const raw = d.data() as Record<string, unknown>;
+          const projectId =
+            typeof raw.projectId === "string" ? raw.projectId.trim() : "";
+          const title =
+            typeof raw.title === "string" ? raw.title.trim() : "";
+          if (!projectId || !title) continue;
+          nextResources.push({
+            id: d.id,
+            projectId,
+            title,
+            authors:
+              typeof raw.authors === "string" && raw.authors.trim()
+                ? raw.authors.trim()
+                : null,
+            year:
+              typeof raw.year === "string" && raw.year.trim()
+                ? raw.year.trim()
+                : null,
+            tags: Array.isArray(raw.tags)
+              ? raw.tags.filter((t): t is string => typeof t === "string")
+              : [],
+            takeaway: typeof raw.takeaway === "string" ? raw.takeaway : "",
+          });
+        }
+        setProjectResources(nextResources);
+      } else {
+        failedCount += 1;
+      }
+
+      if (failedCount === 5) {
+        setRemoteError("Không thể tải dữ liệu cá nhân để tìm kiếm lúc này.");
       } else if (failedCount > 0) {
         setRemoteError("Một phần dữ liệu cá nhân chưa tải được đầy đủ.");
       }
@@ -505,6 +661,30 @@ export function CommandPalette({
         keywords: "them su kien lich moi tao event",
         icon: CalendarDays,
         execute: () => onCreateEvent(),
+      },
+      {
+        id: "action:new-project-task",
+        group: "action",
+        title: "Thêm việc đồ án mới",
+        subtitle: "Mở bảng Kanban Dự án và tạo đầu việc mới",
+        keywords: "them viec do an moi du an kanban cong viec milestone",
+        icon: Plus,
+        execute: () =>
+          onCreateProjectTask
+            ? onCreateProjectTask()
+            : onNavigate("work-projects"),
+      },
+      {
+        id: "action:new-project-resource",
+        group: "action",
+        title: "Lưu tài liệu tham khảo",
+        subtitle: "Mở kho Tài liệu & Trích dẫn để lưu nguồn mới",
+        keywords: "luu tai lieu tham khao trich dan ieee apa du an",
+        icon: BookOpen,
+        execute: () =>
+          onCreateProjectResource
+            ? onCreateProjectResource()
+            : onNavigate("work-projects"),
       },
       {
         id: "action:toggle-pomodoro",
@@ -577,9 +757,58 @@ export function CommandPalette({
       })),
     ];
 
+    const projectItems: ExecutableCommandItem[] = [
+      ...projectTasks.map((task) => {
+        const columnLabel = PROJECT_COLUMN_LABELS[task.column] ?? "Ý tưởng";
+        const metaParts = [columnLabel];
+        if (task.stage) {
+          metaParts.push(task.stage);
+        }
+        if (task.description.trim()) {
+          metaParts.push(task.description.trim().slice(0, 60));
+        }
+        return {
+          id: `proj-task:${task.id}`,
+          group: "project" as const,
+          title: task.title,
+          subtitle: metaParts.join(" · "),
+          keywords: `${task.description} ${task.stage ?? ""} ${columnLabel} du an kanban`,
+          icon: ListChecks,
+          execute: () =>
+            onSelectProjectTask
+              ? onSelectProjectTask(task.projectId, task.id)
+              : onNavigate("work-projects"),
+        };
+      }),
+      ...projectResources.map((res) => {
+        const authorYear = res.authors
+          ? res.year
+            ? `${res.authors} (${res.year})`
+            : res.authors
+          : res.year ?? "Tài liệu tham khảo";
+        const subtitle =
+          res.tags.length > 0
+            ? `${authorYear} · #${res.tags.join(" #")}`
+            : authorYear;
+        return {
+          id: `proj-res:${res.id}`,
+          group: "project" as const,
+          title: res.title,
+          subtitle,
+          keywords: `${res.authors ?? ""} ${res.year ?? ""} ${res.takeaway} ${res.tags.join(" ")} tai lieu trich dan ieee apa`,
+          icon: BookOpen,
+          execute: () =>
+            onSelectProjectResource
+              ? onSelectProjectResource(res.projectId, res.id)
+              : onNavigate("work-projects"),
+        };
+      }),
+    ];
+
     return [
       ...navItems,
       ...actionItems,
+      ...projectItems,
       ...noteItems,
       ...eventItems,
       ...vocabItems,
@@ -590,12 +819,18 @@ export function CommandPalette({
     notes,
     onCreateEvent,
     onCreateNote,
+    onCreateProjectResource,
+    onCreateProjectTask,
     onNavigate,
     onSelectEvent,
     onSelectNote,
+    onSelectProjectResource,
+    onSelectProjectTask,
     onSelectVocab,
     onTogglePomodoro,
     onToggleTheme,
+    projectResources,
+    projectTasks,
     theme,
   ]);
 
@@ -721,11 +956,11 @@ export function CommandPalette({
             aria-activedescendant={
               activeItem ? `${listboxId}-${activeItem.id}` : undefined
             }
-            aria-label="Tìm nhanh trang, thao tác, ghi chú, sự kiện hoặc từ vựng"
+            aria-label="Tìm nhanh trang, dự án, thao tác, ghi chú, sự kiện hoặc từ vựng"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             onKeyDown={handleInputKeyDown}
-            placeholder="Tìm trang, ghi chú, sự kiện, từ vựng TOEIC..."
+            placeholder="Tìm trang, dự án, ghi chú, sự kiện, từ vựng TOEIC..."
             className="w-full bg-transparent text-base text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:outline-none sm:text-sm"
           />
           {loadingRemote && (

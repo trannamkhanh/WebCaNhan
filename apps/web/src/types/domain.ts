@@ -1,5 +1,6 @@
 export type NavViewId =
   | "work-notes"
+  | "work-projects"
   | "work-weather"
   | "work-webcam"
   | "work-converter"
@@ -269,6 +270,58 @@ export interface InterviewCardDoc {
   wrongCount: number;
   nextReviewAt: number;
   lastReviewedAt: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ProjectTaskColumn = "idea" | "in_progress" | "review" | "done";
+
+export type ProjectTaskPriority = "low" | "medium" | "high";
+
+export type ProjectResourceKind =
+  | "paper"
+  | "docs"
+  | "library"
+  | "design"
+  | "other";
+
+export interface ProjectDoc {
+  id: string;
+  name: string;
+  description: string;
+  courseCode: string | null;
+  githubRepo: string | null;
+  targetDate: number | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectTaskDoc {
+  id: string;
+  projectId: string;
+  title: string;
+  description: string;
+  column: ProjectTaskColumn;
+  priority: ProjectTaskPriority;
+  stage: string | null;
+  dueAt: number | null;
+  syncToCalendar: boolean;
+  linkedEventId: string | null;
+  order: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ProjectResourceDoc {
+  id: string;
+  projectId: string;
+  title: string;
+  url: string;
+  kind: ProjectResourceKind;
+  authors: string | null;
+  year: string | null;
+  tags: string[];
+  takeaway: string;
   createdAt: number;
   updatedAt: number;
 }
