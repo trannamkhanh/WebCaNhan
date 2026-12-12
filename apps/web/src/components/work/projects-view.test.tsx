@@ -604,6 +604,77 @@ describe("ProjectsView", () => {
     const alert = screen.getByRole("alert");
     expect(alert.textContent).not.toMatch(BANNED_UI_JARGON_REGEX);
     expect(alert.textContent).toContain("Không thể xóa dự án");
+
+    // Real Firebase Web SDK English permission error must also be masked to Vietnamese fallback
+    const sdkPermErr = Object.assign(
+      new Error("Missing or insufficient permissions."),
+      {
+        name: "FirebaseError",
+        code: "permission-denied",
+      }
+    );
+    syncSpies.deleteProjectCascadeBatch.mockRejectedValueOnce(sdkPermErr);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /Xác nhận xóa/i }));
+    });
+    const sdkAlert = screen.getByRole("alert");
+    expect(sdkAlert.textContent).not.toMatch(
+      /Missing or insufficient permissions/i
+    );
+    expect(sdkAlert.textContent).toContain("Không thể xóa dự án");
+
+    // Even plain Error("Missing or insufficient permissions.") without code/FirebaseError name is masked
+    syncSpies.saveProjectDoc.mockRejectedValueOnce(
+      new Error("Missing or insufficient permissions.")
+    );
+    fireEvent.click(screen.getByRole("button", { name: /\+ Dự án mới/i }));
+    const createDialog = screen.getByRole("dialog", { name: /Tạo dự án mới/i });
+    fireEvent.change(within(createDialog).getByLabelText(/Tên dự án/i), {
+      target: { value: "Dự án kiểm thử quyền" },
+    });
+    await act(async () => {
+      fireEvent.click(
+        within(createDialog).getByRole("button", { name: /^Tạo dự án$/i })
+      );
+    });
+    const modalAlert = within(createDialog).getByRole("alert");
+    expect(modalAlert.textContent).not.toMatch(
+      /Missing or insufficient permissions/i
+    );
+    expect(modalAlert.textContent).toContain("Không thể lưu thông tin dự án");
+  });
+
+  it("re-opens new-task modal cleanly via deep-link after closing modal and switching projects", () => {
+    authState.isDemoMode = false;
+    authState.uid = "live-user-repeat-new-task";
+
+    const { rerender } = render(
+      <ProjectsView pendingAction="new-task" navigationToken={1} />
+    );
+
+    const p1 = makeProject({ id: "proj-a", name: "Dự án A", createdAt: 100 });
+    const p2 = makeProject({ id: "proj-b", name: "Dự án B", createdAt: 200 });
+
+    act(() => {
+      firestoreHandlers.projectsNext?.(makeSnap([p1, p2]));
+      firestoreHandlers.tasksNext?.(makeSnap([]));
+      firestoreHandlers.resourcesNext?.(makeSnap([]));
+    });
+
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
+
+    // Close modal, switch project, and trigger "new-task" again
+    fireEvent.click(screen.getByRole("button", { name: "Đóng hộp thoại" }));
+    expect(
+      screen.queryByRole("dialog", { name: /Thêm việc mới/i })
+    ).toBeNull();
+
+    const selector = screen.getByLabelText("Chọn dự án") as HTMLSelectElement;
+    fireEvent.change(selector, { target: { value: "proj-b" } });
+    expect(selector.value).toBe("proj-b");
+
+    rerender(<ProjectsView pendingAction="new-task" navigationToken={2} />);
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
   });
 
   it("opens creation modals immediately on fresh mount in Demo Mode for pendingAction new-task and new-resource, and wires tabpanel accessibility", () => {

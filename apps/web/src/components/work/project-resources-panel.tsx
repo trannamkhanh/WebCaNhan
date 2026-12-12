@@ -62,10 +62,13 @@ const KIND_LABELS: Record<ProjectResourceKind, string> = {
 };
 
 const BANNED_ERROR_TERMS =
-  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch)\b/i;
+  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch|missing|insufficient|permissions?|invalid|quota|aborted|deadline-exceeded|unauthorized|forbidden|setdoc|writebatch)\b/i;
 
 function getFriendlyActionError(err: unknown, fallback: string): string {
   if (err instanceof Error) {
+    if (err.name === "FirebaseError" || "code" in err) {
+      return fallback;
+    }
     const msg = err.message.trim();
     if (msg && !BANNED_ERROR_TERMS.test(msg)) {
       return msg;
@@ -570,6 +573,7 @@ export function ProjectResourcesPanel({
   const prevProjectIdRef = useRef(project.id);
   const copyTimerRef = useRef<number | null>(null);
   const itemCopyTimerRef = useRef<number | null>(null);
+  const scrolledHighlightRef = useRef<string | null>(null);
   const cardRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   const clearCopyTimers = useCallback(() => {
@@ -596,6 +600,7 @@ export function ProjectResourcesPanel({
       return;
     }
     prevProjectIdRef.current = project.id;
+    scrolledHighlightRef.current = null;
     clearCopyTimers();
     setModalOpen(false);
     setEditingResource(null);
@@ -608,11 +613,11 @@ export function ProjectResourcesPanel({
   }, [clearCopyTimers, project.id]);
 
   useEffect(() => {
-    if (
-      typeof autoOpenCreateToken === "number" &&
-      autoOpenCreateToken > 0 &&
-      autoOpenCreateToken !== lastAutoOpenTokenRef.current
-    ) {
+    if (!autoOpenCreateToken || autoOpenCreateToken <= 0) {
+      lastAutoOpenTokenRef.current = 0;
+      return;
+    }
+    if (autoOpenCreateToken !== lastAutoOpenTokenRef.current) {
       lastAutoOpenTokenRef.current = autoOpenCreateToken;
       setEditingResource(null);
       setPanelError(null);
@@ -621,15 +626,12 @@ export function ProjectResourcesPanel({
   }, [autoOpenCreateToken]);
 
   useEffect(() => {
+    scrolledHighlightRef.current = null;
     if (!highlightResourceId) {
       return;
     }
     setKindFilter("all");
     setSearchQuery("");
-    const targetEl = cardRefs.current.get(highlightResourceId);
-    if (targetEl && typeof targetEl.scrollIntoView === "function") {
-      targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
   }, [highlightResourceId]);
 
   const countsByKind = useMemo(() => {
@@ -668,6 +670,22 @@ export function ProjectResourcesPanel({
       return haystack.includes(query);
     });
   }, [kindFilter, resources, searchQuery]);
+
+  useEffect(() => {
+    if (
+      !highlightResourceId ||
+      scrolledHighlightRef.current === highlightResourceId
+    ) {
+      return;
+    }
+    const targetEl = cardRefs.current.get(highlightResourceId);
+    if (targetEl) {
+      scrolledHighlightRef.current = highlightResourceId;
+      if (typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    }
+  }, [filteredResources, highlightResourceId]);
 
   const markResourceBusy = useCallback((resourceId: string, busy: boolean) => {
     setBusyResourceIds((prev) => {
@@ -864,12 +882,13 @@ export function ProjectResourcesPanel({
 
   const handleDeleteCard = useCallback(
     async (resource: ProjectResourceDoc) => {
+      const targetProjectId = project.id;
       setPanelError(null);
       markResourceBusy(resource.id, true);
       try {
         await onDeleteResource(resource);
       } catch (err) {
-        if (mountedRef.current) {
+        if (mountedRef.current && prevProjectIdRef.current === targetProjectId) {
           setPanelError(
             getFriendlyActionError(
               err,
@@ -883,7 +902,7 @@ export function ProjectResourcesPanel({
         }
       }
     },
-    [markResourceBusy, onDeleteResource]
+    [markResourceBusy, onDeleteResource, project.id]
   );
 
   return (
@@ -1084,7 +1103,7 @@ export function ProjectResourcesPanel({
               setKindFilter("all");
               setSearchQuery("");
             }}
-            className="ui-btn-outline mt-3.5 h-9 px-3.5 text-xs"
+            className="ui-btn-outline mt-3.5 h-10 px-3.5 text-xs sm:h-9"
           >
             Xóa bộ lọc
           </button>
@@ -1135,7 +1154,7 @@ export function ProjectResourcesPanel({
                   <h3 className="text-sm font-medium leading-snug text-[var(--text)]">
                     {safeUrl ? (
                       <a
-                        href={resource.url}
+                        href={safeUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-baseline gap-1.5 hover:underline focus-visible:underline"
@@ -1188,7 +1207,7 @@ export function ProjectResourcesPanel({
                     disabled={isBusy}
                     onClick={() => void handleCopySingleItem(resource)}
                     aria-label={`Chép IEEE cho ${resource.title}`}
-                    className="ui-btn-outline h-8 px-2.5 text-xs sm:h-7"
+                    className="ui-btn-outline h-9 px-2.5 text-xs sm:h-7"
                   >
                     {isItemCopied ? (
                       <Check className="h-3 w-3" strokeWidth={1.7} />
@@ -1205,7 +1224,7 @@ export function ProjectResourcesPanel({
                       onClick={() => handleOpenEditModal(resource)}
                       aria-label={`Chỉnh sửa ${resource.title}`}
                       title="Chỉnh sửa tài liệu"
-                      className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                      className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                     >
                       <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
                     </button>
@@ -1216,7 +1235,7 @@ export function ProjectResourcesPanel({
                       onClick={() => void handleDeleteCard(resource)}
                       aria-label={`Xóa ${resource.title}`}
                       title="Xóa tài liệu"
-                      className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                      className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                     >
                       <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                     </button>

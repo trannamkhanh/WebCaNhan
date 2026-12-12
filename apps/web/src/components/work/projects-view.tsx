@@ -93,10 +93,13 @@ const VALID_RESOURCE_KINDS = new Set<ProjectResourceKind>([
 ]);
 
 const BANNED_ERROR_TERMS =
-  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch)\b/i;
+  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch|missing|insufficient|permissions?|invalid|quota|aborted|deadline-exceeded|unauthorized|forbidden|setdoc|writebatch)\b/i;
 
 function getFriendlyProjectError(err: unknown, fallback: string): string {
   if (err instanceof Error) {
+    if (err.name === "FirebaseError" || "code" in err) {
+      return fallback;
+    }
     const msg = err.message.trim();
     if (msg && !BANNED_ERROR_TERMS.test(msg)) {
       return msg;
@@ -880,6 +883,7 @@ export function ProjectsView({
   const usedInitialDemoSeedRef = useRef(Boolean(initialDemoSeed));
   const onOpenTaskCountRef = useRef(onOpenTaskCountChange);
   const handledNavTokenRef = useRef(0);
+  const autoOpenSeqRef = useRef(0);
   const pendingNavRef = useRef<{
     projectId: string | null;
     pendingAction: "new-task" | "new-resource" | null;
@@ -1115,11 +1119,11 @@ export function ProjectsView({
     if (pending.pendingAction === "new-task") {
       pending.pendingAction = null;
       setActiveSubTab("kanban");
-      setAutoOpenCreateTaskToken((prev) => prev + 1);
+      setAutoOpenCreateTaskToken(++autoOpenSeqRef.current);
     } else if (pending.pendingAction === "new-resource") {
       pending.pendingAction = null;
       setActiveSubTab("resources");
-      setAutoOpenCreateResourceToken((prev) => prev + 1);
+      setAutoOpenCreateResourceToken(++autoOpenSeqRef.current);
     }
 
     if (!pending.projectId && !pending.pendingAction) {

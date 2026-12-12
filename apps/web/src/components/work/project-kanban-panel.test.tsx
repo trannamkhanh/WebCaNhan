@@ -321,7 +321,7 @@ describe("ProjectKanbanPanel", () => {
     expect(editedPrevLinked).toBe("proj_task-progress-overdue");
     expect(editedTask.syncToCalendar).toBe(false);
 
-    // autoOpenCreateToken increment opens modal, Escape closes it
+    // autoOpenCreateToken increment opens modal, Escape closes it, 0->1 reset re-opens it
     rerender(
       <ProjectKanbanPanel
         project={sampleProject}
@@ -336,6 +336,31 @@ describe("ProjectKanbanPanel", () => {
     expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    rerender(
+      <ProjectKanbanPanel
+        project={sampleProject}
+        tasks={tasks}
+        onSaveTask={onSaveTask}
+        onMoveTask={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onSeedTemplate={vi.fn()}
+        autoOpenCreateToken={0}
+      />
+    );
+    rerender(
+      <ProjectKanbanPanel
+        project={sampleProject}
+        tasks={tasks}
+        onSaveTask={onSaveTask}
+        onMoveTask={vi.fn()}
+        onDeleteTask={vi.fn()}
+        onSeedTemplate={vi.fn()}
+        autoOpenCreateToken={1}
+      />
+    );
+    expect(screen.getByRole("dialog", { name: /Thêm việc mới/i })).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
   });
 
   it("supports 1-tap column move controls, drag-and-drop, delete, and surfaces async mutation errors", async () => {
@@ -406,5 +431,70 @@ describe("ProjectKanbanPanel", () => {
       );
     });
     expect(onDeleteTask).toHaveBeenCalledWith(tasks[0]);
+
+    // Masks Firebase SDK English permission error to Vietnamese fallback
+    onMoveTask.mockRejectedValueOnce(
+      new Error("Missing or insufficient permissions.")
+    );
+    await act(async () => {
+      fireEvent.click(nextBtn);
+    });
+    const sdkAlert = screen.getByRole("alert");
+    expect(sdkAlert.textContent).not.toMatch(
+      /Missing or insufficient permissions/i
+    );
+    expect(sdkAlert.textContent).toContain("Không thể chuyển cột công việc");
+  });
+
+  it("scrolls async-hydrated highlighted task once when mounted without re-scrolling on edits", () => {
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      const tasks = makeTasks();
+      const { rerender } = render(
+        <ProjectKanbanPanel
+          project={sampleProject}
+          tasks={[]}
+          onSaveTask={vi.fn()}
+          onMoveTask={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onSeedTemplate={vi.fn()}
+          highlightTaskId="task-review"
+        />
+      );
+      expect(scrollIntoViewMock).not.toHaveBeenCalled();
+
+      rerender(
+        <ProjectKanbanPanel
+          project={sampleProject}
+          tasks={tasks}
+          onSaveTask={vi.fn()}
+          onMoveTask={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onSeedTemplate={vi.fn()}
+          highlightTaskId="task-review"
+        />
+      );
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+
+      rerender(
+        <ProjectKanbanPanel
+          project={sampleProject}
+          tasks={tasks.map((t) =>
+            t.id === "task-review" ? { ...t, title: "Updated title" } : t
+          )}
+          onSaveTask={vi.fn()}
+          onMoveTask={vi.fn()}
+          onDeleteTask={vi.fn()}
+          onSeedTemplate={vi.fn()}
+          highlightTaskId="task-review"
+        />
+      );
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });

@@ -534,7 +534,7 @@ export function parseResourceTags(raw: string): string[] {
 
 function normalizeCitationTitle(rawTitle: string): string {
   const trimmed = rawTitle.trim().replace(/\.+$/, "");
-  return trimmed || "Untitled resource";
+  return trimmed || "Tài liệu chưa đặt tên";
 }
 
 /**

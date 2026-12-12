@@ -70,10 +70,13 @@ const PRIORITY_BADGE_CLASSES: Record<ProjectTaskPriority, string> = {
 };
 
 const BANNED_ERROR_TERMS =
-  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch)\b/i;
+  /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch|missing|insufficient|permissions?|invalid|quota|aborted|deadline-exceeded|unauthorized|forbidden|setdoc|writebatch)\b/i;
 
 function getFriendlyActionError(err: unknown, fallback: string): string {
   if (err instanceof Error) {
+    if (err.name === "FirebaseError" || "code" in err) {
+      return fallback;
+    }
     const msg = err.message.trim();
     if (msg && !BANNED_ERROR_TERMS.test(msg)) {
       return msg;
@@ -651,6 +654,7 @@ export function ProjectKanbanPanel({
   const draggingTaskIdRef = useRef<string | null>(null);
   const lastAutoOpenTokenRef = useRef(0);
   const prevProjectIdRef = useRef(project.id);
+  const scrolledHighlightRef = useRef<string | null>(null);
   const taskCardRefs = useRef<Map<string, HTMLElement>>(new Map());
 
   useEffect(() => {
@@ -665,17 +669,18 @@ export function ProjectKanbanPanel({
       return;
     }
     prevProjectIdRef.current = project.id;
+    scrolledHighlightRef.current = null;
     setModalOpen(false);
     setEditingTask(null);
     setBoardError(null);
   }, [project.id]);
 
   useEffect(() => {
-    if (
-      typeof autoOpenCreateToken === "number" &&
-      autoOpenCreateToken > 0 &&
-      autoOpenCreateToken !== lastAutoOpenTokenRef.current
-    ) {
+    if (!autoOpenCreateToken || autoOpenCreateToken <= 0) {
+      lastAutoOpenTokenRef.current = 0;
+      return;
+    }
+    if (autoOpenCreateToken !== lastAutoOpenTokenRef.current) {
       lastAutoOpenTokenRef.current = autoOpenCreateToken;
       setEditingTask(null);
       setBoardError(null);
@@ -684,15 +689,25 @@ export function ProjectKanbanPanel({
   }, [autoOpenCreateToken]);
 
   useEffect(() => {
+    scrolledHighlightRef.current = null;
     if (!highlightTaskId) {
       return;
     }
     setMobileColumnFilter("all");
-    const targetEl = taskCardRefs.current.get(highlightTaskId);
-    if (targetEl && typeof targetEl.scrollIntoView === "function") {
-      targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
-    }
   }, [highlightTaskId]);
+
+  useEffect(() => {
+    if (!highlightTaskId || scrolledHighlightRef.current === highlightTaskId) {
+      return;
+    }
+    const targetEl = taskCardRefs.current.get(highlightTaskId);
+    if (targetEl) {
+      scrolledHighlightRef.current = highlightTaskId;
+      if (typeof targetEl.scrollIntoView === "function") {
+        targetEl.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }
+    }
+  }, [highlightTaskId, tasks]);
 
   const tasksByColumn = useMemo(() => {
     const grouped: Record<ProjectTaskColumn, ProjectTaskDoc[]> = {
@@ -845,12 +860,13 @@ export function ProjectKanbanPanel({
       if (task.column === nextColumn) {
         return;
       }
+      const targetProjectId = project.id;
       setBoardError(null);
       markTaskBusy(task.id, true);
       try {
         await onMoveTask(task, nextColumn);
       } catch (err) {
-        if (mountedRef.current) {
+        if (mountedRef.current && prevProjectIdRef.current === targetProjectId) {
           setBoardError(
             getFriendlyActionError(
               err,
@@ -864,17 +880,18 @@ export function ProjectKanbanPanel({
         }
       }
     },
-    [markTaskBusy, onMoveTask]
+    [markTaskBusy, onMoveTask, project.id]
   );
 
   const handleDeleteTask = useCallback(
     async (task: ProjectTaskDoc) => {
+      const targetProjectId = project.id;
       setBoardError(null);
       markTaskBusy(task.id, true);
       try {
         await onDeleteTask(task);
       } catch (err) {
-        if (mountedRef.current) {
+        if (mountedRef.current && prevProjectIdRef.current === targetProjectId) {
           setBoardError(
             getFriendlyActionError(
               err,
@@ -888,19 +905,20 @@ export function ProjectKanbanPanel({
         }
       }
     },
-    [markTaskBusy, onDeleteTask]
+    [markTaskBusy, onDeleteTask, project.id]
   );
 
   const handleSeedTemplate = useCallback(async () => {
     if (seedingTemplate) {
       return;
     }
+    const targetProjectId = project.id;
     setBoardError(null);
     setSeedingTemplate(true);
     try {
       await onSeedTemplate();
     } catch (err) {
-      if (mountedRef.current) {
+      if (mountedRef.current && prevProjectIdRef.current === targetProjectId) {
         setBoardError(
           getFriendlyActionError(
             err,
@@ -913,7 +931,7 @@ export function ProjectKanbanPanel({
         setSeedingTemplate(false);
       }
     }
-  }, [onSeedTemplate, seedingTemplate]);
+  }, [onSeedTemplate, project.id, seedingTemplate]);
 
   const todayStartMs = getLocalDayStartMs(Date.now());
 
@@ -1066,8 +1084,11 @@ export function ProjectKanbanPanel({
                   setDragOverColumn(col.id);
                 }
               }}
-              onDragLeave={() => {
-                if (dragOverColumn === col.id) {
+              onDragLeave={(event) => {
+                if (
+                  dragOverColumn === col.id &&
+                  !event.currentTarget.contains(event.relatedTarget as Node | null)
+                ) {
                   setDragOverColumn(null);
                 }
               }}
@@ -1225,7 +1246,7 @@ export function ProjectKanbanPanel({
                                 e.target.value as ProjectTaskColumn
                               )
                             }
-                            className="ui-input h-8 min-w-0 flex-1 px-2 text-xs sm:h-7"
+                            className="ui-input h-10 min-w-0 flex-1 px-2 text-xs sm:h-7"
                           >
                             {PROJECT_COLUMNS.map((opt) => (
                               <option key={opt.id} value={opt.id}>
@@ -1253,7 +1274,7 @@ export function ProjectKanbanPanel({
                                   ? `Đưa về ${prevColMeta.label}`
                                   : undefined
                               }
-                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                              className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                             >
                               <ChevronLeft
                                 className="h-3.5 w-3.5"
@@ -1279,7 +1300,7 @@ export function ProjectKanbanPanel({
                                   ? `Chuyển sang ${nextColMeta.label}`
                                   : undefined
                               }
-                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                              className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                             >
                               <ChevronRight
                                 className="h-3.5 w-3.5"
@@ -1293,7 +1314,7 @@ export function ProjectKanbanPanel({
                               onClick={() => handleOpenEditModal(task)}
                               aria-label={`Chỉnh sửa ${task.title}`}
                               title="Chỉnh sửa công việc"
-                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                              className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                             >
                               <Pencil
                                 className="h-3.5 w-3.5"
@@ -1307,7 +1328,7 @@ export function ProjectKanbanPanel({
                               onClick={() => void handleDeleteTask(task)}
                               aria-label={`Xóa ${task.title}`}
                               title="Xóa công việc"
-                              className="ui-btn-ghost h-8 w-8 p-0 sm:h-7 sm:w-7"
+                              className="ui-btn-ghost h-9 w-9 p-0 sm:h-7 sm:w-7"
                             >
                               <Trash2
                                 className="h-3.5 w-3.5"

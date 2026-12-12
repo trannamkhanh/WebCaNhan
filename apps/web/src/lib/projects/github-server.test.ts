@@ -522,4 +522,69 @@ describe("handleGitHubProjectRequest", () => {
     expect(body502.error).not.toContain("ghp_SECRET_XYZ");
     expect(body502.error).not.toMatch(BANNED_JARGON_REGEX);
   });
+
+  it("preserves 504 UPSTREAM_TIMEOUT on slow body read, uses validated fallbackFullName for fallbackUrl, and cancels unread bodies on early error", async () => {
+    // 1. Slow res.json() rejecting with TimeoutError preserves 504 UPSTREAM_TIMEOUT
+    const slowBodyFetch = makeDefaultUpstreamFetch({
+      repo: () =>
+        ({
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => {
+            const err = new Error("body read timed out");
+            err.name = "TimeoutError";
+            throw err;
+          },
+        }) as unknown as Response,
+    });
+    await expect(
+      fetchGitHubRepoSnapshot("owner/repo", { fetchImpl: slowBodyFetch })
+    ).rejects.toMatchObject({
+      status: 504,
+      code: "UPSTREAM_TIMEOUT",
+    });
+
+    const timeoutRes = await handleGitHubProjectRequest(
+      new Request("http://localhost/api/projects/github?repo=owner/repo"),
+      { verifyRequest: allowUser, fetchImpl: slowBodyFetch }
+    );
+    expect(timeoutRes.status).toBe(504);
+    expect(await timeoutRes.json()).toMatchObject({ code: "UPSTREAM_TIMEOUT" });
+
+    // 2. normalizeRepoMeta uses validated fallbackFullName when raw.html_url is unsafe
+    const unsafeHtmlUrlFetch = makeDefaultUpstreamFetch({
+      repo: () =>
+        makeJsonResponse({
+          full_name: "evil/../../escape",
+          html_url: "https://evil.com/phish",
+        }),
+    });
+    const snap = await fetchGitHubRepoSnapshot("trannamkhanh/WebCaNhan", {
+      fetchImpl: unsafeHtmlUrlFetch,
+    });
+    expect(snap.repo.htmlUrl).toBe("https://github.com/trannamkhanh/WebCaNhan");
+
+    // 3. Early upstream error cancels unread response bodies
+    const cancelSpies = [vi.fn(async () => {}), vi.fn(async () => {}), vi.fn(async () => {}), vi.fn(async () => {})];
+    let idx = 0;
+    const cancelFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const cancel = cancelSpies[idx++]!;
+      const status = url.endsWith("/repos/owner/repo") ? 404 : 200;
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        headers: new Headers(),
+        body: { cancel },
+        json: async () => ({}),
+      } as unknown as Response;
+    });
+    await expect(
+      fetchGitHubRepoSnapshot("owner/repo", { fetchImpl: cancelFetch })
+    ).rejects.toMatchObject({ status: 404, code: "REPO_NOT_FOUND" });
+    for (const spy of cancelSpies) {
+      expect(spy).toHaveBeenCalledTimes(1);
+    }
+  });
 });

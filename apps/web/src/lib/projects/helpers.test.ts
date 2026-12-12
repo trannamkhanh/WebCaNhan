@@ -394,6 +394,18 @@ describe("formatCitations", () => {
     );
     expect(out).not.toContain("undefined");
     expect(out).not.toContain("()");
+
+    const untitledResource: ProjectResourceDoc = {
+      ...minimalResource,
+      id: "r-untitled",
+      title: "   ...  ",
+    };
+    expect(formatCitations([untitledResource], "ieee")).toContain(
+      '"Tài liệu chưa đặt tên."'
+    );
+    expect(formatCitations([untitledResource], "apa")).toContain(
+      "Tài liệu chưa đặt tên (n.d.)."
+    );
   });
 });
 

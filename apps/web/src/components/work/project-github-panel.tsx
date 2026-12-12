@@ -364,10 +364,13 @@ export function ProjectGitHubPanel({
     setRepoInput(parsed.fullName);
 
     const targetProjectId = project.id;
-    skipNextPropLoadRef.current = {
-      projectId: targetProjectId,
-      repo: parsed.fullName,
-    };
+    skipNextPropLoadRef.current =
+      parsed.fullName !== savedRepo
+        ? {
+            projectId: targetProjectId,
+            repo: parsed.fullName,
+          }
+        : null;
 
     setSavingRepo(true);
     try {

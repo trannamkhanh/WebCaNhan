@@ -169,10 +169,23 @@ function mapNonOkResponseError(res: Response): GitHubServiceError {
   );
 }
 
+function cancelResponseBodies(responses: readonly Response[]): void {
+  for (const res of responses) {
+    try {
+      void Promise.resolve(res.body?.cancel?.()).catch(() => {});
+    } catch {
+      // Best-effort cancellation of unread streams.
+    }
+  }
+}
+
 async function readJsonSafely(res: Response): Promise<unknown> {
   try {
     return await res.json();
-  } catch {
+  } catch (err) {
+    if (isTimeoutOrAbortError(err)) {
+      throw err;
+    }
     throw new GitHubServiceError(
       "Phản hồi từ GitHub không hợp lệ. Vui lòng thử lại sau.",
       502,
@@ -194,7 +207,7 @@ function normalizeRepoMeta(
   }
 
   const fullName = clampString(raw.full_name, 160) || fallbackFullName;
-  const fallbackUrl = `https://github.com/${fullName}`;
+  const fallbackUrl = `https://github.com/${fallbackFullName}`;
 
   return {
     fullName,
@@ -446,6 +459,7 @@ export async function fetchGitHubRepoSnapshot(
 
   const responses = [repoRes, pullsRes, issuesRes, commitsRes];
   if (responses.some(isRateLimitedResponse)) {
+    cancelResponseBodies(responses);
     throw new GitHubServiceError(
       "GitHub đang tạm giới hạn lượt truy vấn. Vui lòng đợi một lát rồi thử lại.",
       429,
@@ -454,26 +468,51 @@ export async function fetchGitHubRepoSnapshot(
   }
 
   if (!repoRes.ok) {
+    cancelResponseBodies(responses);
     throw mapNonOkResponseError(repoRes);
   }
   if (!pullsRes.ok) {
+    cancelResponseBodies(responses);
     throw mapNonOkResponseError(pullsRes);
   }
   if (!issuesRes.ok) {
+    cancelResponseBodies(responses);
     throw mapNonOkResponseError(issuesRes);
   }
 
   const commitsEmpty = commitsRes.status === 409;
   if (!commitsEmpty && !commitsRes.ok) {
+    cancelResponseBodies(responses);
     throw mapNonOkResponseError(commitsRes);
   }
+  if (commitsEmpty) {
+    cancelResponseBodies([commitsRes]);
+  }
 
-  const [repoRaw, pullsRaw, issuesRaw, commitsRaw] = await Promise.all([
-    readJsonSafely(repoRes),
-    readJsonSafely(pullsRes),
-    readJsonSafely(issuesRes),
-    commitsEmpty ? Promise.resolve([]) : readJsonSafely(commitsRes),
-  ]);
+  let repoRaw: unknown;
+  let pullsRaw: unknown;
+  let issuesRaw: unknown;
+  let commitsRaw: unknown;
+  try {
+    [repoRaw, pullsRaw, issuesRaw, commitsRaw] = await Promise.all([
+      readJsonSafely(repoRes),
+      readJsonSafely(pullsRes),
+      readJsonSafely(issuesRes),
+      commitsEmpty ? Promise.resolve([]) : readJsonSafely(commitsRes),
+    ]);
+  } catch (err) {
+    if (err instanceof GitHubServiceError) {
+      throw err;
+    }
+    if (isTimeoutOrAbortError(err)) {
+      throw new GitHubServiceError(
+        "Kết nối tới GitHub quá thời gian phản hồi. Vui lòng thử lại sau.",
+        504,
+        "UPSTREAM_TIMEOUT"
+      );
+    }
+    throw err;
+  }
 
   const repo = normalizeRepoMeta(repoRaw, parsed.fullName);
   const pulls = normalizePulls(pullsRaw, repo.fullName);

@@ -473,7 +473,7 @@ describe("ProjectResourcesPanel", () => {
     expect(onDeleteResource).toHaveBeenCalledTimes(3);
     expect(onDeleteResource.mock.calls[2][0].id).toBe("res-docs-2");
 
-    // autoOpenCreateToken opens modal & Escape closes
+    // autoOpenCreateToken opens modal, Escape closes, 0->1 reset re-opens
     rerender(
       <ProjectResourcesPanel
         project={sampleProject}
@@ -488,5 +488,102 @@ describe("ProjectResourcesPanel", () => {
     ).toBeTruthy();
     fireEvent.keyDown(window, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+
+    rerender(
+      <ProjectResourcesPanel
+        project={sampleProject}
+        resources={resources}
+        onSaveResource={onSaveResource}
+        onDeleteResource={onDeleteResource}
+        autoOpenCreateToken={0}
+      />
+    );
+    rerender(
+      <ProjectResourcesPanel
+        project={sampleProject}
+        resources={resources}
+        onSaveResource={onSaveResource}
+        onDeleteResource={onDeleteResource}
+        autoOpenCreateToken={1}
+      />
+    );
+    expect(
+      screen.getByRole("dialog", { name: /Lưu tài liệu mới/i })
+    ).toBeTruthy();
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    // Masks Firebase SDK English permission error on card delete
+    onDeleteResource.mockRejectedValueOnce(
+      new Error("Missing or insufficient permissions.")
+    );
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getByTestId("resource-card-res-paper-1")).getByRole(
+          "button",
+          { name: /Xóa/i }
+        )
+      );
+    });
+    const sdkAlert = screen.getByRole("alert");
+    expect(sdkAlert.textContent).not.toMatch(
+      /Missing or insufficient permissions/i
+    );
+    expect(sdkAlert.textContent).toContain("Không thể xóa tài liệu");
+  });
+
+  it("scrolls previously filtered-out or async-hydrated highlighted resource once mounted", () => {
+    const scrollIntoViewMock = vi.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    HTMLElement.prototype.scrollIntoView = scrollIntoViewMock;
+
+    try {
+      const resources = makeResources();
+      const { rerender } = render(
+        <ProjectResourcesPanel
+          project={sampleProject}
+          resources={resources}
+          onSaveResource={vi.fn()}
+          onDeleteResource={vi.fn()}
+        />
+      );
+
+      // Filter to paper only so res-docs-2 is hidden
+      const filterGroup = screen.getByRole("group", {
+        name: /Lọc theo loại tài liệu/i,
+      });
+      fireEvent.click(
+        within(filterGroup).getByRole("button", { name: /Bài báo/i })
+      );
+      expect(screen.queryByTestId("resource-card-res-docs-2")).toBeNull();
+
+      // Highlight res-docs-2 -> resets filter, mounts card, scrolls once
+      rerender(
+        <ProjectResourcesPanel
+          project={sampleProject}
+          resources={resources}
+          onSaveResource={vi.fn()}
+          onDeleteResource={vi.fn()}
+          highlightResourceId="res-docs-2"
+        />
+      );
+      expect(screen.getByTestId("resource-card-res-docs-2")).toBeTruthy();
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+
+      // Editing resources does not re-scroll
+      rerender(
+        <ProjectResourcesPanel
+          project={sampleProject}
+          resources={resources.map((r) =>
+            r.id === "res-docs-2" ? { ...r, title: "Edited Guide" } : r
+          )}
+          onSaveResource={vi.fn()}
+          onDeleteResource={vi.fn()}
+          highlightResourceId="res-docs-2"
+        />
+      );
+      expect(scrollIntoViewMock).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+    }
   });
 });
