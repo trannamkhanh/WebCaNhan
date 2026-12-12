@@ -1,4 +1,10 @@
-export type CommandGroup = "nav" | "action" | "note" | "event" | "vocab";
+export type CommandGroup =
+  | "nav"
+  | "action"
+  | "project"
+  | "note"
+  | "event"
+  | "vocab";
 
 export interface CommandSearchItem {
   id: string;
@@ -8,14 +14,22 @@ export interface CommandSearchItem {
   keywords: string;
 }
 
-const GROUP_ORDER: CommandGroup[] = ["nav", "action", "note", "event", "vocab"];
+const GROUP_ORDER: CommandGroup[] = [
+  "nav",
+  "action",
+  "project",
+  "note",
+  "event",
+  "vocab",
+];
 
 const GROUP_INDEX: Record<CommandGroup, number> = {
   nav: 0,
   action: 1,
-  note: 2,
-  event: 3,
-  vocab: 4,
+  project: 2,
+  note: 3,
+  event: 4,
+  vocab: 5,
 };
 
 /**

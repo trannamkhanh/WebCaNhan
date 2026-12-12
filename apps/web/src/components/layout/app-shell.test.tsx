@@ -241,6 +241,7 @@ describe("AppShell mobile navigation and More sheet", () => {
 
   it("marks Thêm tab as active when activeView is a secondary utility view", () => {
     const secondaryViews: Array<{ id: NavViewId; label: string }> = [
+      { id: "work-projects", label: "Dự án" },
       { id: "work-weather", label: "Thời tiết" },
       { id: "work-webcam", label: "Webcam" },
       { id: "work-converter", label: "Chuyển đổi file" },
@@ -398,6 +399,51 @@ describe("AppShell mobile navigation and More sheet", () => {
       within(sheet).queryByRole("button", {
         name: /Cài lên màn hình chính/i,
       })
+    ).toBeNull();
+  });
+
+  it("renders Dự án in desktop sidebar and first inside Thêm sheet with live open-task badge while keeping mobile bottom bar at 5 tabs", () => {
+    const { props } = renderAppShell({
+      activeView: "work-notes",
+      projectOpenTaskCount: 4,
+    });
+
+    // Mobile bottom bar strictly 5 tabs
+    const mobileNav = screen.getByRole("navigation", {
+      name: "Điều hướng nhanh trên điện thoại",
+    });
+    expect(within(mobileNav).getAllByRole("button")).toHaveLength(5);
+
+    // Desktop sidebar renders Dự án with badge 4 right after Ghi chú & Lịch
+    const desktopNav = screen.getByRole("navigation", {
+      name: "Điều hướng chính",
+    });
+    const desktopButtons = within(desktopNav)
+      .getAllByRole("button")
+      .map((btn) => btn.textContent ?? "");
+    const notesIdx = desktopButtons.findIndex((t) => t.includes("Ghi chú & Lịch"));
+    const projectsIdx = desktopButtons.findIndex((t) => t.includes("Dự án"));
+    expect(notesIdx).toBeGreaterThanOrEqual(0);
+    expect(projectsIdx).toBe(notesIdx + 1);
+
+    const desktopProjectBtn = within(desktopNav).getByRole("button", {
+      name: /Dự án/i,
+    });
+    expect(desktopProjectBtn.textContent).toContain("4");
+
+    // Mobile "Thêm" sheet renders Dự án FIRST under Tiện ích khác with live badge 4
+    fireEvent.click(within(mobileNav).getByRole("button", { name: /Thêm/i }));
+    const sheet = screen.getByRole("dialog", { name: "Tiện ích và tài khoản" });
+    const secondaryHeading = within(sheet).getByText("Tiện ích khác");
+    const secondaryContainer = secondaryHeading.parentElement!;
+    const secondaryButtons = within(secondaryContainer).getAllByRole("button");
+    expect(secondaryButtons[0].textContent).toContain("Dự án");
+    expect(secondaryButtons[0].textContent).toContain("4");
+
+    fireEvent.click(secondaryButtons[0]);
+    expect(props.onNavigate).toHaveBeenCalledWith("work-projects");
+    expect(
+      screen.queryByRole("dialog", { name: "Tiện ích và tài khoản" })
     ).toBeNull();
   });
 });

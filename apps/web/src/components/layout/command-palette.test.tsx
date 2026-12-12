@@ -84,6 +84,10 @@ function makeCallbacks() {
     onTogglePomodoro: vi.fn(),
     onToggleTheme: vi.fn(),
     onSelectVocab: vi.fn(),
+    onSelectProjectTask: vi.fn(),
+    onSelectProjectResource: vi.fn(),
+    onCreateProjectTask: vi.fn(),
+    onCreateProjectResource: vi.fn(),
   };
 }
 
@@ -213,7 +217,7 @@ describe("CommandPalette", () => {
     expect(callbacks.onNavigate).toHaveBeenCalledWith("work-weather");
   });
 
-  it("lazily fetches notes(100), events(100), customVocab(200) via getDocs ONLY on open and discards stale fetches", async () => {
+  it("lazily fetches notes(100), events(100), customVocab(200), projectTasks(100), and projectResources(100) via getDocs ONLY on open and discards stale fetches", async () => {
     authState.isDemoMode = false;
     authState.uid = "user-cmd-1";
 
@@ -258,6 +262,25 @@ describe("CommandPalette", () => {
           ],
         });
       }
+      if (q.path.endsWith("/projectTasks")) {
+        return Promise.resolve({
+          docs: [
+            {
+              id: "live-pt-1",
+              data: () => ({
+                projectId: "proj-live-1",
+                title: "Triển khai thanh toán",
+                description: "Kiểm thử tích hợp",
+                column: "in_progress",
+                stage: "MVP",
+              }),
+            },
+          ],
+        });
+      }
+      if (q.path.endsWith("/projectResources")) {
+        return Promise.reject(new Error("permission-denied"));
+      }
       return Promise.resolve({
         docs: [
           {
@@ -282,13 +305,15 @@ describe("CommandPalette", () => {
 
     // Open #1 (notes hangs) -> close rapidly -> Open #2
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
-    expect(firestoreMocks.getDocs).toHaveBeenCalledTimes(3);
+    expect(firestoreMocks.getDocs).toHaveBeenCalledTimes(5);
     expect(
       firestoreMocks.getDocs.mock.calls.map(([q]) => [q.path, q.limitCount])
     ).toEqual([
       ["users/user-cmd-1/notes", 100],
       ["users/user-cmd-1/events", 100],
       ["users/user-cmd-1/customVocab", 200],
+      ["users/user-cmd-1/projectTasks", 100],
+      ["users/user-cmd-1/projectResources", 100],
     ]);
 
     // Close and reopen #2
@@ -337,6 +362,22 @@ describe("CommandPalette", () => {
       within(dialog).getByRole("option", { name: /onboarding/i })
     );
     expect(callbacks.onSelectVocab).toHaveBeenCalledWith("custom", "onboarding");
+
+    // Partial failure on projectResources shows warning without breaking live projectTasks
+    await act(async () => {
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    });
+    const dialog2 = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    expect(within(dialog2).getByRole("alert")).toBeTruthy();
+    const inputLiveTask = within(dialog2).getByRole("combobox");
+    fireEvent.change(inputLiveTask, { target: { value: "thanh toan" } });
+    fireEvent.click(
+      within(dialog2).getByRole("option", { name: /Triển khai thanh toán/i })
+    );
+    expect(callbacks.onSelectProjectTask).toHaveBeenCalledWith(
+      "proj-live-1",
+      "live-pt-1"
+    );
     expect(firestoreMocks.onSnapshot).not.toHaveBeenCalled();
   });
 
@@ -430,5 +471,76 @@ describe("CommandPalette", () => {
     fireEvent.change(input, { target: { value: "tóm tắt" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(callbacks.onNavigate).toHaveBeenCalledWith("work-converter");
+  });
+
+  it("matches Dự án nav keywords, quick project actions, demo project tasks, and demo project resources", () => {
+    const callbacks = makeCallbacks();
+    render(<Harness callbacks={callbacks} />);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input = within(dialog).getByRole("combobox");
+
+    for (const kw of ["du an", "kanban", "github"]) {
+      fireEvent.change(input, { target: { value: kw } });
+      expect(
+        within(dialog).getByRole("option", { name: /^Dự án/i })
+      ).toBeTruthy();
+    }
+
+    fireEvent.change(input, { target: { value: "du an" } });
+    fireEvent.click(within(dialog).getByRole("option", { name: /^Dự án/i }));
+    expect(callbacks.onNavigate).toHaveBeenCalledWith("work-projects");
+
+    // Demo project task
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputTask = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputTask, { target: { value: "Chốt đề tài" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án HK2/i })
+    );
+    expect(callbacks.onSelectProjectTask).toHaveBeenCalledWith(
+      "demo-proj-hk2",
+      "demo-task-1"
+    );
+
+    // Demo project resource
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputRes = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputRes, { target: { value: "Spaced Repetition" } });
+    fireEvent.click(
+      screen.getByRole("option", {
+        name: /Optimizing Spaced Repetition Intervals/i,
+      })
+    );
+    expect(callbacks.onSelectProjectResource).toHaveBeenCalledWith(
+      "demo-proj-hk2",
+      "demo-res-1"
+    );
+
+    // Quick actions
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputAct1 = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputAct1, { target: { value: "them viec do an" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Thêm việc đồ án mới/i })
+    );
+    expect(callbacks.onCreateProjectTask).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputAct2 = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputAct2, { target: { value: "luu tai lieu tham khao" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Lưu tài liệu tham khảo/i })
+    );
+    expect(callbacks.onCreateProjectResource).toHaveBeenCalledTimes(1);
   });
 });

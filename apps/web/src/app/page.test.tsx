@@ -225,4 +225,68 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
       )
     ).toBeTruthy();
   });
+
+  it("navigates to Dự án via Ctrl+K, shows Kanban board & open-task badge, switches sub-tabs, and deep-links to tasks/resources in Demo Mode", () => {
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+
+    // Switch to Dự án via Ctrl+K
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const palette = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input = within(palette).getByRole("combobox");
+    fireEvent.change(input, { target: { value: "du an" } });
+    fireEvent.click(within(palette).getByRole("option", { name: /^Dự án/i }));
+
+    // ProjectsView renders Kanban board + AppShell sidebar badge shows 4 open tasks
+    expect(screen.getByTestId("kanban-col-idea")).toBeTruthy();
+    expect(screen.getByTestId("kanban-col-in_progress")).toBeTruthy();
+    const desktopNav = screen.getByRole("navigation", {
+      name: "Điều hướng chính",
+    });
+    expect(
+      within(desktopNav).getByRole("button", { name: /Dự án/i }).textContent
+    ).toContain("4");
+
+    // Switch to Tài liệu & Trích dẫn and GitHub sub-tabs
+    fireEvent.click(
+      screen.getByRole("tab", { name: /Tài liệu & Trích dẫn/i })
+    );
+    expect(
+      screen.getByText(/Optimizing Spaced Repetition Intervals/i)
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("tab", { name: /GitHub/i }));
+    expect(screen.getAllByText(/trannamkhanh\/WebCaNhan/i).length).toBeGreaterThan(
+      0
+    );
+
+    // Deep-link via Ctrl+K directly to a demo project task
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputTask = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputTask, { target: { value: "Chốt đề tài" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án HK2/i })
+    );
+    expect(screen.getByTestId("kanban-task-demo-task-1").className).toContain(
+      "ring-2"
+    );
+
+    // Deep-link via Ctrl+K directly to a demo project resource
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const inputRes = within(
+      screen.getByRole("dialog", { name: "Tìm kiếm nhanh" })
+    ).getByRole("combobox");
+    fireEvent.change(inputRes, { target: { value: "Tailwind CSS Design Tokens" } });
+    fireEvent.click(
+      screen.getByRole("option", { name: /Tailwind CSS Design Tokens/i })
+    );
+    expect(screen.getByTestId("resource-card-demo-res-4").className).toContain(
+      "ring-2"
+    );
+  });
 });

@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CloudSun,
   Download,
+  FolderKanban,
   Gauge,
   Headphones,
   LayoutGrid,
@@ -28,6 +29,7 @@ export interface AppShellProps {
   activeView: NavViewId;
   onNavigate: (view: NavViewId) => void;
   sidebarEventCount: number;
+  projectOpenTaskCount?: number;
   weatherTempLabel: string | null;
   vocabDueCount: number;
   latestToeicScore: number | null;
@@ -49,6 +51,7 @@ interface NavItemConfig {
 
 const NAV_ITEMS: NavItemConfig[] = [
   { id: "work-notes", label: "Ghi chú & Lịch", group: "Cá nhân", icon: CalendarDays },
+  { id: "work-projects", label: "Dự án", group: "Cá nhân", icon: FolderKanban },
   { id: "work-weather", label: "Thời tiết", group: "Cá nhân", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", group: "Cá nhân", icon: Camera },
   { id: "work-converter", label: "Chuyển đổi file", group: "Cá nhân", icon: ArrowLeftRight },
@@ -79,10 +82,14 @@ const MOBILE_PRIMARY_TABS: Array<{
 ];
 
 const MOBILE_SECONDARY_VIEWS: Array<{
-  id: Extract<NavViewId, "work-weather" | "work-webcam" | "work-converter">;
+  id: Extract<
+    NavViewId,
+    "work-projects" | "work-weather" | "work-webcam" | "work-converter"
+  >;
   label: string;
   icon: LucideIcon;
 }> = [
+  { id: "work-projects", label: "Dự án", icon: FolderKanban },
   { id: "work-weather", label: "Thời tiết", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", icon: Camera },
   { id: "work-converter", label: "Chuyển đổi file", icon: ArrowLeftRight },
@@ -92,6 +99,7 @@ export function AppShell({
   activeView,
   onNavigate,
   sidebarEventCount,
+  projectOpenTaskCount = 0,
   weatherTempLabel,
   vocabDueCount,
   latestToeicScore,
@@ -114,6 +122,7 @@ export function AppShell({
     NAV_ITEMS.find((item) => item.id === activeView) ?? NAV_ITEMS[0];
 
   const isSecondaryActive =
+    activeView === "work-projects" ||
     activeView === "work-weather" ||
     activeView === "work-webcam" ||
     activeView === "work-converter";
@@ -162,6 +171,9 @@ export function AppShell({
   const getBadgeText = (id: NavViewId): string | null => {
     if (id === "work-notes" && sidebarEventCount > 0) {
       return String(sidebarEventCount);
+    }
+    if (id === "work-projects" && projectOpenTaskCount > 0) {
+      return String(projectOpenTaskCount);
     }
     if (id === "work-weather" && weatherTempLabel) {
       return weatherTempLabel;
