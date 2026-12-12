@@ -170,6 +170,50 @@ rules_version = '2';
 //   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
 //   - updatedAt: number (required, >= 0, epoch milliseconds)
 //
+// Subcollection: users/{uid}/projects
+// Document ID: {projectId}
+// Fields:
+//   - id: string (optional, must equal {projectId} if present)
+//   - name: string (required, 1..120 chars)
+//   - description: string (required, <= 1000 chars)
+//   - courseCode: string | null (optional, <= 40 chars)
+//   - githubRepo: string | null (optional, <= 120 chars)
+//   - targetDate: number | null (optional, >= 0, epoch milliseconds)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
+//
+// Subcollection: users/{uid}/projectTasks
+// Document ID: {taskId}
+// Fields:
+//   - id: string (optional, must equal {taskId} if present)
+//   - projectId: string (required, 1..128 chars)
+//   - title: string (required, 1..200 chars)
+//   - description: string (required, <= 2000 chars)
+//   - column: string (required, enum: 'idea' | 'in_progress' | 'review' | 'done')
+//   - priority: string (required, enum: 'low' | 'medium' | 'high')
+//   - stage: string | null (optional, <= 40 chars)
+//   - dueAt: number | null (optional, >= 0, epoch milliseconds)
+//   - syncToCalendar: bool (required)
+//   - linkedEventId: string | null (optional, 1..128 chars if non-null)
+//   - order: number (required, 0..100000)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
+//
+// Subcollection: users/{uid}/projectResources
+// Document ID: {resourceId}
+// Fields:
+//   - id: string (optional, must equal {resourceId} if present)
+//   - projectId: string (required, 1..128 chars)
+//   - title: string (required, 1..240 chars)
+//   - url: string (required, valid http/https URL <= 2048 chars)
+//   - kind: string (required, enum: 'paper' | 'docs' | 'library' | 'design' | 'other')
+//   - authors: string | null (optional, <= 200 chars)
+//   - year: string | null (optional, <= 10 chars)
+//   - tags: list (required, <= 8 items)
+//   - takeaway: string (required, <= 1500 chars)
+//   - createdAt: number (required, immutable, >= 0, epoch milliseconds)
+//   - updatedAt: number (required, >= 0, epoch milliseconds)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -763,6 +807,106 @@ service cloud.firestore {
              data.updatedAt >= 0;
     }
 
+    function isValidProject(projectId) {
+      let data = request.resource.data;
+      return projectId is string &&
+             projectId.size() > 0 &&
+             projectId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'name', 'description', 'courseCode',
+               'githubRepo', 'targetDate', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields(['name', 'description', 'createdAt', 'updatedAt']) &&
+             isValidOptionalId(projectId) &&
+             data.name is string &&
+             data.name.size() > 0 &&
+             data.name.size() <= 120 &&
+             data.description is string &&
+             data.description.size() <= 1000 &&
+             isValidOptionalNullableString('courseCode', 0, 40) &&
+             isValidOptionalNullableString('githubRepo', 0, 120) &&
+             (!('targetDate' in data) ||
+              data.targetDate == null ||
+              (data.targetDate is number && data.targetDate >= 0)) &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
+    function isValidProjectTask(taskId) {
+      let data = request.resource.data;
+      return taskId is string &&
+             taskId.size() > 0 &&
+             taskId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'projectId', 'title', 'description', 'column',
+               'priority', 'stage', 'dueAt', 'syncToCalendar',
+               'linkedEventId', 'order', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'projectId', 'title', 'description', 'column', 'priority',
+               'syncToCalendar', 'order', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(taskId) &&
+             data.projectId is string &&
+             data.projectId.size() > 0 &&
+             data.projectId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 200 &&
+             data.description is string &&
+             data.description.size() <= 2000 &&
+             data.column in ['idea', 'in_progress', 'review', 'done'] &&
+             data.priority in ['low', 'medium', 'high'] &&
+             isValidOptionalNullableString('stage', 0, 40) &&
+             (!('dueAt' in data) ||
+              data.dueAt == null ||
+              (data.dueAt is number && data.dueAt >= 0)) &&
+             data.syncToCalendar is bool &&
+             isValidOptionalNullableString('linkedEventId', 1, 128) &&
+             data.order is number &&
+             data.order >= 0 &&
+             data.order <= 100000 &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
+    function isValidProjectResource(resourceId) {
+      let data = request.resource.data;
+      return resourceId is string &&
+             resourceId.size() > 0 &&
+             resourceId.size() <= 128 &&
+             hasOnlyAllowedFields([
+               'id', 'projectId', 'title', 'url', 'kind', 'authors',
+               'year', 'tags', 'takeaway', 'createdAt', 'updatedAt'
+             ]) &&
+             hasRequiredFields([
+               'projectId', 'title', 'url', 'kind', 'tags',
+               'takeaway', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidOptionalId(resourceId) &&
+             data.projectId is string &&
+             data.projectId.size() > 0 &&
+             data.projectId.size() <= 128 &&
+             data.title is string &&
+             data.title.size() > 0 &&
+             data.title.size() <= 240 &&
+             isValidUrl(data.url) &&
+             data.kind in ['paper', 'docs', 'library', 'design', 'other'] &&
+             isValidOptionalNullableString('authors', 0, 200) &&
+             isValidOptionalNullableString('year', 0, 10) &&
+             isValidList(data.tags, 8) &&
+             data.takeaway is string &&
+             data.takeaway.size() <= 1500 &&
+             data.createdAt is number &&
+             data.createdAt >= 0 &&
+             data.updatedAt is number &&
+             data.updatedAt >= 0;
+    }
+
     // ===============================================================
     // Collection Rules
     // ===============================================================
@@ -865,6 +1009,33 @@ service cloud.firestore {
         allow create: if isAuthorizedUser(uid) && isValidInterviewCard(cardId);
         allow update: if isAuthorizedUser(uid) &&
                       isValidInterviewCard(cardId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /projects/{projectId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidProject(projectId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidProject(projectId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /projectTasks/{taskId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidProjectTask(taskId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidProjectTask(taskId) &&
+                      areImmutableFieldsUnchanged(['createdAt']);
+        allow delete: if isAuthorizedUser(uid);
+      }
+
+      match /projectResources/{resourceId} {
+        allow read: if isAuthorizedUser(uid);
+        allow create: if isAuthorizedUser(uid) && isValidProjectResource(resourceId);
+        allow update: if isAuthorizedUser(uid) &&
+                      isValidProjectResource(resourceId) &&
                       areImmutableFieldsUnchanged(['createdAt']);
         allow delete: if isAuthorizedUser(uid);
       }
