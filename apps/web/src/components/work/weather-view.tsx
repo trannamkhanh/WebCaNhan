@@ -482,7 +482,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
   return (
     <section className="space-y-4">
       {/* Header & City Controls */}
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -490,7 +490,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
                 className="h-4 w-4 shrink-0 text-[var(--text-muted)]"
                 strokeWidth={1.7}
               />
-              <h1 className="truncate text-lg font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial truncate text-xl font-semibold tracking-tight text-[var(--text)]">
                 {selectedCity.name}
               </h1>
               {savingCity && (
@@ -709,96 +709,129 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
         </div>
       )}
 
-      {/* KPI Strip + 5-Day Forecast */}
+      {/* Current Weather Hero + 5-Day Forecast */}
       {forecast && (
         <>
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-            <div className="ui-card-interactive p-3.5 sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                <span>Hiện tại</span>
-                <CurrentWeatherIcon
-                  className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
-                  strokeWidth={1.7}
-                />
+          <div className="bento-tile bento-jet space-y-4 p-5">
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="min-w-0 space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] bento-muted">
+                  <CurrentWeatherIcon
+                    className="h-3.5 w-3.5 shrink-0"
+                    strokeWidth={1.7}
+                  />
+                  <span>Hiện tại</span>
+                </div>
+                <p className="font-editorial truncate text-xl font-semibold tracking-tight text-[var(--w-jet-ink)] sm:text-2xl">
+                  {selectedCity.name}
+                </p>
+                <p className="text-xs bento-muted">
+                  {forecast.current.descriptionVi}
+                </p>
               </div>
-              <div className="tabular-nums mt-2 text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
-                {forecast.current.tempC}°C
-              </div>
-              <div className="mt-1 truncate text-xs text-[var(--text-muted)]">
-                {forecast.current.descriptionVi}
+
+              <div className="flex items-center gap-4">
+                <svg
+                  viewBox="0 0 64 36"
+                  className="h-10 w-16 shrink-0"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M 8 30 A 24 24 0 0 1 56 30"
+                    fill="none"
+                    stroke="#2a2c31"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  <path
+                    d="M 8 30 A 24 24 0 0 1 44 10"
+                    fill="none"
+                    stroke="#a3e635"
+                    strokeWidth="3.5"
+                    strokeLinecap="round"
+                  />
+                  <circle cx="44" cy="10" r="3.5" fill="#a3e635" />
+                </svg>
+
+                <div className="tabular-nums text-4xl font-bold tracking-tight text-[var(--w-jet-ink)] sm:text-5xl">
+                  {forecast.current.tempC}°C
+                </div>
               </div>
             </div>
 
-            <div className="ui-card-interactive p-3.5 sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                <span>Cảm giác thực</span>
-                <Thermometer
-                  className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
-                  strokeWidth={1.7}
-                />
+            <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--w-jet-line)] pt-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-[var(--w-jet-line)] bg-white/5 p-3.5">
+                <div className="flex items-center justify-between gap-1.5 text-xs font-medium bento-muted">
+                  <span>Cảm giác thực</span>
+                  <Thermometer
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={1.7}
+                  />
+                </div>
+                <div className="tabular-nums mt-1.5 text-2xl font-semibold tracking-tight text-[var(--w-jet-ink)]">
+                  {forecast.current.feelsLikeC}°C
+                </div>
+                <div className="mt-0.5 text-xs bento-muted">
+                  {forecast.current.feelsLikeC >= forecast.current.tempC + 2
+                    ? "Cảm nhận oi hơn thực tế"
+                    : "Dễ chịu theo nhiệt kế"}
+                </div>
               </div>
-              <div className="tabular-nums mt-2 text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
-                {forecast.current.feelsLikeC}°C
-              </div>
-              <div className="mt-1 text-xs text-[var(--text-muted)]">
-                {forecast.current.feelsLikeC >= forecast.current.tempC + 2
-                  ? "Cảm nhận oi hơn thực tế"
-                  : "Dễ chịu theo nhiệt kế"}
-              </div>
-            </div>
 
-            <div className="ui-card-interactive p-3.5 sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                <span>Khả năng mưa / Độ ẩm</span>
-                <Umbrella
-                  className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
-                  strokeWidth={1.7}
-                />
+              <div className="rounded-2xl border border-[var(--w-jet-line)] bg-white/5 p-3.5">
+                <div className="flex items-center justify-between gap-1.5 text-xs font-medium bento-muted">
+                  <span>Khả năng mưa / Độ ẩm</span>
+                  <Umbrella
+                    className="h-4 w-4 shrink-0"
+                    strokeWidth={1.7}
+                  />
+                </div>
+                <div className="tabular-nums mt-1.5 text-2xl font-semibold tracking-tight text-[var(--w-jet-ink)]">
+                  {todayRainChance}%
+                </div>
+                <div className="tabular-nums mt-0.5 flex items-center gap-1 text-xs bento-muted">
+                  <Droplets className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
+                  <span>Độ ẩm {forecast.current.humidity}%</span>
+                </div>
               </div>
-              <div className="tabular-nums mt-2 text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
-                {todayRainChance}%
-              </div>
-              <div className="tabular-nums mt-1 flex items-center gap-1 text-xs text-[var(--text-muted)]">
-                <Droplets className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
-                <span>Độ ẩm {forecast.current.humidity}%</span>
-              </div>
-            </div>
 
-            <div className="ui-card-interactive p-3.5 sm:p-4">
-              <div className="flex items-center justify-between gap-1.5 text-xs font-medium text-[var(--text-muted)]">
-                <span>Gió</span>
-                <Wind
-                  className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
-                  strokeWidth={1.7}
-                />
-              </div>
-              <div className="tabular-nums mt-2 text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
-                {forecast.current.windKmh}{" "}
-                <span className="text-sm font-medium text-[var(--text-muted)] sm:text-base">
-                  km/h
-                </span>
-              </div>
-              <div className="mt-1 text-xs text-[var(--text-muted)]">
-                {forecast.current.windKmh >= 20
-                  ? "Gió khá mạnh"
-                  : "Gió nhẹ ổn định"}
+              <div className="rounded-2xl border border-[var(--w-jet-line)] bg-white/5 p-3.5">
+                <div className="flex items-center justify-between gap-1.5 text-xs font-medium bento-muted">
+                  <span>Gió</span>
+                  <Wind className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+                </div>
+                <div className="tabular-nums mt-1.5 text-2xl font-semibold tracking-tight text-[var(--w-jet-ink)]">
+                  {forecast.current.windKmh}{" "}
+                  <span className="text-sm font-medium bento-muted">
+                    km/h
+                  </span>
+                </div>
+                <div className="mt-0.5 text-xs bento-muted">
+                  {forecast.current.windKmh >= 20
+                    ? "Gió khá mạnh"
+                    : "Gió nhẹ ổn định"}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="ui-card overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--border)] px-4 py-3 sm:px-5">
-              <h2 className="text-sm font-semibold text-[var(--text)]">
+          <div className="bento-tile bento-sky overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-1 border-b border-[var(--w-sky-line)] px-4 py-3.5 sm:px-5">
+              <h2 className="font-editorial text-base font-semibold text-[var(--w-sky-ink)]">
                 Dự báo 5 ngày tới
               </h2>
-              <span className="text-xs text-[var(--text-subtle)]">
+              <span className="text-xs bento-muted">
                 Thấp nhất / Cao nhất · Khả năng mưa
               </span>
             </div>
 
             <div
               aria-hidden="true"
-              className="hidden border-b border-[var(--border)] bg-[var(--surface-muted)]/60 px-5 py-2.5 text-xs font-medium text-[var(--text-subtle)] sm:grid sm:grid-cols-[1.2fr_1.5fr_0.7fr_0.9fr] sm:items-center sm:gap-3"
+              className="hidden border-b border-[var(--w-sky-line)] px-5 py-2.5 text-xs font-medium text-[var(--w-sky-muted)] sm:grid sm:grid-cols-[1.2fr_1.5fr_0.7fr_0.9fr] sm:items-center sm:gap-3"
+              style={{
+                backgroundColor:
+                  "color-mix(in srgb, var(--w-sky-line) 28%, transparent)",
+              }}
             >
               <span>Ngày</span>
               <span>Tình trạng</span>
@@ -809,7 +842,7 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
             <ul
               data-testid="weather-mobile-forecast"
               aria-label="Dự báo thời tiết 5 ngày tới"
-              className="divide-y divide-[var(--border)] text-sm"
+              className="divide-y divide-[var(--w-sky-line)] text-sm"
             >
               {forecast.daily.map((day) => {
                 const DayIcon = getWeatherIcon(day.weatherCode);
@@ -819,30 +852,30 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
                 return (
                   <li
                     key={day.dateIso}
-                    className="ui-row-hover grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[1.2fr_1.5fr_0.7fr_0.9fr] sm:gap-3 sm:px-5"
+                    className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 transition-colors hover:bg-[var(--w-sky-line)]/30 sm:grid-cols-[1.2fr_1.5fr_0.7fr_0.9fr] sm:gap-3 sm:px-5"
                   >
                     <div className="min-w-0">
-                      <span className="font-medium text-[var(--text)]">
+                      <span className="font-medium text-[var(--w-sky-ink)]">
                         {dayLabel}
                       </span>
                       {dateLabel && (
-                        <span className="tabular-nums ml-2 text-xs text-[var(--text-subtle)]">
+                        <span className="tabular-nums ml-2 text-xs text-[var(--w-sky-muted)]">
                           {dateLabel}
                         </span>
                       )}
                     </div>
 
                     <div className="col-start-1 row-start-2 min-w-0 sm:col-start-2 sm:row-start-1">
-                      <span className="inline-flex max-w-full items-center gap-2 text-xs text-[var(--text-muted)] sm:text-sm">
+                      <span className="inline-flex max-w-full items-center gap-2 text-xs text-[var(--w-sky-muted)] sm:text-sm">
                         <DayIcon
-                          className="h-4 w-4 shrink-0 text-[var(--text)]"
+                          className="h-4 w-4 shrink-0 text-[var(--w-sky-ink)]"
                           strokeWidth={1.7}
                         />
                         <span className="truncate">{day.descriptionVi}</span>
                       </span>
                     </div>
 
-                    <div className="tabular-nums col-start-2 row-start-2 flex items-center justify-end gap-1 text-right text-xs text-[var(--text-muted)] sm:col-start-3 sm:row-start-1">
+                    <div className="tabular-nums col-start-2 row-start-2 flex items-center justify-end gap-1 text-right text-xs text-[var(--w-sky-muted)] sm:col-start-3 sm:row-start-1">
                       <Umbrella
                         className="h-3 w-3 shrink-0 sm:hidden"
                         strokeWidth={1.7}
@@ -852,11 +885,11 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
                     </div>
 
                     <div className="tabular-nums col-start-2 row-start-1 whitespace-nowrap text-right sm:col-start-4 sm:row-start-1">
-                      <span className="text-[var(--text-subtle)]">
+                      <span className="text-[var(--w-sky-muted)]">
                         {day.tempMinC}°
                       </span>
-                      <span className="mx-1.5 text-[var(--text-subtle)]">/</span>
-                      <span className="font-semibold text-[var(--text)]">
+                      <span className="mx-1.5 text-[var(--w-sky-muted)]">/</span>
+                      <span className="font-semibold text-[var(--w-sky-ink)]">
                         {day.tempMaxC}°
                       </span>
                     </div>

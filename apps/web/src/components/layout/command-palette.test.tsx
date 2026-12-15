@@ -543,4 +543,22 @@ describe("CommandPalette", () => {
     );
     expect(callbacks.onCreateProjectResource).toHaveBeenCalledTimes(1);
   });
+
+  it("matches Hôm nay / Bento keywords and navigates to work-today", () => {
+    const callbacks = makeCallbacks();
+    render(<Harness callbacks={callbacks} />);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const dialog = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
+    const input = within(dialog).getByRole("combobox");
+
+    fireEvent.change(input, { target: { value: "bento" } });
+    expect(
+      within(dialog).getByRole("option", { name: /Hôm nay/i })
+    ).toBeTruthy();
+
+    fireEvent.change(input, { target: { value: "hom nay" } });
+    fireEvent.click(within(dialog).getByRole("option", { name: /^Hôm nay/i }));
+    expect(callbacks.onNavigate).toHaveBeenCalledWith("work-today");
+  });
 });

@@ -77,23 +77,25 @@ describe("AppShell mobile navigation and More sheet", () => {
     const tabs = within(mobileNav).getAllByRole("button");
     expect(tabs).toHaveLength(5);
 
+    const todayTab = within(mobileNav).getByRole("button", { name: /Hôm nay/i });
     const notesTab = within(mobileNav).getByRole("button", { name: /Ghi chú/i });
     const evalTab = within(mobileNav).getByRole("button", { name: /Đánh giá/i });
     const vocabTab = within(mobileNav).getByRole("button", { name: /Từ vựng/i });
-    const listenTab = within(mobileNav).getByRole("button", { name: /Nghe/i });
     const moreTab = within(mobileNav).getByRole("button", { name: /Thêm/i });
 
+    expect(todayTab).toBeTruthy();
     expect(notesTab.getAttribute("aria-current")).toBe("page");
     expect(notesTab.textContent).toContain("3");
     expect(evalTab.textContent).toContain("685");
     expect(vocabTab.textContent).toContain("12");
-    expect(listenTab).toBeTruthy();
     expect(moreTab.getAttribute("aria-expanded")).toBe("false");
 
     // Preserve page.test.tsx desktop sidebar button queries with zero duplicate matches
     const desktopNav = screen.getByRole("navigation", {
       name: "Điều hướng chính",
     });
+    expect(within(desktopNav).getByText("Tổng quan")).toBeTruthy();
+    expect(within(desktopNav).getByRole("button", { name: "Hôm nay" })).toBeTruthy();
     expect(within(desktopNav).getByRole("button", { name: /Ghi chú & Lịch/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Webcam" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /^Luyện nghe$/i })).toBeTruthy();
@@ -102,21 +104,25 @@ describe("AppShell mobile navigation and More sheet", () => {
     ).toBeTruthy();
   });
 
-  it("calls onNavigate for each primary tab in the mobile bottom bar", () => {
+  it("calls onNavigate for each primary tab in the mobile bottom bar and logo navigates to work-today", () => {
     const { props } = renderAppShell();
     const mobileNav = screen.getByRole("navigation", {
       name: "Điều hướng nhanh trên điện thoại",
     });
 
+    fireEvent.click(within(mobileNav).getByRole("button", { name: /Hôm nay/i }));
     fireEvent.click(within(mobileNav).getByRole("button", { name: /Ghi chú/i }));
     fireEvent.click(within(mobileNav).getByRole("button", { name: /Đánh giá/i }));
     fireEvent.click(within(mobileNav).getByRole("button", { name: /Từ vựng/i }));
-    fireEvent.click(within(mobileNav).getByRole("button", { name: /Nghe/i }));
 
-    expect(props.onNavigate).toHaveBeenNthCalledWith(1, "work-notes");
-    expect(props.onNavigate).toHaveBeenNthCalledWith(2, "toeic-eval");
-    expect(props.onNavigate).toHaveBeenNthCalledWith(3, "toeic-vocab");
-    expect(props.onNavigate).toHaveBeenNthCalledWith(4, "toeic-listening");
+    expect(props.onNavigate).toHaveBeenNthCalledWith(1, "work-today");
+    expect(props.onNavigate).toHaveBeenNthCalledWith(2, "work-notes");
+    expect(props.onNavigate).toHaveBeenNthCalledWith(3, "toeic-eval");
+    expect(props.onNavigate).toHaveBeenNthCalledWith(4, "toeic-vocab");
+
+    const logoButtons = screen.getAllByRole("button", { name: /nook\./i });
+    fireEvent.click(logoButtons[0]);
+    expect(props.onNavigate).toHaveBeenNthCalledWith(5, "work-today");
   });
 
   it("opens Thêm sheet with secondary utilities & account actions and closes on navigation or Escape", () => {
@@ -144,6 +150,7 @@ describe("AppShell mobile navigation and More sheet", () => {
       name: /Thời tiết/i,
     });
     expect(weatherBtn.textContent).toContain("27°C");
+    expect(within(sheet).getByRole("button", { name: "Luyện nghe" })).toBeTruthy();
     expect(within(sheet).getByRole("button", { name: "Webcam" })).toBeTruthy();
     expect(
       within(sheet).getByRole("button", { name: "Chuyển đổi file" })
@@ -156,8 +163,20 @@ describe("AppShell mobile navigation and More sheet", () => {
       within(sheet).getByRole("button", { name: "Đăng xuất" })
     ).toBeTruthy();
 
+    // Selecting Luyện nghe from Thêm sheet navigates and closes sheet
+    fireEvent.click(within(sheet).getByRole("button", { name: "Luyện nghe" }));
+    expect(props.onNavigate).toHaveBeenCalledWith("toeic-listening");
+    expect(
+      screen.queryByRole("dialog", { name: "Tiện ích và tài khoản" })
+    ).toBeNull();
+
     // Selecting Thời tiết navigates and closes sheet
-    fireEvent.click(weatherBtn);
+    fireEvent.click(moreBtn);
+    fireEvent.click(
+      within(
+        screen.getByRole("dialog", { name: "Tiện ích và tài khoản" })
+      ).getByRole("button", { name: /Thời tiết/i })
+    );
     expect(props.onNavigate).toHaveBeenCalledWith("work-weather");
     expect(
       screen.queryByRole("dialog", { name: "Tiện ích và tài khoản" })
@@ -242,6 +261,7 @@ describe("AppShell mobile navigation and More sheet", () => {
   it("marks Thêm tab as active when activeView is a secondary utility view", () => {
     const secondaryViews: Array<{ id: NavViewId; label: string }> = [
       { id: "work-projects", label: "Dự án" },
+      { id: "toeic-listening", label: "Luyện nghe" },
       { id: "work-weather", label: "Thời tiết" },
       { id: "work-webcam", label: "Webcam" },
       { id: "work-converter", label: "Chuyển đổi file" },

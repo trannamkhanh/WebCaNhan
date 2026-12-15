@@ -472,7 +472,7 @@ export const PomodoroWidget = forwardRef<
     return (
       <div
         role="status"
-        className="rounded-lg border border-[var(--border-strong)] bg-[var(--surface-muted)] p-3 text-xs"
+        className="rounded-xl border border-[var(--border-strong)] bg-[var(--surface-muted)] p-3 text-xs"
       >
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2">
@@ -523,7 +523,11 @@ export const PomodoroWidget = forwardRef<
           isRunning ? " (đang chạy)" : ""
         }`}
         title="Đồng hồ Pomodoro"
-        className="ui-btn-outline h-9 gap-1.5 px-2 text-xs sm:h-8 sm:gap-2 sm:px-2.5"
+        className={`ui-btn-outline h-9 gap-1.5 rounded-xl px-2.5 text-xs sm:h-8 sm:gap-2 sm:px-3 ${
+          isRunning
+            ? "border-[var(--w-forest-soft-line)] bg-[var(--w-forest-soft-bg)] text-[var(--w-forest-soft-ink)]"
+            : ""
+        }`}
       >
         <span
           aria-hidden="true"
@@ -532,7 +536,7 @@ export const PomodoroWidget = forwardRef<
           }`}
         />
         <Timer className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-        <span className="tabular-nums font-medium tracking-tight text-[var(--text)]">
+        <span className="tabular-nums font-mono font-medium tracking-tight">
           {formattedTime}
         </span>
       </button>
@@ -548,12 +552,12 @@ export const PomodoroWidget = forwardRef<
           role="dialog"
           aria-modal="false"
           aria-label="Đồng hồ Pomodoro"
-          className="ui-card fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] space-y-3.5 overflow-y-auto p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
+          className="ui-card fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] overflow-y-auto rounded-[20px] p-0 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
         >
-          <div className="flex items-center justify-between">
+          <div className="bento-forest flex items-center justify-between rounded-t-[19px] border-x-0 border-t-0 border-b border-[var(--w-forest-line)] px-4 py-2.5">
             <div className="flex items-center gap-2">
-              <Timer className="h-4 w-4 text-[var(--text)]" strokeWidth={1.7} />
-              <span className="text-sm font-semibold tracking-tight text-[var(--text)]">
+              <Timer className="h-4 w-4 shrink-0" strokeWidth={1.7} />
+              <span className="font-editorial text-sm font-semibold tracking-tight">
                 Pomodoro
               </span>
             </div>
@@ -564,19 +568,20 @@ export const PomodoroWidget = forwardRef<
                 pillButtonRef.current?.focus();
               }}
               aria-label="Đóng đồng hồ Pomodoro"
-              className="ui-btn-ghost h-7 w-7 p-0"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--w-forest-ink)] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-forest-ink)]"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
           </div>
 
+          <div className="space-y-3.5 p-4">
           {completionBanner && renderCompletionBanner()}
 
           {/* Mode tabs */}
           <div
             role="tablist"
             aria-label="Chế độ Pomodoro"
-            className="grid grid-cols-3 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+            className="grid grid-cols-3 gap-1 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-1"
           >
             {MODE_ORDER.map((m) => {
               const preset = POMODORO_PRESETS[m];
@@ -589,7 +594,7 @@ export const PomodoroWidget = forwardRef<
                   aria-selected={selected}
                   disabled={isRunning}
                   onClick={() => handleSelectMode(m)}
-                  className={`rounded-md px-1.5 py-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  className={`rounded-lg px-1.5 py-1.5 text-[11px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
                     selected
                       ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                       : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -602,11 +607,11 @@ export const PomodoroWidget = forwardRef<
           </div>
 
           {/* Countdown Display */}
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/60 py-3 text-center">
-            <div className="tabular-nums text-3xl font-semibold tracking-tight text-[var(--text)]">
+          <div className="rounded-xl border border-[var(--w-forest-soft-line)] bg-[var(--w-forest-soft-bg)] py-3 text-center text-[var(--w-forest-soft-ink)]">
+            <div className="font-mono tabular-nums text-3xl font-semibold tracking-tight">
               {formattedTime}
             </div>
-            <div className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+            <div className="mt-0.5 text-[11px] text-[var(--w-forest-soft-muted)]">
               {POMODORO_PRESETS[mode].labelVi}
               {isRunning ? " · Đang chạy" : ""}
             </div>
@@ -753,6 +758,7 @@ export const PomodoroWidget = forwardRef<
                 ))}
               </ul>
             )}
+          </div>
           </div>
         </div>
       )}

@@ -1624,7 +1624,7 @@ export function ConverterView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
@@ -1632,7 +1632,7 @@ export function ConverterView() {
               <ArrowLeftRight className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Chuyển đổi file
               </h1>
               <p className="text-xs text-[var(--text-muted)]">

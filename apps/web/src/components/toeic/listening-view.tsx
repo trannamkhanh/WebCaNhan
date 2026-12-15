@@ -1281,14 +1281,14 @@ export function ListeningView({
   return (
     <section className="space-y-4">
       {/* Header & Origin UI 2-Tab Mode Switcher */}
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <Headphones className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Luyện nghe TOEIC
               </h1>
               <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
@@ -1482,30 +1482,33 @@ export function ListeningView({
 
           {/* Drill Player & Questions */}
           <div className="space-y-4 lg:col-start-2 lg:row-start-1 lg:row-span-2">
-            <div className="ui-card p-3.5 sm:p-5">
+            <div className="bento-tile bento-jet p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
+                    <span
+                      className="rounded-md border border-[var(--w-jet-line)] bg-white/10 px-2 py-0.5 font-mono text-[11px] font-semibold"
+                      style={{ color: "var(--w-jet-accent)" }}
+                    >
                       Part {selectedDrill.part}
                     </span>
-                    <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    <span className="tabular-nums rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 text-[11px] font-medium text-[var(--w-jet-ink)]">
                       Mốc {getTierBadgeLabel(selectedDrill.tier)}
                     </span>
-                    <span className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+                    <span className="rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 text-[11px] bento-muted">
                       Giọng {selectedDrill.accents}
                     </span>
                   </div>
-                  <h2 className="mt-2 text-base font-semibold text-[var(--text)]">
+                  <h2 className="font-editorial mt-2 text-base font-semibold text-[var(--w-jet-ink)] sm:text-lg">
                     {selectedDrill.title}
                   </h2>
                 </div>
 
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-[var(--text-subtle)]">
+                  <span className="font-mono text-[11px] bento-muted">
                     Tốc độ:
                   </span>
-                  <div className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5">
+                  <div className="inline-flex rounded-lg border border-[var(--w-jet-line)] bg-white/5 p-0.5">
                     {DRILL_SPEED_OPTIONS.map((rate) => {
                       const active = drillRate === rate;
                       return (
@@ -1514,10 +1517,10 @@ export function ListeningView({
                           type="button"
                           aria-pressed={active}
                           onClick={() => handleSetDrillRate(rate)}
-                          className={`tabular-nums rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors sm:px-2 sm:py-1 ${
+                          className={`font-mono tabular-nums cursor-pointer rounded-md px-2.5 py-1.5 text-[11px] transition-colors sm:px-2 sm:py-1 ${
                             active
-                              ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                              : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                              ? "bg-[var(--w-jet-accent)] font-semibold text-[#141517]"
+                              : "text-[var(--w-jet-muted)] hover:text-[var(--w-jet-ink)]"
                           }`}
                         >
                           {rate.toFixed(1)}x
@@ -1559,19 +1562,23 @@ export function ListeningView({
                 }}
               />
 
-              {/* Monochrome Audio Transport Bar */}
-              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/55 p-3.5">
+              {/* Jet Studio Audio Transport Bar */}
+              <div className="mt-4 rounded-2xl border border-[var(--w-jet-line)] bg-white/[0.04] p-3.5">
                 <div className="flex flex-wrap items-center gap-3">
                   <button
                     type="button"
                     onClick={() => void handleToggleDrillPlay()}
                     aria-label={drillPlaying ? "Tạm dừng bài nghe" : "Phát bài nghe"}
-                    className="ui-btn-primary h-10 w-10 shrink-0 p-0 sm:h-9 sm:w-9"
+                    className="inline-flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-jet-accent)] sm:h-9 sm:w-9"
+                    style={{
+                      backgroundColor: "var(--w-jet-accent)",
+                      color: "#141517",
+                    }}
                   >
                     {drillPlaying ? (
-                      <Pause className="h-4 w-4" strokeWidth={1.7} />
+                      <Pause className="h-4 w-4" strokeWidth={1.8} />
                     ) : (
-                      <Play className="h-4 w-4" strokeWidth={1.7} />
+                      <Play className="h-4 w-4" strokeWidth={1.8} />
                     )}
                   </button>
 
@@ -1589,18 +1596,18 @@ export function ListeningView({
                       disabled={drillDuration <= 0}
                       onChange={(e) => handleDrillSeek(Number(e.target.value))}
                       aria-label="Thanh tua tiến trình bài nghe"
-                      className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
+                      className="h-1.5 w-full cursor-pointer accent-[var(--w-jet-accent)]"
                     />
                   </div>
 
-                  <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">
+                  <div className="font-mono tabular-nums text-xs font-medium text-[var(--w-jet-ink)]">
                     {formatAudioTime(drillCurrentTime)} /{" "}
                     {formatAudioTime(drillDuration)}
                   </div>
                 </div>
 
                 {drillAudioError && (
-                  <p className="mt-2 text-xs text-[var(--status-err)]">
+                  <p className="mt-2 text-xs text-[#fca5a5]">
                     {drillAudioError}
                   </p>
                 )}
@@ -1612,7 +1619,7 @@ export function ListeningView({
                   type="button"
                   aria-expanded={showTranscript}
                   onClick={() => setShowTranscript((prev) => !prev)}
-                  className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
+                  className="inline-flex h-9 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-3 text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-jet-accent)] sm:h-8"
                 >
                   <FileText className="h-3.5 w-3.5" strokeWidth={1.7} />
                   <span>{showTranscript ? "Ẩn transcript" : "Hiện transcript"}</span>
@@ -1624,13 +1631,16 @@ export function ListeningView({
                 </button>
 
                 {showTranscript && (
-                  <div className="mt-2.5 space-y-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/40 p-3.5">
+                  <div className="mt-2.5 space-y-2 rounded-2xl border border-[var(--w-jet-line)] bg-black/30 p-3.5">
                     {selectedDrill.transcript.map((line, index) => (
                       <div key={index} className="text-xs leading-relaxed">
-                        <span className="font-semibold text-[var(--text)]">
+                        <span
+                          className="font-semibold"
+                          style={{ color: "var(--w-jet-accent)" }}
+                        >
                           {line.speaker}:{" "}
                         </span>
-                        <span className="text-[var(--text-muted)]">
+                        <span className="text-[var(--w-jet-ink)]">
                           {line.text}
                         </span>
                       </div>
@@ -1965,13 +1975,13 @@ export function ListeningView({
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
           {/* Player + A-B Loop Column */}
           <div className="space-y-4">
-            <div className="ui-card p-3.5 sm:p-5">
+            <div className="bento-tile bento-jet p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="font-editorial text-base font-semibold text-[var(--w-jet-ink)]">
                     Phòng luyện tệp âm thanh cá nhân
                   </h2>
-                  <p className="mt-0.5 text-xs text-[var(--text-muted)]">
+                  <p className="mt-0.5 text-xs bento-muted">
                     Tệp phát trực tiếp trên trình duyệt, không tải lên máy chủ ngoài.
                   </p>
                 </div>
@@ -1980,7 +1990,7 @@ export function ListeningView({
                   <button
                     type="button"
                     onClick={handleClearLabFile}
-                    className="ui-btn-ghost h-8 px-2.5 text-xs"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-2.5 text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10"
                   >
                     <X className="h-3.5 w-3.5" strokeWidth={1.7} />
                     <span>Gỡ tệp</span>
@@ -2020,28 +2030,28 @@ export function ListeningView({
                     loadLocalAudioFile(file);
                   }
                 }}
-                className={`mt-4 rounded-lg border border-dashed p-4 text-center transition-colors sm:p-5 ${
+                className={`mt-4 rounded-2xl border border-dashed p-4 text-center transition-colors sm:p-5 ${
                   isDraggingFile
-                    ? "border-[var(--ring)] bg-[var(--surface-muted)]"
-                    : "border-[var(--border-strong)] bg-[var(--surface-muted)]/35"
+                    ? "border-[var(--w-jet-accent)] bg-white/10"
+                    : "border-[var(--w-jet-line)] bg-white/[0.03]"
                 }`}
               >
                 <Upload
-                  className="mx-auto h-5 w-5 text-[var(--text-muted)]"
+                  className="mx-auto h-5 w-5 bento-muted"
                   strokeWidth={1.7}
                 />
-                <p className="mt-2 text-xs font-medium text-[var(--text)]">
+                <p className="mt-2 text-xs font-medium text-[var(--w-jet-ink)]">
                   {labFileName
                     ? `Đang nạp: ${labFileName}`
                     : "Kéo thả tệp MP3, WAV hoặc M4A vào đây"}
                 </p>
-                <p className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
+                <p className="mt-0.5 text-[11px] bento-muted">
                   Phù hợp để luyện nghe chép chính tả từng câu ngắn với vòng lặp A–B.
                 </p>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="ui-btn-outline mt-3 h-9 px-3 text-xs sm:h-8"
+                  className="mt-3 inline-flex h-9 cursor-pointer items-center justify-center rounded-xl border border-[var(--w-jet-line)] bg-white/10 px-3 text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-jet-accent)] sm:h-8"
                 >
                   <span>{labFileName ? "Chọn tệp khác" : "Chọn tệp từ máy"}</span>
                 </button>
@@ -2050,12 +2060,7 @@ export function ListeningView({
               {labFileError && (
                 <p
                   role="alert"
-                  className="mt-3 rounded-lg border px-3 py-2 text-xs"
-                  style={{
-                    backgroundColor: "var(--status-err-bg)",
-                    borderColor: "var(--status-err-border)",
-                    color: "var(--status-err)",
-                  }}
+                  className="mt-3 rounded-xl border border-[#7f1d1d] bg-[#450a0a] px-3 py-2 text-xs text-[#fca5a5]"
                 >
                   {labFileError}
                 </p>
@@ -2089,7 +2094,7 @@ export function ListeningView({
               />
 
               {/* Mode B Transport Controls */}
-              <div className="mt-4 space-y-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/50 p-3.5 sm:p-4">
+              <div className="mt-4 space-y-3 rounded-2xl border border-[var(--w-jet-line)] bg-white/[0.04] p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <button
@@ -2097,7 +2102,7 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => handleSkipLab(-5)}
                       aria-label="Tua lùi 5 giây"
-                      className="ui-btn-outline h-10 px-2.5 text-xs sm:h-9"
+                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-2.5 font-mono text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9"
                     >
                       <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.7} />
                       <span className="tabular-nums">-5s</span>
@@ -2108,12 +2113,16 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => void handleToggleLabPlay()}
                       aria-label={labPlaying ? "Tạm dừng" : "Phát tệp MP3"}
-                      className="ui-btn-primary h-10 w-10 p-0 sm:h-9 sm:w-9"
+                      className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-xl transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-jet-accent)] disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 sm:w-9"
+                      style={{
+                        backgroundColor: "var(--w-jet-accent)",
+                        color: "#141517",
+                      }}
                     >
                       {labPlaying ? (
-                        <Pause className="h-4 w-4" strokeWidth={1.7} />
+                        <Pause className="h-4 w-4" strokeWidth={1.8} />
                       ) : (
-                        <Play className="h-4 w-4" strokeWidth={1.7} />
+                        <Play className="h-4 w-4" strokeWidth={1.8} />
                       )}
                     </button>
 
@@ -2122,14 +2131,14 @@ export function ListeningView({
                       disabled={!labObjectUrl}
                       onClick={() => handleSkipLab(5)}
                       aria-label="Tua tới 5 giây"
-                      className="ui-btn-outline h-10 px-2.5 text-xs sm:h-9"
+                      className="inline-flex h-10 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-2.5 font-mono text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9"
                     >
                       <span className="tabular-nums">+5s</span>
                       <RotateCw className="h-3.5 w-3.5" strokeWidth={1.7} />
                     </button>
                   </div>
 
-                  <div className="tabular-nums text-xs font-medium text-[var(--text-muted)]">
+                  <div className="font-mono tabular-nums text-xs font-medium text-[var(--w-jet-ink)]">
                     {formatAudioTime(labCurrentTime)} /{" "}
                     {formatAudioTime(labDuration)}
                   </div>
@@ -2148,15 +2157,15 @@ export function ListeningView({
                   disabled={!labObjectUrl || labDuration <= 0}
                   onChange={(e) => handleLabSeek(Number(e.target.value))}
                   aria-label="Thanh tua tệp âm thanh cá nhân"
-                  className="h-1.5 w-full cursor-pointer accent-[var(--accent)]"
+                  className="h-1.5 w-full cursor-pointer accent-[var(--w-jet-accent)]"
                 />
 
                 {/* Speed Pills 0.5x - 1.5x */}
                 <div className="flex flex-col gap-1.5 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
-                  <span className="text-[11px] font-medium text-[var(--text-subtle)]">
+                  <span className="font-mono text-[11px] font-medium bento-muted">
                     Tốc độ phát
                   </span>
-                  <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface)] p-0.5 no-scrollbar sm:inline-flex sm:flex-wrap">
+                  <div className="flex max-w-full items-center gap-1 overflow-x-auto rounded-lg border border-[var(--w-jet-line)] bg-black/30 p-0.5 no-scrollbar sm:inline-flex sm:flex-wrap">
                     {LAB_SPEED_OPTIONS.map((rate) => {
                       const active = labRate === rate;
                       return (
@@ -2165,10 +2174,10 @@ export function ListeningView({
                           type="button"
                           aria-pressed={active}
                           onClick={() => handleSetLabRate(rate)}
-                          className={`tabular-nums shrink-0 rounded-md px-2.5 py-1.5 text-[11px] font-medium transition-colors sm:px-2 sm:py-1 ${
+                          className={`font-mono tabular-nums shrink-0 cursor-pointer rounded-md px-2.5 py-1.5 text-[11px] transition-colors sm:px-2 sm:py-1 ${
                             active
-                              ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                              : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                              ? "bg-[var(--w-jet-accent)] font-semibold text-[#141517]"
+                              : "text-[var(--w-jet-muted)] hover:text-[var(--w-jet-ink)]"
                           }`}
                         >
                           {rate}x
@@ -2180,23 +2189,43 @@ export function ListeningView({
               </div>
 
               {/* A-B Loop Panel */}
-              <div className="mt-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
+              <div className="mt-4 rounded-2xl border border-[var(--w-jet-line)] bg-white/[0.04] p-3.5 sm:p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--text)]">
-                    <Repeat className="h-3.5 w-3.5" strokeWidth={1.7} />
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[var(--w-jet-ink)]">
+                    <Repeat
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.7}
+                      style={{
+                        color: loopEnabled ? "var(--w-jet-accent)" : undefined,
+                      }}
+                    />
                     <span>Lặp đoạn A–B</span>
                   </div>
 
-                  <div className="tabular-nums text-xs text-[var(--text-muted)]">
+                  <div className="font-mono tabular-nums text-xs bento-muted">
                     A:{" "}
-                    <span className="font-semibold text-[var(--text)]">
+                    <span
+                      className="font-semibold"
+                      style={{
+                        color: loopEnabled
+                          ? "var(--w-jet-accent)"
+                          : "var(--w-jet-ink)",
+                      }}
+                    >
                       {loopStartSec !== null
                         ? formatAudioTime(loopStartSec)
                         : "--:--"}
                     </span>
                     {" · "}
                     B:{" "}
-                    <span className="font-semibold text-[var(--text)]">
+                    <span
+                      className="font-semibold"
+                      style={{
+                        color: loopEnabled
+                          ? "var(--w-jet-accent)"
+                          : "var(--w-jet-ink)",
+                      }}
+                    >
                       {loopEndSec !== null
                         ? formatAudioTime(loopEndSec)
                         : "--:--"}
@@ -2209,7 +2238,7 @@ export function ListeningView({
                     type="button"
                     disabled={!labObjectUrl}
                     onClick={handleSetPointA}
-                    className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
+                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-3 font-mono text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9"
                   >
                     Đặt điểm A
                   </button>
@@ -2217,7 +2246,7 @@ export function ListeningView({
                     type="button"
                     disabled={!labObjectUrl}
                     onClick={handleSetPointB}
-                    className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
+                    className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border border-[var(--w-jet-line)] bg-white/5 px-3 font-mono text-xs font-medium text-[var(--w-jet-ink)] transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40 sm:h-9"
                   >
                     Đặt điểm B
                   </button>
@@ -2226,11 +2255,11 @@ export function ListeningView({
                     disabled={!labObjectUrl}
                     aria-pressed={loopEnabled}
                     onClick={handleToggleLoop}
-                    className={
+                    className={`inline-flex h-10 cursor-pointer items-center justify-center rounded-xl border px-3 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:h-9 ${
                       loopEnabled
-                        ? "ui-btn-primary h-10 px-3 text-xs sm:h-9"
-                        : "ui-btn-outline h-10 px-3 text-xs sm:h-9"
-                    }
+                        ? "border-[var(--w-jet-accent)] bg-[var(--w-jet-accent)] font-semibold text-[#141517]"
+                        : "border-[var(--w-jet-line)] bg-white/5 font-medium text-[var(--w-jet-ink)] hover:bg-white/10"
+                    }`}
                   >
                     {loopEnabled ? "Đang lặp A–B" : "Bật lặp A–B"}
                   </button>
@@ -2238,7 +2267,7 @@ export function ListeningView({
                     <button
                       type="button"
                       onClick={handleClearLoop}
-                      className="ui-btn-ghost h-10 px-2.5 text-xs sm:h-9"
+                      className="inline-flex h-10 cursor-pointer items-center justify-center rounded-xl px-2.5 text-xs font-medium text-[var(--w-jet-muted)] transition-colors hover:bg-white/5 hover:text-[var(--w-jet-ink)] sm:h-9"
                     >
                       Xóa A–B
                     </button>
@@ -2246,7 +2275,7 @@ export function ListeningView({
                 </div>
 
                 {loopError && (
-                  <p className="mt-2.5 text-xs text-[var(--status-err)]">
+                  <p className="mt-2.5 text-xs text-[#fca5a5]">
                     {loopError}
                   </p>
                 )}

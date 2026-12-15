@@ -2919,7 +2919,7 @@ export function EvalView({
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby={confirmDialogTitleId}
-                className="ui-card relative z-10 max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+                className="ui-card relative z-10 max-h-[86dvh] w-full max-w-md overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
               >
                 <div className="space-y-4 p-4 sm:p-5">
                   <div className="flex items-start justify-between gap-3">
@@ -3040,14 +3040,14 @@ export function EvalView({
   return (
     <section className="space-y-5">
       {/* Header, Target Score Control & Sub-Tab Switcher */}
-      <div className="ui-card space-y-4 p-3.5 sm:p-5">
+      <div className="ui-card bento-tile space-y-4 p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <Gauge className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Đánh giá năng lực
               </h1>
               <p className="mt-0.5 text-sm text-[var(--text-muted)]">
@@ -3592,95 +3592,121 @@ export function EvalView({
                 </div>
               )}
 
-              {/* 4 Monochrome KPI Cards */}
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
-                    <span>
+              {/* Diagnostic Summary Hero Card (Lavender Bento) */}
+              <div className="bento-tile bento-lavender space-y-4 p-4 sm:p-5">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-[0.06em] bento-muted">
+                      <TrendingUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                      <span className="font-editorial normal-case tracking-normal text-sm font-semibold text-[var(--w-lavender-ink)]">
+                        {isWeaknessRecord
+                          ? "Kết quả bài luyện"
+                          : "Ước lượng hiện tại"}
+                      </span>
+                    </div>
+                    <div className="tabular-nums mt-1.5 text-4xl font-bold tracking-tight text-[var(--w-lavender-ink)] sm:text-5xl">
                       {isWeaknessRecord
-                        ? "Kết quả bài luyện"
-                        : "Ước lượng hiện tại"}
-                    </span>
-                    <TrendingUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                  </div>
-                  <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
-                    {isWeaknessRecord
-                      ? `${activeRecord.totalCorrect}/${activeRecord.totalQuestions}`
-                      : activeRecord.estimatedScore}
-                  </div>
-                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
-                    {isWeaknessRecord
-                      ? `${SKILL_LABELS_VI[activeWeakSkill]}${
-                          activeRecord.focusSubtopic
-                            ? ` · ${activeRecord.focusSubtopic}`
-                            : ""
-                        }`
-                      : `${activeRecord.totalCorrect}/${activeRecord.totalQuestions} câu đúng${
-                          scoreDelta !== null
-                            ? ` · ${scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`
-                            : ""
-                        }`}
-                  </div>
-                </div>
-
-                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
-                    <span>Mục tiêu</span>
-                    <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                  </div>
-                  <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--text)] sm:text-2xl">
-                    {getTargetLabel(activeRecord.targetScore)}
-                  </div>
-                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
-                    {isWeaknessRecord
-                      ? `Chính xác ${getSkillAccuracyPercent(
-                          activeRecord.skillScores[activeWeakSkill]
-                        )}%`
-                      : activeRecord.targetScore > activeRecord.estimatedScore
-                        ? `Còn ${activeRecord.targetScore - activeRecord.estimatedScore} điểm để đạt mục tiêu`
-                        : "Đã chạm ngưỡng mục tiêu"}
-                  </div>
-                </div>
-
-                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
-                    <span>
-                      {isWeaknessRecord ? "Kỹ năng luyện tập" : "Mạnh nhất"}
-                    </span>
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                  </div>
-                  <div className="text-base font-semibold tracking-tight text-[var(--text)] sm:text-lg">
-                    {SKILL_LABELS_VI[strengthWeakness.strongest]}
-                  </div>
-                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
-                    {activeRecord.skillScores[strengthWeakness.strongest].correct}/
-                    {activeRecord.skillScores[strengthWeakness.strongest].total}{" "}
-                    câu (
-                    {getSkillAccuracyPercent(
-                      activeRecord.skillScores[strengthWeakness.strongest]
-                    )}
-                    %)
-                  </div>
-                </div>
-
-                <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
-                    <span>
+                        ? `${activeRecord.totalCorrect}/${activeRecord.totalQuestions}`
+                        : activeRecord.estimatedScore}
+                    </div>
+                    <div className="tabular-nums mt-1.5 text-xs bento-muted">
                       {isWeaknessRecord
-                        ? "Số câu chưa đúng"
-                        : "Cần tập trung"}
-                    </span>
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                        ? `${SKILL_LABELS_VI[activeWeakSkill]}${
+                            activeRecord.focusSubtopic
+                              ? ` · ${activeRecord.focusSubtopic}`
+                              : ""
+                          }`
+                        : `${activeRecord.totalCorrect}/${activeRecord.totalQuestions} câu đúng${
+                            scoreDelta !== null
+                              ? ` · ${scoreDelta > 0 ? `+${scoreDelta}` : scoreDelta} điểm so với lần trước`
+                              : ""
+                          }`}
+                    </div>
                   </div>
-                  <div className="text-base font-semibold tracking-tight text-[var(--text)] sm:text-lg">
-                    {isWeaknessRecord
-                      ? `${activeRecord.missedItems.length} câu`
-                      : SKILL_LABELS_VI[strengthWeakness.weakest]}
+
+                  <span className="rounded-full border border-[var(--w-lavender-line)] px-3 py-1 text-xs font-medium text-[var(--w-lavender-ink)]">
+                    {getTestSourceLabelVi(activeRecord.testSource)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--w-lavender-line)] pt-4 sm:grid-cols-3">
+                  <div
+                    className="space-y-1 rounded-2xl border border-[var(--w-lavender-line)] p-3.5"
+                    style={{
+                      backgroundColor:
+                        "color-mix(in srgb, var(--w-lavender-line) 22%, transparent)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-[11px] bento-muted sm:text-xs">
+                      <span>Mục tiêu</span>
+                      <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                    </div>
+                    <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--w-lavender-ink)] sm:text-2xl">
+                      {getTargetLabel(activeRecord.targetScore)}
+                    </div>
+                    <div className="tabular-nums text-[11px] bento-muted sm:text-xs">
+                      {isWeaknessRecord
+                        ? `Chính xác ${getSkillAccuracyPercent(
+                            activeRecord.skillScores[activeWeakSkill]
+                          )}%`
+                        : activeRecord.targetScore > activeRecord.estimatedScore
+                          ? `Còn ${activeRecord.targetScore - activeRecord.estimatedScore} điểm để đạt mục tiêu`
+                          : "Đã chạm ngưỡng mục tiêu"}
+                    </div>
                   </div>
-                  <div className="tabular-nums text-[11px] text-[var(--text-muted)] sm:text-xs">
-                    {isWeaknessRecord
-                      ? "Đã tự động lưu vào Sổ lỗi sai"
-                      : `${activeRecord.skillScores[strengthWeakness.weakest].correct}/${activeRecord.skillScores[strengthWeakness.weakest].total} câu (${getSkillAccuracyPercent(activeRecord.skillScores[strengthWeakness.weakest])}%)`}
+
+                  <div
+                    className="space-y-1 rounded-2xl border border-[var(--w-lavender-line)] p-3.5"
+                    style={{
+                      backgroundColor:
+                        "color-mix(in srgb, var(--w-lavender-line) 22%, transparent)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-[11px] bento-muted sm:text-xs">
+                      <span>
+                        {isWeaknessRecord ? "Kỹ năng luyện tập" : "Mạnh nhất"}
+                      </span>
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                    </div>
+                    <div className="text-base font-semibold tracking-tight text-[var(--w-lavender-ink)] sm:text-lg">
+                      {SKILL_LABELS_VI[strengthWeakness.strongest]}
+                    </div>
+                    <div className="tabular-nums text-[11px] bento-muted sm:text-xs">
+                      {activeRecord.skillScores[strengthWeakness.strongest].correct}/
+                      {activeRecord.skillScores[strengthWeakness.strongest].total}{" "}
+                      câu (
+                      {getSkillAccuracyPercent(
+                        activeRecord.skillScores[strengthWeakness.strongest]
+                      )}
+                      %)
+                    </div>
+                  </div>
+
+                  <div
+                    className="space-y-1 rounded-2xl border border-[var(--w-lavender-line)] p-3.5"
+                    style={{
+                      backgroundColor:
+                        "color-mix(in srgb, var(--w-lavender-line) 22%, transparent)",
+                    }}
+                  >
+                    <div className="flex items-center justify-between text-[11px] bento-muted sm:text-xs">
+                      <span>
+                        {isWeaknessRecord
+                          ? "Số câu chưa đúng"
+                          : "Cần tập trung"}
+                      </span>
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                    </div>
+                    <div className="text-base font-semibold tracking-tight text-[var(--w-lavender-ink)] sm:text-lg">
+                      {isWeaknessRecord
+                        ? `${activeRecord.missedItems.length} câu`
+                        : SKILL_LABELS_VI[strengthWeakness.weakest]}
+                    </div>
+                    <div className="tabular-nums text-[11px] bento-muted sm:text-xs">
+                      {isWeaknessRecord
+                        ? "Đã tự động lưu vào Sổ lỗi sai"
+                        : `${activeRecord.skillScores[strengthWeakness.weakest].correct}/${activeRecord.skillScores[strengthWeakness.weakest].total} câu (${getSkillAccuracyPercent(activeRecord.skillScores[strengthWeakness.weakest])}%)`}
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3688,9 +3714,9 @@ export function EvalView({
               {/* 4-Skill Bars & Strengths / Weaknesses */}
               <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
                 {/* 4-Skill Monochrome Horizontal Bar Chart */}
-                <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-5">
+                <div className="ui-card bento-tile space-y-4 p-3.5 sm:p-5 lg:col-span-5">
                   <div className="flex items-center justify-between">
-                    <h2 className="text-sm font-semibold text-[var(--text)]">
+                    <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
                       Kết quả 4 kỹ năng
                     </h2>
                     <span className="text-xs text-[var(--text-subtle)]">
@@ -3728,9 +3754,9 @@ export function EvalView({
                 </div>
 
                 {/* Strengths, Weaknesses & Quick-Jump Actions */}
-                <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-7">
+                <div className="ui-card bento-tile space-y-4 p-3.5 sm:p-5 lg:col-span-7">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-[var(--text)]">
+                    <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
                       Phân tích điểm mạnh & yếu
                     </h2>
                     <div className="flex flex-wrap items-center gap-2">
@@ -3848,13 +3874,13 @@ export function EvalView({
                 </div>
               </div>
 
-              {/* 4-Week Study Plan Table */}
-              <div className="ui-card space-y-3 p-3.5 sm:p-5">
+              {/* 4-Week Study Plan Table (Cream Paper Bento) */}
+              <div className="bento-tile bento-cream space-y-3 p-4 sm:p-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="font-editorial text-base font-semibold text-[var(--w-cream-ink)]">
                     Kế hoạch 4 tuần
                   </h2>
-                  <span className="text-xs text-[var(--text-subtle)]">
+                  <span className="rounded-full border border-[var(--w-cream-line)] bg-[var(--surface)]/80 px-2.5 py-0.5 text-xs font-medium text-[var(--text)]">
                     Ưu tiên: {SKILL_LABELS_VI[displayReport.recommendedFocus]}
                   </span>
                 </div>
@@ -3862,39 +3888,39 @@ export function EvalView({
                 <div className="overflow-x-auto">
                   <table className="w-full min-w-[540px] border-collapse text-left text-xs">
                     <thead>
-                      <tr className="border-b border-[var(--border)] text-[var(--text-subtle)]">
+                      <tr className="border-b border-[var(--w-cream-line)] bento-muted">
                         <th className="py-2 pr-4 font-medium">Tuần</th>
                         <th className="py-2 pr-4 font-medium">Trọng tâm</th>
                         <th className="py-2 pr-4 font-medium">Thời lượng</th>
                         <th className="py-2 font-medium">Hoạt động đề xuất</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-[var(--border)]">
+                    <tbody className="divide-y divide-[var(--w-cream-line)]">
                       {displayReport.studyPlan.map((weekItem) => (
                         <tr key={`week-${weekItem.week}`} className="align-top">
-                          <td className="tabular-nums py-3 pr-4 font-semibold text-[var(--text)] whitespace-nowrap">
+                          <td className="tabular-nums py-3 pr-4 font-semibold text-[var(--w-cream-ink)] whitespace-nowrap">
                             Tuần {weekItem.week}
                           </td>
                           <td className="py-3 pr-4">
-                            <div className="font-medium text-[var(--text)]">
+                            <div className="font-medium text-[var(--w-cream-ink)]">
                               {weekItem.title}
                             </div>
-                            <div className="mt-0.5 text-[var(--text-subtle)]">
+                            <div className="mt-0.5 bento-muted">
                               {weekItem.focus}
                             </div>
                           </td>
-                          <td className="tabular-nums py-3 pr-4 text-[var(--text-muted)] whitespace-nowrap">
+                          <td className="tabular-nums py-3 pr-4 bento-muted whitespace-nowrap">
                             {weekItem.dailyMinutes} phút/ngày
                           </td>
                           <td className="py-3">
-                            <ul className="space-y-1 text-[var(--text-muted)]">
+                            <ul className="space-y-1 bento-muted">
                               {weekItem.actions.map((action, aIdx) => (
                                 <li
                                   key={`w-${weekItem.week}-a-${aIdx}`}
                                   className="flex items-start gap-1.5"
                                 >
                                   <ArrowRight
-                                    className="mt-0.5 h-3 w-3 shrink-0 text-[var(--text-subtle)]"
+                                    className="mt-0.5 h-3 w-3 shrink-0 bento-muted"
                                     strokeWidth={1.7}
                                   />
                                   <span>{action}</span>

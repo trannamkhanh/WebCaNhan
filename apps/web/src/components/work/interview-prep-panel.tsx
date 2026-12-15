@@ -351,7 +351,7 @@ function InterviewCardModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
-        className="ui-card relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+        className="ui-card relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
@@ -1126,14 +1126,14 @@ export function InterviewPrepPanel() {
   return (
     <div data-testid="interview-prep-panel" className="space-y-4">
       {/* Header & Overview Card */}
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <MessageSquareText className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">
+              <h2 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Ôn Phản biện &amp; Phỏng vấn
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
@@ -1417,38 +1417,44 @@ export function InterviewPrepPanel() {
                   aria-pressed={false}
                   aria-label={`Lật thẻ câu hỏi: ${currentCard.question}`}
                   onClick={() => setFlipped(true)}
-                  className="ui-card-interactive flex min-h-[230px] w-full cursor-pointer flex-col justify-between p-4 text-left sm:min-h-[260px] sm:p-6"
+                  className="bento-tile-interactive bento-butter flex min-h-[230px] w-full cursor-pointer flex-col justify-between p-4 text-left sm:min-h-[260px] sm:p-6"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      <span className="rounded-md border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                         {INTERVIEW_CATEGORY_LABELS_VI[currentCard.category]}
                       </span>
                       <span
-                        className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]"
+                        className="rounded-md border border-[var(--w-butter-line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]"
                         style={getStatusBadgeStyle(currentCard, nowMs)}
                       >
                         {getStatusLabel(currentCard.status)}
                       </span>
                       {currentCard.isCustom && (
-                        <span className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                        <span
+                          className="rounded-md border border-[var(--w-butter-line)] px-2 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: "var(--w-butter-btn)",
+                            color: "var(--w-butter-btn-fg)",
+                          }}
+                        >
                           Tự tạo
                         </span>
                       )}
                     </div>
 
-                    <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                    <span className="tabular-nums text-[11px] bento-muted">
                       {formatNextReviewBadge(currentCard, nowMs)}
                     </span>
                   </div>
 
                   <div className="my-5 sm:my-7">
-                    <p className="text-base font-semibold leading-relaxed tracking-tight text-[var(--text)] sm:text-lg">
+                    <p className="font-editorial text-lg font-semibold leading-relaxed tracking-tight text-[var(--w-butter-ink)] sm:text-xl">
                       {currentCard.question}
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                  <div className="flex items-center justify-between text-[11px] bento-muted">
                     <span>Nhấn vào thẻ để xem dàn ý trả lời</span>
                     {currentCard.keyPoints.length > 0 && (
                       <span className="tabular-nums">
@@ -1459,50 +1465,50 @@ export function InterviewPrepPanel() {
                 </button>
               ) : (
                 /* Back Face */
-                <div className="ui-card relative flex min-h-[230px] flex-col justify-between p-4 sm:min-h-[260px] sm:p-6">
+                <div className="bento-tile bento-cream relative flex min-h-[230px] flex-col justify-between p-4 sm:min-h-[260px] sm:p-6">
                   <button
                     type="button"
                     aria-pressed={true}
                     aria-label="Úp lại thẻ câu hỏi"
                     onClick={() => setFlipped(false)}
-                    className="absolute inset-0 z-0 cursor-pointer rounded-[10px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                    className="absolute inset-0 z-0 cursor-pointer rounded-[22px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                   />
 
                   <div className="pointer-events-none relative z-10 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                        <span className="rounded-md border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                           {INTERVIEW_CATEGORY_LABELS_VI[currentCard.category]}
                         </span>
                         <span
-                          className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]"
+                          className="rounded-md border border-[var(--w-cream-line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]"
                           style={getStatusBadgeStyle(currentCard, nowMs)}
                         >
                           {getStatusLabel(currentCard.status)}
                         </span>
                         {currentCard.isCustom && (
-                          <span className="rounded-md border border-[var(--border-strong)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                          <span className="rounded-md border border-[var(--w-cream-line)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
                             Tự tạo
                           </span>
                         )}
                       </div>
 
-                      <span className="tabular-nums text-[11px] text-[var(--text-subtle)]">
+                      <span className="tabular-nums text-[11px] bento-muted">
                         {formatNextReviewBadge(currentCard, nowMs)}
                       </span>
                     </div>
 
-                    <p className="border-b border-[var(--border)] pb-3 text-xs font-medium leading-relaxed text-[var(--text-muted)]">
+                    <p className="font-editorial border-b border-[var(--w-cream-line)] pb-3 text-sm font-semibold leading-relaxed text-[var(--w-cream-ink)]">
                       {currentCard.question}
                     </p>
 
                     <div className="space-y-3">
-                      <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--text)]">
+                      <p className="whitespace-pre-line text-sm leading-relaxed text-[var(--w-cream-ink)]">
                         {currentCard.answer}
                       </p>
 
                       {currentCard.keyPoints.length > 0 && (
-                        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3.5 py-3">
+                        <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-3.5 py-3 text-[var(--text)]">
                           <div className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
                             Ý chính cần nêu
                           </div>
@@ -1516,7 +1522,7 @@ export function InterviewPrepPanel() {
                     </div>
                   </div>
 
-                  <div className="pointer-events-none relative z-10 mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3 text-[11px] text-[var(--text-subtle)]">
+                  <div className="pointer-events-none relative z-10 mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--w-cream-line)] pt-3 text-[11px] bento-muted">
                     <span>Nhấn vào thẻ để quay lại câu hỏi</span>
 
                     <div className="pointer-events-auto flex items-center gap-1.5">
@@ -1525,7 +1531,7 @@ export function InterviewPrepPanel() {
                           <button
                             type="button"
                             onClick={() => handleOpenEditModal(currentCard)}
-                            className="ui-btn-outline h-8 px-2.5 text-xs"
+                            className="ui-btn-outline h-8 border-[var(--w-cream-line)] px-2.5 text-xs"
                           >
                             <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
                             <span>Chỉnh sửa</span>
@@ -1537,7 +1543,7 @@ export function InterviewPrepPanel() {
                               void handleDeleteCard(currentCard);
                             }}
                             aria-label={`Xóa câu hỏi: ${currentCard.question}`}
-                            className="ui-btn-ghost h-8 px-2.5 text-xs text-[var(--text-muted)] hover:text-[var(--status-err)]"
+                            className="ui-btn-ghost h-8 px-2.5 text-xs text-[var(--w-cream-muted)] hover:text-[var(--status-err)]"
                           >
                             {deletingCardId === currentCard.id ? (
                               <Loader2
@@ -1561,7 +1567,7 @@ export function InterviewPrepPanel() {
                             onClick={() => {
                               void handleResetStarterCard(currentCard);
                             }}
-                            className="ui-btn-ghost h-8 px-2.5 text-xs"
+                            className="ui-btn-ghost h-8 px-2.5 text-xs text-[var(--w-cream-muted)] hover:text-[var(--w-cream-ink)]"
                           >
                             <RotateCcw
                               className="h-3.5 w-3.5"

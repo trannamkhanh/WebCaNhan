@@ -579,10 +579,16 @@ export function ProjectGitHubPanel({
           {/* 1. Repo Summary Card */}
           <section
             aria-label="Tổng quan kho mã nguồn"
-            className="ui-card space-y-3 p-4"
+            className="bento-tile bento-jet space-y-3 p-4 sm:p-5"
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 space-y-1">
+              <div className="min-w-0 space-y-1.5">
+                <div
+                  className="font-mono text-[11px] font-semibold uppercase tracking-[0.06em]"
+                  style={{ color: "var(--w-jet-accent)" }}
+                >
+                  $ github
+                </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <a
                     href={safeExternalUrl(
@@ -591,53 +597,60 @@ export function ProjectGitHubPanel({
                     )}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--text)] hover:underline focus-visible:underline"
+                    className="inline-flex items-center gap-1.5 font-mono text-sm font-semibold text-[var(--w-jet-ink)] hover:underline focus-visible:underline"
                   >
                     <span>{snapshot.repo.fullName}</span>
                     <ExternalLink
-                      className="h-3.5 w-3.5 shrink-0 text-[var(--text-subtle)]"
+                      className="h-3.5 w-3.5 shrink-0 bento-muted"
                       strokeWidth={1.7}
                       aria-hidden="true"
                     />
                   </a>
 
-                  <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  <span className="rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 text-[11px] font-medium text-[var(--w-jet-ink)]">
                     {snapshot.repo.isPrivate ? "Riêng tư" : "Công khai"}
                   </span>
                 </div>
 
                 {snapshot.repo.description && (
-                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                  <p className="text-xs leading-relaxed bento-muted">
                     {snapshot.repo.description}
                   </p>
                 )}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-muted)]">
+            <div className="flex flex-wrap items-center gap-2 border-t border-[var(--w-jet-line)] pt-3 text-xs">
               {snapshot.repo.language && (
-                <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium">
+                <span className="rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 font-mono text-[11px] font-medium text-[var(--w-jet-ink)]">
                   {snapshot.repo.language}
                 </span>
               )}
 
-              <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] tabular-nums">
-                <Star className="h-3 w-3" strokeWidth={1.7} />
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-[var(--w-jet-ink)]">
+                <Star
+                  className="h-3 w-3"
+                  strokeWidth={1.7}
+                  style={{ color: "var(--w-jet-accent)" }}
+                />
                 <span>{snapshot.repo.stars} sao</span>
               </span>
 
-              <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px]">
+              <span
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 font-mono text-[11px] font-semibold"
+                style={{ color: "var(--w-jet-accent)" }}
+              >
                 <GitBranch className="h-3 w-3" strokeWidth={1.7} />
                 <span>{snapshot.repo.defaultBranch}</span>
               </span>
 
-              <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] tabular-nums">
-                <CircleDot className="h-3 w-3" strokeWidth={1.7} />
+              <span className="inline-flex items-center gap-1 rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 text-[11px] tabular-nums text-[var(--w-jet-ink)]">
+                <CircleDot className="h-3 w-3 bento-muted" strokeWidth={1.7} />
                 <span>{snapshot.repo.openIssuesCount} issue mở</span>
               </span>
 
               {pushedDateLabel && (
-                <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] tabular-nums text-[var(--text-subtle)]">
+                <span className="rounded-md border border-[var(--w-jet-line)] bg-white/5 px-2 py-0.5 text-[11px] tabular-nums bento-muted">
                   Đẩy mã {pushedDateLabel}
                 </span>
               )}
@@ -675,7 +688,7 @@ export function ProjectGitHubPanel({
                     return (
                       <li
                         key={pr.number}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3"
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
                           <span className="font-mono font-medium text-[var(--text-muted)]">
@@ -759,7 +772,7 @@ export function ProjectGitHubPanel({
                     return (
                       <li
                         key={issue.number}
-                        className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3"
+                        className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3"
                       >
                         <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
                           <span className="font-mono font-medium text-[var(--text-muted)]">

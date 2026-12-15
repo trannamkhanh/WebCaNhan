@@ -913,13 +913,13 @@ export function DocAssistantPanel({
 
           {/* Summary results */}
           {summaryResult && (
-            <div className="space-y-3 pt-1">
-              <div className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)]/45 p-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="bento-tile bento-cream space-y-3.5 p-4 sm:p-5">
+              <div className="flex flex-col gap-3 border-b border-[var(--w-cream-line)] pb-3.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
                 <div className="min-w-0">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--text-subtle)]">
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.06em] bento-muted">
                     Kết quả tóm tắt
                   </p>
-                  <h2 className="truncate text-sm font-semibold text-[var(--text)]">
+                  <h2 className="font-editorial truncate text-lg font-semibold tracking-tight text-[var(--w-cream-ink)]">
                     {summaryResult.title}
                   </h2>
                 </div>
@@ -933,7 +933,7 @@ export function DocAssistantPanel({
                         "summary"
                       );
                     }}
-                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
+                    className="ui-btn-outline h-9 border-[var(--w-cream-line)] px-3 text-xs sm:h-8"
                   >
                     {copiedTarget === "summary" ? (
                       <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -953,7 +953,7 @@ export function DocAssistantPanel({
                     onClick={() => {
                       void handleSaveSummaryToNotes();
                     }}
-                    className="ui-btn-outline h-9 px-3 text-xs sm:h-8"
+                    className="ui-btn-outline h-9 border-[var(--w-cream-line)] px-3 text-xs sm:h-8"
                   >
                     {isSavingNote ? (
                       <Loader2
@@ -1000,7 +1000,7 @@ export function DocAssistantPanel({
               </div>
 
               {/* Overview card */}
-              <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5">
+              <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 p-3.5 text-[var(--text)]">
                 <h3 className="text-xs font-semibold text-[var(--text)]">
                   Tổng quan
                 </h3>
@@ -1011,7 +1011,7 @@ export function DocAssistantPanel({
 
               {/* Key points */}
               {summaryResult.keyPoints.length > 0 && (
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5">
+                <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 p-3.5 text-[var(--text)]">
                   <h3 className="text-xs font-semibold text-[var(--text)]">
                     Ý chính cần nhớ
                   </h3>
@@ -1028,7 +1028,7 @@ export function DocAssistantPanel({
 
               {/* Action items */}
               {summaryResult.actionItems.length > 0 && (
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5">
+                <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 p-3.5 text-[var(--text)]">
                   <div className="flex items-center gap-1.5">
                     <ListChecks
                       className="h-3.5 w-3.5 text-[var(--text-muted)]"
@@ -1057,7 +1057,7 @@ export function DocAssistantPanel({
 
               {/* Glossary */}
               {summaryResult.glossary.length > 0 && (
-                <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3.5">
+                <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 p-3.5 text-[var(--text)]">
                   <h3 className="text-xs font-semibold text-[var(--text)]">
                     Thuật ngữ chuyên ngành
                   </h3>
@@ -1065,7 +1065,7 @@ export function DocAssistantPanel({
                     {summaryResult.glossary.map((entry, idx) => (
                       <div
                         key={`${idx}-${entry.term}`}
-                        className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)]/45 px-3 py-2"
+                        className="rounded-xl border border-[var(--w-cream-line)] bg-[var(--surface)] px-3 py-2"
                       >
                         <dt className="text-xs font-semibold text-[var(--text)]">
                           {entry.term}

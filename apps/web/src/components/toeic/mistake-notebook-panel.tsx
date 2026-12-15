@@ -1135,28 +1135,28 @@ export function MistakeNotebookPanel({
   return (
     <section className="space-y-4">
       {/* Top Summary Bar & Primary Review CTA */}
-      <div className="ui-card flex flex-col gap-3.5 p-3.5 sm:gap-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+      <div className="bento-tile bento-crimson flex flex-col gap-3.5 p-4 sm:gap-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
         <div
           aria-label="Tổng quan sổ lỗi sai"
           className="grid grid-cols-3 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3"
         >
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 sm:px-3">
-            <div className="text-[11px] text-[var(--text-subtle)]">
+          <div className="rounded-2xl border border-[var(--w-crimson-line)] bg-black/15 px-3 py-2 sm:px-4">
+            <div className="text-[11px] bento-muted">
               Cần ôn hôm nay
             </div>
-            <div className="tabular-nums text-base font-bold text-[var(--text)]">
+            <div className="tabular-nums text-lg font-bold text-[var(--w-crimson-ink)]">
               {dueCount}
             </div>
           </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 sm:px-3">
-            <div className="text-[11px] text-[var(--text-subtle)]">Đang ôn</div>
-            <div className="tabular-nums text-base font-bold text-[var(--text)]">
+          <div className="rounded-2xl border border-[var(--w-crimson-line)] bg-black/15 px-3 py-2 sm:px-4">
+            <div className="text-[11px] bento-muted">Đang ôn</div>
+            <div className="tabular-nums text-lg font-bold text-[var(--w-crimson-ink)]">
               {learningCount}
             </div>
           </div>
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 sm:px-3">
-            <div className="text-[11px] text-[var(--text-subtle)]">Đã vững</div>
-            <div className="tabular-nums text-base font-bold text-[var(--text)]">
+          <div className="rounded-2xl border border-[var(--w-crimson-line)] bg-black/15 px-3 py-2 sm:px-4">
+            <div className="text-[11px] bento-muted">Đã vững</div>
+            <div className="tabular-nums text-lg font-bold text-[var(--w-crimson-ink)]">
               {masteredCount}
             </div>
           </div>
@@ -1166,9 +1166,9 @@ export function MistakeNotebookPanel({
           type="button"
           disabled={dueCount === 0}
           onClick={startReviewSession}
-          className="ui-btn-primary h-10 w-full px-4 text-xs sm:h-9 sm:w-auto"
+          className="inline-flex h-10 w-full cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#fff7f9] px-4 text-xs font-semibold text-[#7a1332] transition-colors hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#fff7f9] disabled:cursor-not-allowed disabled:opacity-50 sm:h-9 sm:w-auto"
         >
-          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.65} />
+          <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
           <span>Bắt đầu ôn ({dueCount} câu đến hạn)</span>
         </button>
       </div>
