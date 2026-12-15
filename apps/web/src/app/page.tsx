@@ -13,6 +13,7 @@ import {
   ProjectsView,
   type ProjectSubTab,
 } from "@/components/work/projects-view";
+import { TodayDashboardView } from "@/components/work/today-dashboard-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
@@ -68,6 +69,14 @@ const INITIAL_PROJECTS_DEEP_LINK: ProjectsDeepLinkState = {
 
 function renderView(
   activeView: NavViewId,
+  onNavigate: (view: NavViewId) => void,
+  onSelectNote: (noteId: string) => void,
+  onOpenProjectSubTab: (
+    subTab: ProjectSubTab,
+    projectId?: string | null
+  ) => void,
+  onOpenWebcamInterview: () => void,
+  onTogglePomodoro: () => void,
   onTodayEventCountChange: (count: number) => void,
   notesDeepLink: NotesDeepLinkState,
   onProjectOpenTaskCountChange: (count: number) => void,
@@ -83,6 +92,23 @@ function renderView(
   onDemoMistakesChange: (next: ToeicMistakeDoc[]) => void,
   onRecordDemoMistakes: (incoming: ToeicMistakeDoc[]) => void
 ): React.ReactNode {
+  if (activeView === "work-today") {
+    return (
+      <TodayDashboardView
+        onNavigate={onNavigate}
+        onSelectNote={onSelectNote}
+        onOpenProjectSubTab={onOpenProjectSubTab}
+        onOpenWebcamInterview={onOpenWebcamInterview}
+        onTogglePomodoro={onTogglePomodoro}
+        onTodayEventCountChange={onTodayEventCountChange}
+        onOpenTaskCountChange={onProjectOpenTaskCountChange}
+        onVocabDueCountChange={onVocabDueCountChange}
+        onLatestToeicScoreChange={onLatestToeicScoreChange}
+        onWeatherTempLabelChange={onWeatherTempLabelChange}
+      />
+    );
+  }
+
   if (activeView === "work-notes") {
     return (
       <NotesCalendarView
@@ -151,7 +177,7 @@ function renderView(
 export default function HomePage() {
   const { status, user, isOwner, isDemoMode, signOutUser } = useAuth();
   const { theme, toggleTheme } = useTheme();
-  const [activeView, setActiveView] = useState<NavViewId>("work-notes");
+  const [activeView, setActiveView] = useState<NavViewId>("work-today");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [pomodoroToggleSignal, setPomodoroToggleSignal] = useState(0);
@@ -374,6 +400,28 @@ export default function HomePage() {
     setActiveView("work-projects");
   }, []);
 
+  const handleOpenProjectSubTab = useCallback(
+    (subTab: ProjectSubTab, projectId?: string | null) => {
+      setPreferredVocabTier(null);
+      setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+      setProjectsDeepLink({
+        subTab,
+        projectId: projectId ?? null,
+        taskId: null,
+        resourceId: null,
+        pendingAction: null,
+        token: ++projectsSeqRef.current,
+      });
+      setActiveView("work-projects");
+    },
+    []
+  );
+
+  const handleOpenWebcamInterview = useCallback(() => {
+    handleNavigate("work-webcam");
+  }, [handleNavigate]);
+
   const handleTogglePomodoro = useCallback(() => {
     setPomodoroToggleSignal((prev) => prev + 1);
   }, []);
@@ -441,6 +489,11 @@ export default function HomePage() {
 
           {renderView(
             activeView,
+            handleNavigate,
+            handleSelectNoteFromPalette,
+            handleOpenProjectSubTab,
+            handleOpenWebcamInterview,
+            handleTogglePomodoro,
             setTodayEventCount,
             notesDeepLink,
             setProjectOpenTaskCount,

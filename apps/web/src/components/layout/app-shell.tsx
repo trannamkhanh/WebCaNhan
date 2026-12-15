@@ -12,6 +12,7 @@ import {
   FolderKanban,
   Gauge,
   Headphones,
+  LayoutDashboard,
   LayoutGrid,
   LogOut,
   Moon,
@@ -45,11 +46,12 @@ export interface AppShellProps {
 interface NavItemConfig {
   id: NavViewId;
   label: string;
-  group: "Cá nhân" | "TOEIC";
+  group: "Tổng quan" | "Cá nhân" | "TOEIC";
   icon: LucideIcon;
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
+  { id: "work-today", label: "Hôm nay", group: "Tổng quan", icon: LayoutDashboard },
   { id: "work-notes", label: "Ghi chú & Lịch", group: "Cá nhân", icon: CalendarDays },
   { id: "work-projects", label: "Dự án", group: "Cá nhân", icon: FolderKanban },
   { id: "work-weather", label: "Thời tiết", group: "Cá nhân", icon: CloudSun },
@@ -60,7 +62,11 @@ const NAV_ITEMS: NavItemConfig[] = [
   { id: "toeic-listening", label: "Luyện nghe", group: "TOEIC", icon: Headphones },
 ];
 
-const NAV_GROUPS: Array<"Cá nhân" | "TOEIC"> = ["Cá nhân", "TOEIC"];
+const NAV_GROUPS: Array<"Tổng quan" | "Cá nhân" | "TOEIC"> = [
+  "Tổng quan",
+  "Cá nhân",
+  "TOEIC",
+];
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -70,26 +76,31 @@ interface BeforeInstallPromptEvent extends Event {
 const MOBILE_PRIMARY_TABS: Array<{
   id: Extract<
     NavViewId,
-    "work-notes" | "toeic-eval" | "toeic-vocab" | "toeic-listening"
+    "work-today" | "work-notes" | "toeic-eval" | "toeic-vocab"
   >;
   label: string;
   icon: LucideIcon;
 }> = [
+  { id: "work-today", label: "Hôm nay", icon: LayoutDashboard },
   { id: "work-notes", label: "Ghi chú", icon: CalendarDays },
   { id: "toeic-eval", label: "Đánh giá", icon: Gauge },
   { id: "toeic-vocab", label: "Từ vựng", icon: BookOpen },
-  { id: "toeic-listening", label: "Nghe", icon: Headphones },
 ];
 
 const MOBILE_SECONDARY_VIEWS: Array<{
   id: Extract<
     NavViewId,
-    "work-projects" | "work-weather" | "work-webcam" | "work-converter"
+    | "work-projects"
+    | "toeic-listening"
+    | "work-weather"
+    | "work-webcam"
+    | "work-converter"
   >;
   label: string;
   icon: LucideIcon;
 }> = [
   { id: "work-projects", label: "Dự án", icon: FolderKanban },
+  { id: "toeic-listening", label: "Luyện nghe", icon: Headphones },
   { id: "work-weather", label: "Thời tiết", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", icon: Camera },
   { id: "work-converter", label: "Chuyển đổi file", icon: ArrowLeftRight },
@@ -123,6 +134,7 @@ export function AppShell({
 
   const isSecondaryActive =
     activeView === "work-projects" ||
+    activeView === "toeic-listening" ||
     activeView === "work-weather" ||
     activeView === "work-webcam" ||
     activeView === "work-converter";
@@ -214,7 +226,7 @@ export function AppShell({
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
         <button
           type="button"
-          onClick={() => handleSelectNav("work-notes")}
+          onClick={() => handleSelectNav("work-today")}
           className="rounded-md text-left text-[19px] font-bold tracking-[-0.04em] text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
           nook<span className="text-[var(--text-subtle)]">.</span>
@@ -324,7 +336,7 @@ export function AppShell({
               <div className="flex min-w-0 items-center gap-2 text-sm">
                 <button
                   type="button"
-                  onClick={() => handleSelectNav("work-notes")}
+                  onClick={() => handleSelectNav("work-today")}
                   className="shrink-0 rounded-md text-left text-[17px] font-bold tracking-[-0.04em] text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] sm:hidden"
                 >
                   nook<span className="text-[var(--text-subtle)]">.</span>

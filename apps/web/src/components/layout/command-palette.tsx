@@ -19,6 +19,7 @@ import {
   FolderKanban,
   Gauge,
   Headphones,
+  LayoutDashboard,
   ListChecks,
   Loader2,
   Moon,
@@ -141,6 +142,13 @@ const NAV_COMMANDS: Array<{
   keywords: string;
   icon: LucideIcon;
 }> = [
+  {
+    view: "work-today",
+    title: "Hôm nay",
+    subtitle: "Tổng quan · Bảng Bento việc trong ngày, đồ án và TOEIC",
+    keywords: "hom nay today dashboard bento tong quan viec",
+    icon: LayoutDashboard,
+  },
   {
     view: "work-notes",
     title: "Ghi chú & Lịch",

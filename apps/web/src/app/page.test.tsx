@@ -325,4 +325,44 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
       screen.getByRole("dialog", { name: /Lưu tài liệu mới/i })
     ).toBeTruthy();
   });
+
+  it("lands on Bento Hôm nay dashboard by default, supports interactive checklist/flashcard, and jumps into Ghi chú & Dự án", () => {
+    render(
+      <ThemeProvider>
+        <HomePage />
+      </ThemeProvider>
+    );
+
+    // Lands on Bento Hôm nay dashboard
+    expect(screen.getByRole("heading", { name: "Hôm nay" })).toBeTruthy();
+    expect(screen.getByText("Còn 2 việc")).toBeTruthy();
+
+    // Interactive checklist toggle updates remaining count right on HomePage
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: /Chốt đề cương chi tiết HK2/i })
+    );
+    expect(screen.getByText("Còn 1 việc")).toBeTruthy();
+
+    // Interactive TOEIC flashcard flip
+    fireEvent.click(screen.getByRole("button", { name: "Lật thẻ" }));
+    expect(
+      screen.getByRole("button", { name: "Xem mặt trước" })
+    ).toBeTruthy();
+
+    // Jump from Bento Hôm nay into Dự án Kanban
+    fireEvent.click(screen.getByRole("button", { name: "Xem Kanban" }));
+    expect(screen.getByTestId("kanban-col-idea")).toBeTruthy();
+
+    // Navigate back to Hôm nay via desktop sidebar and jump into Ghi chú & Lịch
+    const desktopNav = screen.getByRole("navigation", {
+      name: "Điều hướng chính",
+    });
+    fireEvent.click(within(desktopNav).getByRole("button", { name: "Hôm nay" }));
+    expect(screen.getByRole("heading", { name: "Hôm nay" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mở Ghi chú" }));
+    expect(
+      (screen.getByLabelText("Tiêu đề ghi chú") as HTMLInputElement).value
+    ).toBe("Lịch làm việc hôm nay");
+  });
 });
