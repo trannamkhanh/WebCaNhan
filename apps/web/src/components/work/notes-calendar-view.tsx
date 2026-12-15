@@ -2872,8 +2872,8 @@ export function NotesCalendarView({
 
             {/* Selected-Day Chronological Agenda (shown beneath Month & Week views) */}
             {calendarMode !== "agenda" && (
-              <div className="ui-card bento-tile overflow-hidden">
-                <div className="bento-butter flex flex-wrap items-center justify-between gap-2 border-x-0 border-t-0 border-b border-[var(--w-butter-line)] px-3.5 py-3 sm:px-4">
+              <div className="ui-card bento-tile bento-butter space-y-3 p-3.5 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--w-butter-line)] pb-3">
                   <div className="flex items-center gap-2">
                     <h3 className="font-editorial text-sm font-semibold tracking-tight text-[var(--w-butter-ink)]">
                       Lịch ngày {formatDateVi(selectedDate)}
@@ -2904,7 +2904,7 @@ export function NotesCalendarView({
                   </button>
                 </div>
 
-                <div className="p-3.5 sm:p-4">
+                <div className="rounded-[16px] border border-[var(--w-butter-line)] bg-[var(--surface)]/90 p-3 text-[var(--text)]">
                   {selectedDayOccurrences.length === 0 ? (
                     <p className="rounded-xl border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
                       Chưa có lịch nào trong ngày {formatDateVi(selectedDate)}.

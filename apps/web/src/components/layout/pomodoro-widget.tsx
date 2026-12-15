@@ -552,10 +552,10 @@ export const PomodoroWidget = forwardRef<
           role="dialog"
           aria-modal="false"
           aria-label="Đồng hồ Pomodoro"
-          className="ui-card fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] overflow-y-auto rounded-[20px] p-0 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
+          className="bento-tile bento-forest-soft fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] overflow-y-auto p-4 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
         >
-          <div className="bento-forest flex items-center justify-between rounded-t-[19px] border-x-0 border-t-0 border-b border-[var(--w-forest-line)] px-4 py-2.5">
-            <div className="flex items-center gap-2">
+          <div className="mb-3 flex items-center justify-between border-b border-[var(--w-forest-soft-line)] pb-2.5">
+            <div className="flex items-center gap-2 text-[var(--w-forest-soft-ink)]">
               <Timer className="h-4 w-4 shrink-0" strokeWidth={1.7} />
               <span className="font-editorial text-sm font-semibold tracking-tight">
                 Pomodoro
@@ -568,13 +568,13 @@ export const PomodoroWidget = forwardRef<
                 pillButtonRef.current?.focus();
               }}
               aria-label="Đóng đồng hồ Pomodoro"
-              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--w-forest-ink)] transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-forest-ink)]"
+              className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-[var(--w-forest-soft-ink)] transition-colors hover:bg-black/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-forest-soft-ink)]"
             >
               <X className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
           </div>
 
-          <div className="space-y-3.5 p-4">
+          <div className="space-y-3.5 rounded-[16px] border border-[var(--w-forest-soft-line)] bg-[var(--surface)] p-3.5 text-[var(--text)]">
           {completionBanner && renderCompletionBanner()}
 
           {/* Mode tabs */}

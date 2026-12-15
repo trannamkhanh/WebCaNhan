@@ -896,14 +896,14 @@ export function WebcamView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card bento-tile overflow-hidden">
-        {/* Peach Studio Header Banner */}
-        <div className="bento-peach border-x-0 border-t-0 border-b border-[var(--w-peach-line)] px-3.5 py-3.5 sm:px-5 sm:py-4">
+      <div className="bento-tile bento-peach space-y-4 p-3.5 sm:p-5">
+        {/* Studio Header */}
+        <div>
           {/* 2-Tab Studio Bar */}
           <div
             role="tablist"
             aria-label="Chế độ phòng luyện"
-            className={`flex gap-1 overflow-x-auto rounded-lg border border-[var(--w-peach-line)] bg-[var(--surface)]/65 p-1 no-scrollbar sm:inline-grid sm:grid-cols-2 ${
+            className={`flex gap-1 overflow-x-auto rounded-xl border border-[var(--w-peach-line)] bg-[var(--surface)]/65 p-1 no-scrollbar sm:inline-grid sm:grid-cols-2 ${
               activeTab === "studio" ? "mb-4" : ""
             }`}
           >
@@ -1056,11 +1056,11 @@ export function WebcamView() {
           )}
         </div>
 
-        <div className="p-3.5 sm:p-5">
+        <div>
           {activeTab === "studio" ? (
             <>
         {/* Viewfinder */}
-        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[22px] border border-[var(--border)] bg-[#0f1014] sm:aspect-video">
+        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[18px] border border-[var(--w-peach-line)] bg-[#0f1014] sm:aspect-video">
           <video
             ref={videoRef}
             autoPlay
@@ -1243,7 +1243,7 @@ export function WebcamView() {
               <span>Lưới căn khung</span>
             </button>
 
-            <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)] sm:h-8">
+            <label className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-xl border border-[var(--w-peach-line)] bg-[var(--surface)]/90 px-3 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)] sm:h-8">
               <input
                 type="checkbox"
                 checked={recordWithAudio}
@@ -1268,7 +1268,7 @@ export function WebcamView() {
               className={
                 teleprompterOpen
                   ? "ui-btn-primary h-9 px-3 text-xs sm:h-8"
-                  : "ui-btn-outline h-9 px-3 text-xs sm:h-8"
+                  : "ui-btn-outline h-9 border-[var(--w-peach-line)] px-3 text-xs sm:h-8"
               }
             >
               <ScrollText className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -1281,7 +1281,7 @@ export function WebcamView() {
               <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-2">
                 <label
                   htmlFor="webcam-device-select"
-                  className="text-xs font-medium text-[var(--text-muted)]"
+                  className="text-xs font-medium text-[var(--w-peach-muted)]"
                 >
                   Thiết bị
                 </label>
@@ -1289,7 +1289,7 @@ export function WebcamView() {
                   id="webcam-device-select"
                   value={selectedDeviceId}
                   onChange={(e) => handleDeviceChange(e.target.value)}
-                  className="ui-input h-9 w-full px-2.5 text-xs sm:h-8 sm:w-auto sm:min-w-[180px]"
+                  className="ui-input h-9 w-full border-[var(--w-peach-line)] px-2.5 text-xs sm:h-8 sm:w-auto sm:min-w-[180px]"
                 >
                   {devices.map((device) => (
                     <option key={device.deviceId} value={device.deviceId}>
@@ -1301,7 +1301,7 @@ export function WebcamView() {
             )}
 
             {lastSavedName && (
-              <span className="truncate text-xs text-[var(--text-muted)]">
+              <span className="truncate text-xs text-[var(--w-peach-muted)]">
                 Đã lưu {lastSavedName}
               </span>
             )}
@@ -1309,7 +1309,7 @@ export function WebcamView() {
         </div>
 
         {teleprompterOpen && (
-          <div className="mt-4 border-t border-[var(--w-peach-line)]/50 pt-4 [&>div]:rounded-[22px]">
+          <div className="mt-4 rounded-[18px] border border-[var(--w-peach-line)] bg-[var(--surface)] p-3.5 text-[var(--text)] sm:p-4">
             <TeleprompterPanel
               script={teleprompterScript}
               onScriptChange={setTeleprompterScript}
@@ -1331,7 +1331,9 @@ export function WebcamView() {
         )}
             </>
           ) : (
-            <InterviewPrepPanel />
+            <div className="rounded-[18px] border border-[var(--w-peach-line)] bg-[var(--surface)] p-3.5 text-[var(--text)] sm:p-4">
+              <InterviewPrepPanel />
+            </div>
           )}
         </div>
       </div>
