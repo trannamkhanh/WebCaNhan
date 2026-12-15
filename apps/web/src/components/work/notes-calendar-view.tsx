@@ -2719,7 +2719,7 @@ export function NotesCalendarView({
                           <span
                             className={`tabular-nums inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1 text-xs ${
                               isSelected
-                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-white"
+                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-[var(--accent-fg)]"
                                 : isToday
                                   ? "border border-[var(--w-lavender-bar-fg)] font-semibold text-[var(--text)]"
                                   : inCurrentMonth
@@ -2787,7 +2787,7 @@ export function NotesCalendarView({
                           <span
                             className={`tabular-nums rounded-md px-1.5 py-0.5 text-xs ${
                               isSelected
-                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-white"
+                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-[var(--accent-fg)]"
                                 : isToday
                                   ? "border border-[var(--w-lavender-bar-fg)] font-semibold text-[var(--text)]"
                                   : "font-medium text-[var(--text)]"
@@ -2873,7 +2873,7 @@ export function NotesCalendarView({
             {/* Selected-Day Chronological Agenda (shown beneath Month & Week views) */}
             {calendarMode !== "agenda" && (
               <div className="ui-card bento-tile overflow-hidden">
-                <div className="bento-butter flex flex-wrap items-center justify-between gap-2 border-b border-[var(--w-butter-line)] px-3.5 py-3 sm:px-4">
+                <div className="bento-butter flex flex-wrap items-center justify-between gap-2 border-x-0 border-t-0 border-b border-[var(--w-butter-line)] px-3.5 py-3 sm:px-4">
                   <div className="flex items-center gap-2">
                     <h3 className="font-editorial text-sm font-semibold tracking-tight text-[var(--w-butter-ink)]">
                       Lịch ngày {formatDateVi(selectedDate)}

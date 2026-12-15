@@ -287,7 +287,12 @@ export function computeDiagnosticSkillPercentages(
 ): Array<{ skill: DiagnosticSkill; label: string; pct: number }> {
   return DIAGNOSTIC_SKILL_LABELS.map(({ skill, label }) => {
     const score = record?.skillScores?.[skill];
-    if (!score || score.total <= 0) {
+    if (
+      !score ||
+      !Number.isFinite(score.correct) ||
+      !Number.isFinite(score.total) ||
+      score.total <= 0
+    ) {
       return { skill, label, pct: 0 };
     }
     const pct = Math.min(

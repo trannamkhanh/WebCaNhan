@@ -326,6 +326,24 @@ describe("today summary helpers", () => {
         { skill: "reading", label: "Đọc hiểu", pct: 100 },
       ]);
     });
+
+    it("returns zero percentages when score values are NaN or Infinity", () => {
+      const nonFiniteRecord = {
+        skillScores: {
+          listening: { correct: Number.NaN, total: 10 },
+          vocabulary: { correct: 5, total: Number.POSITIVE_INFINITY },
+          grammar: { correct: Number.POSITIVE_INFINITY, total: 10 },
+          reading: { correct: 3, total: Number.NaN },
+        },
+      } as DiagnosticRecord;
+
+      expect(computeDiagnosticSkillPercentages(nonFiniteRecord)).toEqual([
+        { skill: "listening", label: "Nghe", pct: 0 },
+        { skill: "vocabulary", label: "Từ vựng", pct: 0 },
+        { skill: "grammar", label: "Ngữ pháp", pct: 0 },
+        { skill: "reading", label: "Đọc hiểu", pct: 0 },
+      ]);
+    });
   });
 
   describe("countTodayPomodoroSessions", () => {

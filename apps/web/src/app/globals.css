@@ -466,6 +466,7 @@
 
     .ui-card-interactive:hover,
     .bento-tile-interactive:hover,
+    .bento-tile-interactive:active,
     .ui-btn-primary:hover:not(:disabled),
     .ui-btn-outline:hover:not(:disabled),
     .ui-option-hover:hover:not(:disabled) {

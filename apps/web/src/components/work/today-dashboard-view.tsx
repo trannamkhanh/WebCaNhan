@@ -750,7 +750,10 @@ export function TodayDashboardView({
   // Live Mode Firestore collections state
   const [liveNotes, setLiveNotes] = useState<NoteDoc[]>([]);
   const [liveEvents, setLiveEvents] = useState<CalendarEventDoc[]>([]);
-  const [liveProjects, setLiveProjects] = useState<ProjectDoc[]>([]);
+  const [liveProjects, setLiveProjects] = useState<{
+    uid: string | null;
+    items: ProjectDoc[];
+  }>({ uid: null, items: [] });
   const [liveTasks, setLiveTasks] = useState<ProjectTaskDoc[]>([]);
   const [liveVocabProgress, setLiveVocabProgress] = useState<
     Record<string, VocabProgress>
@@ -837,7 +840,7 @@ export function TodayDashboardView({
     if (!isLiveMode || !liveUid) {
       setLiveNotes([]);
       setLiveEvents([]);
-      setLiveProjects([]);
+      setLiveProjects({ uid: null, items: [] });
       setLiveTasks([]);
       setLiveVocabProgress({});
       setLiveCustomVocab([]);
@@ -915,7 +918,7 @@ export function TodayDashboardView({
               ? a.createdAt - b.createdAt
               : a.id.localeCompare(b.id)
           );
-        setLiveProjects(parsed);
+        setLiveProjects({ uid: liveUid, items: parsed });
         clearColError("projects");
       },
       recordColError("projects")
@@ -1151,7 +1154,9 @@ export function TodayDashboardView({
 
   const activeEvents = isLiveMode ? liveEvents : demoSeed.events;
   const activeProjects = isLiveMode
-    ? liveProjects
+    ? liveProjects.uid === liveUid
+      ? liveProjects.items
+      : []
     : demoSeed.projectsData.projects;
   const activeTasks = isLiveMode ? liveTasks : demoSeed.projectsData.tasks;
   const activeProject = activeProjects[0] ?? null;

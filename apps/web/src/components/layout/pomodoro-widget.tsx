@@ -554,7 +554,7 @@ export const PomodoroWidget = forwardRef<
           aria-label="Đồng hồ Pomodoro"
           className="ui-card fixed right-4 left-4 top-[calc(3.5rem+env(safe-area-inset-top))] z-40 max-h-[80dvh] overflow-y-auto rounded-[20px] p-0 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:max-h-none sm:w-80 sm:overflow-visible"
         >
-          <div className="bento-forest flex items-center justify-between rounded-t-[19px] border-b border-[var(--w-forest-line)] px-4 py-2.5">
+          <div className="bento-forest flex items-center justify-between rounded-t-[19px] border-x-0 border-t-0 border-b border-[var(--w-forest-line)] px-4 py-2.5">
             <div className="flex items-center gap-2">
               <Timer className="h-4 w-4 shrink-0" strokeWidth={1.7} />
               <span className="font-editorial text-sm font-semibold tracking-tight">
