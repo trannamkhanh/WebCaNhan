@@ -284,9 +284,12 @@ describe("LoginScreen mobile sign-in & in-app browser UX", () => {
     );
     expect(screen.getByText("Còn 1 việc")).toBeTruthy();
 
-    // Switch preview tab to Đồ án HK2
-    fireEvent.click(screen.getByRole("tab", { name: /Đồ án HK2/i }));
-    expect(screen.getByText("Kanban Đồ án chuyên ngành HK2")).toBeTruthy();
+    // Switch preview tab to Đồ án
+    fireEvent.click(screen.getByRole("tab", { name: /Đồ án/i }));
+    expect(screen.getByText("Kanban Đồ án Cá nhân")).toBeTruthy();
+
+    // Redundant middle capability bar must not be rendered
+    expect(screen.queryByRole("button", { name: /Ghi chú & Lịch/i })).toBeNull();
 
     // Switch preview tab to TOEIC and flip sample flashcard
     fireEvent.click(screen.getByRole("tab", { name: /TOEIC/i }));

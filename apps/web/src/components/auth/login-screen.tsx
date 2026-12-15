@@ -62,52 +62,42 @@ const INITIAL_PREVIEW_TASKS: PreviewTask[] = [
 const PREVIEW_TABS: {
   id: PreviewTabId;
   label: string;
-  shortLabel: string;
   meta: string;
   dotVar: string;
   activeDotVar: string;
   bentoClass: string;
-  capabilityLabel: string;
 }[] = [
   {
     id: "today",
     label: "Hôm nay",
-    shortLabel: "Hôm nay",
     meta: "3 việc",
     dotVar: "var(--dot-today)",
     activeDotVar: "var(--dot-today)",
     bentoClass: "bento-cream",
-    capabilityLabel: "Ghi chú & Lịch",
   },
   {
     id: "projects",
-    label: "Đồ án HK2",
-    shortLabel: "Đồ án",
+    label: "Đồ án",
     meta: "14 ngày",
     dotVar: "var(--dot-projects)",
     activeDotVar: "var(--w-crimson-dot-on)",
     bentoClass: "bento-crimson",
-    capabilityLabel: "Đồ án HK2 & GitHub",
   },
   {
     id: "toeic",
     label: "TOEIC",
-    shortLabel: "TOEIC",
     meta: "750+",
     dotVar: "var(--dot-eval)",
     activeDotVar: "var(--dot-eval)",
     bentoClass: "bento-lavender",
-    capabilityLabel: "TOEIC 4 kỹ năng",
   },
   {
     id: "tools",
     label: "Tiện ích",
-    shortLabel: "Tiện ích",
     meta: "7 công cụ",
     dotVar: "var(--dot-converter)",
     activeDotVar: "var(--dot-converter)",
     bentoClass: "bento-forest-soft",
-    capabilityLabel: "PDF · OCR · Webcam",
   },
 ];
 
@@ -446,16 +436,16 @@ export function LoginScreen() {
     );
   }
 
-  // Signed-out Landing Page: Mẫu 2 — Yasir Crisp Browser Stage + Flat Bento Palette + Tactile Buttons
+  // Signed-out Landing Page: Mẫu 2 — Yasir Crisp Browser Stage + Flat Bento Palette + Single-Viewport Fit
   return (
-    <div className="relative min-h-[100dvh] bg-[var(--bg)] px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[var(--text)] sm:px-6 lg:px-8">
+    <div className="relative flex min-h-[100dvh] flex-col bg-[var(--bg)] px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1.25rem,env(safe-area-inset-bottom))] text-[var(--text)] sm:px-6 lg:px-8">
       <ParticleCanvas intensity="full" />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-col">
+      <div className="relative z-10 mx-auto flex w-full max-w-5xl flex-1 flex-col">
         {/* Minimal Floating Capsule Navbar */}
-        <header className="flex items-center justify-between gap-3 py-2 sm:py-3">
+        <header className="flex items-center justify-between gap-3 py-1.5 sm:py-2">
           <div className="flex items-center gap-2.5">
-            <span className="font-editorial text-[24px] font-bold tracking-[-0.04em] text-[var(--text)]">
+            <span className="font-editorial text-[22px] font-bold tracking-[-0.04em] text-[var(--text)] sm:text-[24px]">
               nook<span className="text-[var(--text-subtle)]">.</span>
             </span>
             <span className="hidden items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1 sm:inline-flex">
@@ -475,7 +465,7 @@ export function LoginScreen() {
                   type="button"
                   onClick={() => setPreviewTab(tab.id)}
                   aria-pressed={active}
-                  className={`ui-btn-pill px-3.5 py-1.5 text-xs ${
+                  className={`ui-btn-pill px-3.5 py-1 text-xs ${
                     active
                       ? `${tab.bentoClass} font-semibold`
                       : "border-transparent bg-transparent text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
@@ -504,7 +494,7 @@ export function LoginScreen() {
                   : "Chuyển sang giao diện tối"
               }
               title={theme === "dark" ? "Giao diện sáng" : "Giao diện tối"}
-              className="ui-btn-outline group h-10 w-10 rounded-full p-0 sm:h-9 sm:w-9"
+              className="ui-btn-outline group h-9 w-9 rounded-full p-0"
             >
               {theme === "dark" ? (
                 <Sun
@@ -525,7 +515,7 @@ export function LoginScreen() {
                 void handleGoogleSignIn();
               }}
               disabled={submitting}
-              className="ui-btn-cta h-10 px-4 text-xs sm:h-9"
+              className="ui-btn-cta h-9 px-4 text-xs"
             >
               <span>Đăng nhập</span>
               <ArrowRight
@@ -536,19 +526,19 @@ export function LoginScreen() {
           </div>
         </header>
 
-        <main className="mt-6 flex flex-col items-center sm:mt-10">
+        <main className="my-auto flex flex-col items-center py-2 sm:py-3">
           {/* Crisp Centered Two-Tone Hero */}
-          <div className="mx-auto flex w-full max-w-3xl flex-col items-center text-center">
-            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1 text-xs text-[var(--text-muted)]">
+          <div className="mx-auto flex w-full max-w-4xl flex-col items-center text-center">
+            <div className="inline-flex items-center gap-2 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-0.5 text-[11px] text-[var(--text-muted)]">
               <BentoDotsCluster />
-              <span className="font-mono text-[11px] font-semibold text-[var(--text)]">
+              <span className="font-mono font-semibold text-[var(--text)]">
                 nook.
               </span>
               <span aria-hidden="true">·</span>
               <span>Không gian làm việc &amp; luyện thi riêng tư</span>
             </div>
 
-            <h1 className="font-editorial mt-5 text-[32px] leading-[1.1] font-bold tracking-[-0.036em] sm:text-5xl sm:leading-[1.08]">
+            <h1 className="font-editorial mt-3 text-[28px] leading-[1.1] font-bold tracking-[-0.036em] sm:text-[36px] lg:text-[42px] lg:leading-[1.08]">
               <span className="text-[var(--text-muted)]">
                 Mọi đầu việc hàng ngày,
               </span>
@@ -558,15 +548,15 @@ export function LoginScreen() {
               </span>
             </h1>
 
-            <p className="mt-4 max-w-xl text-sm leading-relaxed text-[var(--text-muted)] sm:text-[15px]">
-              Ghi chú tự nhận lịch, theo dõi đồ án HK2 cùng GitHub, lộ trình ôn
-              luyện TOEIC 4 kỹ năng và bộ tiện ích xử lý tài liệu ngay trên
+            <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-[var(--text-muted)] sm:text-sm">
+              Ghi chú tự nhận lịch, theo dõi đồ án cá nhân cùng GitHub, lộ trình
+              ôn luyện TOEIC 4 kỹ năng và bộ tiện ích xử lý tài liệu ngay trên
               trình duyệt.
             </p>
 
             {/* In-App Browser Warning & Auth Error Alerts (always above the fold) */}
             {(inAppBrowserName || errorMessage) && (
-              <div className="mt-5 w-full max-w-md space-y-3 text-left">
+              <div className="mt-3.5 w-full max-w-md space-y-2.5 text-left">
                 {inAppBrowserName && (
                   <div
                     role="alert"
@@ -674,14 +664,14 @@ export function LoginScreen() {
             )}
 
             {/* Primary Tactile CTA Buttons */}
-            <div className="mt-6 flex w-full flex-col items-center justify-center gap-2.5 sm:w-auto sm:flex-row sm:gap-3">
+            <div className="mt-4 flex w-full flex-col items-center justify-center gap-2 sm:w-auto sm:flex-row sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => {
                   void handleGoogleSignIn();
                 }}
                 disabled={submitting}
-                className="ui-btn-cta h-12 w-full px-6 text-sm sm:w-auto"
+                className="ui-btn-cta h-11 w-full px-5 text-sm sm:w-auto"
               >
                 {submittingMode === "popup" ? (
                   <>
@@ -710,7 +700,7 @@ export function LoginScreen() {
                     void handleGoogleRedirectSignIn();
                   }}
                   disabled={submitting}
-                  className="ui-btn-outline h-12 w-full rounded-full px-5 text-xs sm:w-auto"
+                  className="ui-btn-outline h-11 w-full rounded-full px-5 text-xs sm:w-auto"
                 >
                   {submittingMode === "redirect" ? (
                     <>
@@ -733,53 +723,27 @@ export function LoginScreen() {
               )}
             </div>
 
-            <p className="mt-3 text-xs text-[var(--text-subtle)]">
+            <p className="mt-2 text-[11.5px] text-[var(--text-subtle)]">
               Chỉ những tài khoản Gmail được chủ không gian cấp quyền mới có thể
               truy cập.
             </p>
-
-            {/* Interactive Flat Bento Capability Strip */}
-            <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
-              {PREVIEW_TABS.map((tab) => {
-                const active = previewTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setPreviewTab(tab.id)}
-                    className={`ui-btn-pill px-3 py-1.5 text-xs ${tab.bentoClass} ${
-                      active
-                        ? "ring-2 ring-[var(--ring)] ring-offset-2 ring-offset-[var(--bg)]"
-                        : "opacity-85 hover:opacity-100"
-                    }`}
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="h-1.5 w-1.5 rounded-full"
-                      style={{ backgroundColor: tab.activeDotVar }}
-                    />
-                    <span>{tab.capabilityLabel}</span>
-                  </button>
-                );
-              })}
-            </div>
           </div>
 
           {/* Signature Browser-Framed Interactive Bento Workspace Stage */}
           <section
             aria-label="Xem trước không gian làm việc nook"
-            className="mt-8 w-full rounded-[26px] border border-[var(--border-strong)] bg-[var(--surface-muted)] p-2 sm:mt-10 sm:p-3"
+            className="mt-4 w-full rounded-[24px] border border-[var(--border-strong)] bg-[var(--surface-muted)] p-1.5 sm:mt-5 sm:p-2"
           >
-            <div className="overflow-hidden rounded-[20px] border border-[var(--border)] bg-[var(--bg)]">
+            <div className="overflow-hidden rounded-[18px] border border-[var(--border)] bg-[var(--bg)]">
               {/* Minimal Browser Window Bar */}
-              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-4 py-2.5">
+              <div className="flex items-center justify-between gap-3 border-b border-[var(--border)] bg-[var(--surface)] px-3.5 py-2">
                 <div className="flex items-center gap-1.5" aria-hidden="true">
                   <span className="h-2.5 w-2.5 rounded-full bg-[var(--border-strong)]" />
                   <span className="h-2.5 w-2.5 rounded-full bg-[var(--border-strong)]" />
                   <span className="h-2.5 w-2.5 rounded-full bg-[var(--border-strong)]" />
                 </div>
 
-                <div className="truncate rounded-full border border-[var(--border)] bg-[var(--bg)] px-3.5 py-1 font-mono text-[11px] text-[var(--text-muted)]">
+                <div className="truncate rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
                   nook-desk.vercel.app
                 </div>
 
@@ -789,10 +753,10 @@ export function LoginScreen() {
               </div>
 
               {/* Embedded Interactive Workspace (Matches nook. Mẫu A Sidebar + Bento Tiles) */}
-              <div className="grid grid-cols-1 gap-3.5 p-3.5 sm:p-4 md:grid-cols-12">
+              <div className="grid grid-cols-1 gap-2.5 p-2.5 sm:p-3 md:grid-cols-12">
                 {/* Mini Floating Bento Sidebar */}
-                <aside className="rounded-[18px] border border-[var(--border)] bg-[var(--surface)] p-2.5 md:col-span-3 md:p-3">
-                  <div className="mb-2.5 hidden items-center justify-between px-2 md:flex">
+                <aside className="rounded-[16px] border border-[var(--border)] bg-[var(--surface)] p-2 md:col-span-3 md:p-2.5">
+                  <div className="mb-2 hidden items-center justify-between px-2 md:flex">
                     <span className="font-editorial text-sm font-bold tracking-[-0.04em] text-[var(--text)]">
                       nook<span className="text-[var(--text-subtle)]">.</span>
                     </span>
@@ -815,7 +779,7 @@ export function LoginScreen() {
                           role="tab"
                           aria-selected={active}
                           onClick={() => setPreviewTab(tab.id)}
-                          className={`flex shrink-0 items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium transition-all duration-150 md:w-full ${
+                          className={`flex shrink-0 items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-all duration-150 md:w-full ${
                             active
                               ? `${tab.bentoClass} font-semibold md:translate-x-0.5`
                               : "border-transparent bg-transparent text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)] md:hover:translate-x-0.5"
@@ -843,12 +807,12 @@ export function LoginScreen() {
                 </aside>
 
                 {/* Live Interactive Bento Tiles Canvas */}
-                <div className="space-y-3 md:col-span-9">
+                <div className="space-y-2.5 md:col-span-9 md:min-h-[248px]">
                   {previewTab === "today" && (
                     <>
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                         {/* Bento Cream: Interactive Checklist */}
-                        <div className="bento-tile bento-cream p-4 sm:col-span-2">
+                        <div className="bento-tile bento-cream p-3.5 sm:col-span-2">
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2">
                               <Calendar className="h-4 w-4" strokeWidth={1.7} />
@@ -861,14 +825,14 @@ export function LoginScreen() {
                             </span>
                           </div>
 
-                          <div className="mt-3 space-y-2">
+                          <div className="mt-2.5 space-y-1.5">
                             {previewTasks.map((task) => (
                               <button
                                 key={task.id}
                                 type="button"
                                 onClick={() => togglePreviewTask(task.id)}
                                 aria-pressed={task.done}
-                                className="ui-option-hover flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs text-[var(--text)]"
+                                className="ui-option-hover flex w-full items-center justify-between gap-3 px-2.5 py-1.5 text-left text-xs text-[var(--text)]"
                               >
                                 <span className="flex min-w-0 items-center gap-2.5">
                                   <span
@@ -910,11 +874,11 @@ export function LoginScreen() {
                         </div>
 
                         {/* Bento Sky: Weather Snapshot */}
-                        <div className="bento-tile-interactive bento-sky flex flex-col justify-between p-4">
+                        <div className="bento-tile-interactive bento-sky flex flex-col justify-between p-3.5">
                           <div className="bento-muted font-mono text-[11px] uppercase tracking-wide">
                             Thời tiết · Đà Nẵng
                           </div>
-                          <div className="my-3 flex items-end justify-between gap-2">
+                          <div className="my-2 flex items-end justify-between gap-2">
                             <span className="font-editorial text-3xl font-bold tabular-nums">
                               26°C
                             </span>
@@ -926,9 +890,9 @@ export function LoginScreen() {
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                         {/* Bento Lavender: TOEIC Progress */}
-                        <div className="bento-tile-interactive bento-lavender p-4">
+                        <div className="bento-tile-interactive bento-lavender p-3.5">
                           <div className="flex items-center justify-between text-xs">
                             <span className="flex items-center gap-1.5 font-bold">
                               <GraduationCap
@@ -942,7 +906,7 @@ export function LoginScreen() {
                             </span>
                           </div>
                           <div
-                            className="mt-3 h-2 w-full overflow-hidden rounded-full"
+                            className="mt-2.5 h-2 w-full overflow-hidden rounded-full"
                             style={{
                               backgroundColor: "var(--w-lavender-bar-bg)",
                             }}
@@ -955,20 +919,20 @@ export function LoginScreen() {
                               }}
                             />
                           </div>
-                          <p className="bento-muted mt-2.5 text-xs">
+                          <p className="bento-muted mt-2 text-xs">
                             Sổ lỗi sai hôm nay: 6 câu cần ôn theo lịch lặp.
                           </p>
                         </div>
 
-                        {/* Bento Crimson: HK2 Capstone Countdown */}
-                        <div className="bento-tile-interactive bento-crimson p-4">
+                        {/* Bento Crimson: Personal Project Countdown */}
+                        <div className="bento-tile-interactive bento-crimson p-3.5">
                           <div className="flex items-center justify-between text-xs">
                             <span className="flex items-center gap-1.5 font-bold">
                               <FolderKanban
                                 className="h-3.5 w-3.5"
                                 strokeWidth={1.8}
                               />
-                              <span>Đếm ngược bảo vệ HK2</span>
+                              <span>Đếm ngược mốc đồ án</span>
                             </span>
                             <span className="font-mono font-bold tabular-nums">
                               14 ngày
@@ -976,7 +940,7 @@ export function LoginScreen() {
                           </div>
                           <div
                             aria-hidden="true"
-                            className="mt-3 flex items-center gap-1.5"
+                            className="mt-2.5 flex items-center gap-1.5"
                           >
                             {COUNTDOWN_DOTS.map((done, idx) => (
                               <span
@@ -990,7 +954,7 @@ export function LoginScreen() {
                               />
                             ))}
                           </div>
-                          <p className="bento-muted mt-2.5 text-xs">
+                          <p className="bento-muted mt-2 text-xs">
                             Mốc kế tiếp: Hoàn thiện chương 3 &amp; chạy thử sản
                             phẩm.
                           </p>
@@ -1000,8 +964,8 @@ export function LoginScreen() {
                   )}
 
                   {previewTab === "projects" && (
-                    <div className="space-y-3">
-                      <div className="bento-tile bento-crimson p-4">
+                    <div className="space-y-2.5">
+                      <div className="bento-tile bento-crimson p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <FolderKanban
@@ -1009,7 +973,7 @@ export function LoginScreen() {
                               strokeWidth={1.8}
                             />
                             <span className="text-sm font-bold">
-                              Kanban Đồ án chuyên ngành HK2
+                              Kanban Đồ án Cá nhân
                             </span>
                           </div>
                           <span className="bento-muted font-mono text-xs font-semibold">
@@ -1017,38 +981,38 @@ export function LoginScreen() {
                           </span>
                         </div>
 
-                        <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text)]">
+                        <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
                             <div className="font-mono text-[10px] font-semibold uppercase text-[var(--text-subtle)]">
                               Cần làm (2)
                             </div>
-                            <p className="mt-1.5 font-medium">
+                            <p className="mt-1 font-medium">
                               Chuẩn bị slide bảo vệ 12 trang
                             </p>
                           </div>
-                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text)]">
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
                             <div className="font-mono text-[10px] font-semibold uppercase text-[var(--text-subtle)]">
                               Đang làm (1)
                             </div>
-                            <p className="mt-1.5 font-medium">
+                            <p className="mt-1 font-medium">
                               Kiểm thử tốc độ &amp; rà soát trích dẫn IEEE
                             </p>
                           </div>
-                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text)]">
+                          <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
                             <div
                               className="font-mono text-[10px] font-semibold uppercase"
                               style={{ color: "var(--status-ok)" }}
                             >
                               Hoàn tất (5)
                             </div>
-                            <p className="mt-1.5 font-medium">
+                            <p className="mt-1 font-medium">
                               Đồng bộ hạn chót Kanban sang Lịch
                             </p>
                           </div>
                         </div>
                       </div>
 
-                      <div className="bento-tile bento-jet p-4">
+                      <div className="bento-tile bento-jet p-3.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className="flex items-center gap-2 font-mono font-semibold">
                             <GitBranch
@@ -1062,7 +1026,7 @@ export function LoginScreen() {
                             Chỉ đọc
                           </span>
                         </div>
-                        <div className="mt-2.5 space-y-1.5 font-mono text-xs">
+                        <div className="mt-2 space-y-1 font-mono text-xs">
                           <div className="truncate">
                             <span style={{ color: "var(--w-jet-accent)" }}>
                               [ok]
@@ -1081,9 +1045,9 @@ export function LoginScreen() {
                   )}
 
                   {previewTab === "toeic" && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
                       {/* Bento Lavender: 4-Skill Profile */}
-                      <div className="bento-tile bento-lavender p-4 sm:col-span-7">
+                      <div className="bento-tile bento-lavender p-3.5 sm:col-span-7">
                         <div className="flex items-center justify-between gap-2">
                           <span className="flex items-center gap-2 text-sm font-bold">
                             <GraduationCap
@@ -1097,11 +1061,11 @@ export function LoginScreen() {
                           </span>
                         </div>
 
-                        <div className="mt-3 grid grid-cols-2 gap-2.5">
+                        <div className="mt-2.5 grid grid-cols-2 gap-2">
                           {TOEIC_SKILLS.map((skill) => (
                             <div
                               key={skill.label}
-                              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 text-xs text-[var(--text)]"
+                              className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]"
                             >
                               <div className="flex items-center justify-between font-semibold">
                                 <span>{skill.label}</span>
@@ -1129,7 +1093,7 @@ export function LoginScreen() {
                       </div>
 
                       {/* Bento Butter: Interactive Flashcard */}
-                      <div className="bento-tile bento-butter flex flex-col justify-between p-4 sm:col-span-5">
+                      <div className="bento-tile bento-butter flex flex-col justify-between p-3.5 sm:col-span-5">
                         <div>
                           <div className="flex items-center justify-between">
                             <span className="bento-muted font-mono text-[10px] font-semibold uppercase tracking-wide">
@@ -1140,12 +1104,12 @@ export function LoginScreen() {
                               strokeWidth={1.8}
                             />
                           </div>
-                          <div className="mt-3 text-lg font-bold leading-snug">
+                          <div className="mt-2.5 text-lg font-bold leading-snug">
                             {flashcardFlipped
                               ? "tuân thủ quy định, tiêu chuẩn"
                               : "comply with (v)"}
                           </div>
-                          <p className="bento-muted mt-1.5 text-xs leading-relaxed">
+                          <p className="bento-muted mt-1 text-xs leading-relaxed">
                             {flashcardFlipped
                               ? "All teams must comply with the updated schedule."
                               : "Thử bấm nút bên dưới để lật nghĩa và ví dụ."}
@@ -1155,7 +1119,7 @@ export function LoginScreen() {
                         <button
                           type="button"
                           onClick={() => setFlashcardFlipped((v) => !v)}
-                          className="ui-btn-pill mt-4 w-full py-2 text-xs font-semibold"
+                          className="ui-btn-pill mt-3 w-full py-2 text-xs font-semibold"
                           style={{
                             backgroundColor: "var(--w-butter-btn)",
                             color: "var(--w-butter-btn-fg)",
@@ -1172,9 +1136,9 @@ export function LoginScreen() {
                   )}
 
                   {previewTab === "tools" && (
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       {/* Bento Forest Soft: File Converter & OCR */}
-                      <div className="bento-tile-interactive bento-forest-soft flex flex-col justify-between p-4">
+                      <div className="bento-tile-interactive bento-forest-soft flex flex-col justify-between p-3.5">
                         <div>
                           <div className="flex items-center justify-between">
                             <Layers className="h-4 w-4" strokeWidth={1.8} />
@@ -1182,22 +1146,22 @@ export function LoginScreen() {
                               7 công cụ
                             </span>
                           </div>
-                          <div className="mt-3 text-sm font-bold">
+                          <div className="mt-2.5 text-sm font-bold">
                             PDF ↔ Word &amp; OCR
                           </div>
-                          <p className="bento-muted mt-1.5 text-xs leading-relaxed">
+                          <p className="bento-muted mt-1 text-xs leading-relaxed">
                             Nén, tách, gộp PDF, chèn chữ ký, trích chữ ảnh chụp
                             và tóm tắt tài liệu học thuật.
                           </p>
                         </div>
-                        <div className="bento-muted mt-3 flex items-center gap-1 font-mono text-[11px]">
+                        <div className="bento-muted mt-2.5 flex items-center gap-1 font-mono text-[11px]">
                           <Wrench className="h-3 w-3" strokeWidth={1.8} />
                           <span>Xử lý gọn trong trình duyệt</span>
                         </div>
                       </div>
 
                       {/* Bento Peach: Webcam & Teleprompter */}
-                      <div className="bento-tile-interactive bento-peach flex flex-col justify-between p-4">
+                      <div className="bento-tile-interactive bento-peach flex flex-col justify-between p-3.5">
                         <div>
                           <div className="flex items-center justify-between">
                             <Video className="h-4 w-4" strokeWidth={1.8} />
@@ -1205,21 +1169,21 @@ export function LoginScreen() {
                               Thuyết trình
                             </span>
                           </div>
-                          <div className="mt-3 text-sm font-bold">
+                          <div className="mt-2.5 text-sm font-bold">
                             Webcam &amp; Nhắc chữ
                           </div>
-                          <p className="bento-muted mt-1.5 text-xs leading-relaxed">
+                          <p className="bento-muted mt-1 text-xs leading-relaxed">
                             Lật gương, lưới căn khung, chạy kịch bản bảo vệ và
                             bộ 20 câu ôn phản biện đồ án.
                           </p>
                         </div>
-                        <div className="bento-muted mt-3 font-mono text-[11px]">
+                        <div className="bento-muted mt-2.5 font-mono text-[11px]">
                           Tự tắt camera khi chuyển tab
                         </div>
                       </div>
 
                       {/* Bento Butter: Interactive Pomodoro Pill */}
-                      <div className="bento-tile-interactive bento-butter flex flex-col justify-between p-4">
+                      <div className="bento-tile-interactive bento-butter flex flex-col justify-between p-3.5">
                         <div>
                           <div className="flex items-center justify-between">
                             <Timer className="h-4 w-4" strokeWidth={1.8} />
@@ -1227,7 +1191,7 @@ export function LoginScreen() {
                               Tập trung
                             </span>
                           </div>
-                          <div className="mt-3 font-editorial text-2xl font-bold tabular-nums">
+                          <div className="mt-2.5 font-editorial text-2xl font-bold tabular-nums">
                             {pomodoroActive ? "24:59" : "25:00"}
                           </div>
                           <p className="bento-muted mt-1 text-xs leading-relaxed">
@@ -1239,7 +1203,7 @@ export function LoginScreen() {
                         <button
                           type="button"
                           onClick={() => setPomodoroActive((v) => !v)}
-                          className="ui-btn-pill mt-3 w-full py-2 text-xs font-semibold"
+                          className="ui-btn-pill mt-2.5 w-full py-2 text-xs font-semibold"
                           style={{
                             backgroundColor: "var(--w-butter-btn)",
                             color: "var(--w-butter-btn-fg)",
