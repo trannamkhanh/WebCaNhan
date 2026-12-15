@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useAuth } from "@/components/auth/auth-provider";
+import { EmailVerificationBanner } from "@/components/auth/email-verification-banner";
 import { LoginScreen } from "@/components/auth/login-screen";
 import { MemberDialog } from "@/components/auth/member-dialog";
 import { AppShell } from "@/components/layout/app-shell";
@@ -175,7 +176,16 @@ function renderView(
 }
 
 export default function HomePage() {
-  const { status, user, isOwner, isDemoMode, signOutUser } = useAuth();
+  const {
+    status,
+    user,
+    isOwner,
+    emailVerified,
+    resendVerificationEmail,
+    refreshEmailVerification,
+    isDemoMode,
+    signOutUser,
+  } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<NavViewId>("work-today");
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
@@ -471,6 +481,17 @@ export default function HomePage() {
         }
       >
         <div className="space-y-4">
+          {!isDemoMode &&
+            emailVerified === false &&
+            resendVerificationEmail &&
+            refreshEmailVerification && (
+              <EmailVerificationBanner
+                email={user.email}
+                onResend={resendVerificationEmail}
+                onRefresh={refreshEmailVerification}
+              />
+            )}
+
           {isDemoMode && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
               <span>

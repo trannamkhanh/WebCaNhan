@@ -1,6 +1,13 @@
 import { GoogleGenAI, type Interactions } from "@google/genai";
 import { z } from "zod";
 import {
+  AiQuotaExceededError,
+  buildQuotaHeaders,
+  consumeDailyAiQuota,
+  refundDailyAiQuota,
+  type AiQuotaSnapshot,
+} from "@/lib/ai/quota";
+import {
   AuthError,
   verifyAllowedRequest,
   type VerifiedUserIdentity,
@@ -72,6 +79,8 @@ export interface DocAssistDeps {
 
 export interface DocAssistRouteDeps extends DocAssistDeps {
   verifyRequest?: (req: Request) => Promise<VerifiedUserIdentity>;
+  consumeQuota?: (identity: VerifiedUserIdentity) => Promise<AiQuotaSnapshot>;
+  refundQuota?: (identity: VerifiedUserIdentity) => Promise<void>;
 }
 
 /**
@@ -608,8 +617,9 @@ export async function handleDocAssistRequest(
   deps?: DocAssistRouteDeps
 ): Promise<Response> {
   const verifyRequest = deps?.verifyRequest ?? verifyAllowedRequest;
+  let identity: VerifiedUserIdentity;
   try {
-    await verifyRequest(req);
+    identity = await verifyRequest(req);
   } catch (err) {
     if (err instanceof AuthError) {
       return jsonNoStoreResponse(
@@ -660,16 +670,70 @@ export async function handleDocAssistRequest(
     );
   }
 
+  let quotaSnapshot: AiQuotaSnapshot | null = null;
+  let shouldRefund = false;
+  if (deps?.consumeQuota || !deps?.verifyRequest) {
+    const consume =
+      deps?.consumeQuota ?? ((user) => consumeDailyAiQuota(user, "ai"));
+    try {
+      quotaSnapshot = await consume(identity);
+      shouldRefund = !quotaSnapshot.unlimited;
+    } catch (err) {
+      if (err instanceof AiQuotaExceededError) {
+        return new Response(
+          JSON.stringify({
+            error: err.message,
+            code: err.code,
+            quota: err.snapshot,
+          }),
+          {
+            status: err.status,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              ...buildQuotaHeaders(err.snapshot),
+            },
+          }
+        );
+      }
+      return jsonNoStoreResponse(
+        {
+          error: "Không thể kiểm tra lượt AI hôm nay. Vui lòng thử lại.",
+          code: "INTERNAL_ERROR",
+        },
+        500
+      );
+    }
+  }
+
+  const refundIfNeeded = async () => {
+    if (!shouldRefund) return;
+    const refund =
+      deps?.refundQuota ?? ((user) => refundDailyAiQuota(user, "ai"));
+    await refund(identity);
+  };
+
   try {
     const result = await runDocAssistWithGemini(parsed.data, deps);
-    return jsonNoStoreResponse(result, 200);
+    return new Response(JSON.stringify(result), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        ...buildQuotaHeaders(quotaSnapshot),
+      },
+    });
   } catch (err) {
     if (err instanceof DocAssistServiceError) {
+      if (err.status >= 500) {
+        await refundIfNeeded();
+      }
       return jsonNoStoreResponse(
         { error: err.message, code: err.code },
         err.status
       );
     }
+    await refundIfNeeded();
     return jsonNoStoreResponse(
       {
         error: "Không thể xử lý tài liệu lúc này.",

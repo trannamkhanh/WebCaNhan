@@ -30,12 +30,14 @@ export function validateEmailInput(raw: string): string | null {
 }
 
 /**
- * Checks whether the currently signed-in verified email is either the configured owner
- * or has an enabled entry in `/allowlist/{emailLower}`.
+ * Checks whether the currently signed-in email is allowed under open self-signup:
+ * - Matching ownerEmail with verified email gets owner privileges.
+ * - Any other signed-in user is allowed UNLESS `/allowlist/{emailLower}` exists with `enabled === false`.
  */
 export async function checkSelfAllowed(
   emailLower: string,
-  ownerEmail: string
+  ownerEmail: string,
+  emailVerified = true
 ): Promise<{ allowed: boolean; isOwner: boolean }> {
   const normalizedEmail = emailLower.trim().toLowerCase();
   if (!normalizedEmail) {
@@ -44,21 +46,43 @@ export async function checkSelfAllowed(
 
   const normalizedOwner = ownerEmail.trim().toLowerCase();
   if (normalizedOwner && normalizedEmail === normalizedOwner) {
-    return { allowed: true, isOwner: true };
+    return emailVerified
+      ? { allowed: true, isOwner: true }
+      : { allowed: false, isOwner: false };
   }
 
   const snap = await getDoc(
     doc(getFirestoreDb(), "allowlist", normalizedEmail)
   );
   if (!snap.exists()) {
-    return { allowed: false, isOwner: false };
+    return { allowed: true, isOwner: false };
   }
 
   const data = snap.data() as Partial<AllowlistEntry> | undefined;
   return {
-    allowed: data?.enabled === true,
+    allowed: data?.enabled !== false,
     isOwner: false,
   };
+}
+
+/**
+ * Blocks an email address from accessing the workspace (`enabled: false` in `/allowlist/{emailLower}`).
+ */
+export async function blockEmailAccess(email: string): Promise<AllowlistEntry> {
+  const emailLower = validateEmailInput(email);
+  if (!emailLower) {
+    throw new Error("Địa chỉ email không hợp lệ.");
+  }
+
+  const entry: AllowlistEntry = {
+    email: emailLower,
+    enabled: false,
+    role: "member",
+    addedAt: Date.now(),
+  };
+
+  await setDoc(doc(getFirestoreDb(), "allowlist", emailLower), entry);
+  return entry;
 }
 
 /**

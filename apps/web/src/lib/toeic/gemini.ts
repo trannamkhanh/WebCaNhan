@@ -1,6 +1,13 @@
 import { GoogleGenAI, type Interactions } from "@google/genai";
 import { z } from "zod";
 import {
+  AiQuotaExceededError,
+  buildQuotaHeaders,
+  consumeDailyAiQuota,
+  refundDailyAiQuota,
+  type AiQuotaSnapshot,
+} from "@/lib/ai/quota";
+import {
   AuthError,
   verifyAllowedRequest,
   type VerifiedUserIdentity,
@@ -74,6 +81,8 @@ export interface GeminiDeps {
 
 export interface ToeicRouteDeps extends GeminiDeps {
   verifyRequest?: (req: Request) => Promise<VerifiedUserIdentity>;
+  consumeQuota?: (identity: VerifiedUserIdentity) => Promise<AiQuotaSnapshot>;
+  refundQuota?: (identity: VerifiedUserIdentity) => Promise<void>;
 }
 
 const VALID_TIERS = [450, 600, 750, 900] as const;
@@ -784,14 +793,73 @@ export async function generateMiniTestWithGemini(
   return parseGeneratedTestJson(rawText, mode, options?.focusSkill);
 }
 
-function jsonResponse(body: unknown, status: number): Response {
+function jsonResponse(
+  body: unknown,
+  status: number,
+  extraHeaders?: Record<string, string>
+): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
+      ...(extraHeaders ?? {}),
     },
   });
+}
+
+async function reserveToeicAiQuota(
+  identity: VerifiedUserIdentity,
+  deps?: ToeicRouteDeps
+): Promise<{
+  snapshot: AiQuotaSnapshot | null;
+  errorResponse?: Response;
+  shouldRefundOnFailure: boolean;
+}> {
+  // Enforce persistent daily quota in production or whenever consumeQuota is injected in tests.
+  if (!deps?.consumeQuota && deps?.verifyRequest) {
+    return { snapshot: null, shouldRefundOnFailure: false };
+  }
+  const consume =
+    deps?.consumeQuota ?? ((user) => consumeDailyAiQuota(user, "ai"));
+  try {
+    const snapshot = await consume(identity);
+    return { snapshot, shouldRefundOnFailure: !snapshot.unlimited };
+  } catch (err) {
+    if (err instanceof AiQuotaExceededError) {
+      return {
+        snapshot: null,
+        shouldRefundOnFailure: false,
+        errorResponse: jsonResponse(
+          { error: err.message, code: err.code, quota: err.snapshot },
+          err.status,
+          buildQuotaHeaders(err.snapshot)
+        ),
+      };
+    }
+    return {
+      snapshot: null,
+      shouldRefundOnFailure: false,
+      errorResponse: jsonResponse(
+        {
+          error: "Không thể kiểm tra lượt AI hôm nay. Vui lòng thử lại.",
+          code: "INTERNAL_ERROR",
+        },
+        500
+      ),
+    };
+  }
+}
+
+async function releaseToeicAiQuotaOnServerError(
+  identity: VerifiedUserIdentity,
+  shouldRefund: boolean,
+  deps?: ToeicRouteDeps
+): Promise<void> {
+  if (!shouldRefund) return;
+  const refund =
+    deps?.refundQuota ?? ((user) => refundDailyAiQuota(user, "ai"));
+  await refund(identity);
 }
 
 async function authenticateApiRequest(
@@ -848,6 +916,11 @@ export async function handleAnalyzeDiagnosticRequest(
     );
   }
 
+  const quotaCheck = await reserveToeicAiQuota(authResult, deps);
+  if (quotaCheck.errorResponse) {
+    return quotaCheck.errorResponse;
+  }
+
   try {
     const report = await analyzeWithGemini(
       {
@@ -857,11 +930,27 @@ export async function handleAnalyzeDiagnosticRequest(
       },
       deps
     );
-    return jsonResponse({ report }, 200);
+    return jsonResponse(
+      { report },
+      200,
+      buildQuotaHeaders(quotaCheck.snapshot)
+    );
   } catch (err) {
     if (err instanceof GeminiServiceError) {
+      if (err.status >= 500) {
+        await releaseToeicAiQuotaOnServerError(
+          authResult,
+          quotaCheck.shouldRefundOnFailure,
+          deps
+        );
+      }
       return jsonResponse({ error: err.message, code: err.code }, err.status);
     }
+    await releaseToeicAiQuotaOnServerError(
+      authResult,
+      quotaCheck.shouldRefundOnFailure,
+      deps
+    );
     return jsonResponse(
       {
         error: "Không thể hoàn tất phân tích bài làm lúc này.",
@@ -917,6 +1006,11 @@ export async function handleGenerateTestRequest(
     );
   }
 
+  const quotaCheck = await reserveToeicAiQuota(authResult, deps);
+  if (quotaCheck.errorResponse) {
+    return quotaCheck.errorResponse;
+  }
+
   try {
     const questions = await generateMiniTestWithGemini(
       parsed.data.targetScore,
@@ -928,11 +1022,27 @@ export async function handleGenerateTestRequest(
         batchIndex: parsed.data.batchIndex,
       }
     );
-    return jsonResponse({ questions }, 200);
+    return jsonResponse(
+      { questions },
+      200,
+      buildQuotaHeaders(quotaCheck.snapshot)
+    );
   } catch (err) {
     if (err instanceof GeminiServiceError) {
+      if (err.status >= 500) {
+        await releaseToeicAiQuotaOnServerError(
+          authResult,
+          quotaCheck.shouldRefundOnFailure,
+          deps
+        );
+      }
       return jsonResponse({ error: err.message, code: err.code }, err.status);
     }
+    await releaseToeicAiQuotaOnServerError(
+      authResult,
+      quotaCheck.shouldRefundOnFailure,
+      deps
+    );
     return jsonResponse(
       {
         error: "Không thể tạo đề kiểm tra mới lúc này.",

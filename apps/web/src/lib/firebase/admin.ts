@@ -238,9 +238,18 @@ export async function verifyRequestWithDeps(
 
   const emailLower =
     typeof decoded.email === "string" ? normalizeEmail(decoded.email) : "";
-  if (!emailLower || decoded.email_verified !== true) {
+  if (!emailLower) {
     throw new AuthError(
-      "A verified email address is required.",
+      "Authentication token is missing an email address.",
+      403,
+      "EMAIL_NOT_VERIFIED"
+    );
+  }
+
+  const ownerLower = normalizeEmail(deps.ownerEmail);
+  if (ownerLower && emailLower === ownerLower && decoded.email_verified !== true) {
+    throw new AuthError(
+      "A verified email address is required for owner access.",
       403,
       "EMAIL_NOT_VERIFIED"
     );
@@ -253,7 +262,7 @@ export async function verifyRequestWithDeps(
   );
   if (!allowed) {
     throw new AuthError(
-      "Your Google account is not authorized to access this workspace.",
+      "Tài khoản này hiện đang bị tạm khóa quyền truy cập không gian làm việc.",
       403,
       "FORBIDDEN"
     );
@@ -262,12 +271,14 @@ export async function verifyRequestWithDeps(
   return {
     uid: decoded.uid,
     email: emailLower,
-    isOwner,
+    isOwner: isOwner && decoded.email_verified === true,
   };
 }
 
 /**
- * Verifies an API Request against Firebase Admin Auth and the Firestore /allowlist collection.
+ * Verifies an API Request against Firebase Admin Auth.
+ * Open self-signup: any signed-in account is allowed unless explicitly disabled
+ * (`enabled === false`) in Firestore `/allowlist/{emailLower}`.
  */
 export async function verifyAllowedRequest(
   req: Request
@@ -286,10 +297,10 @@ export async function verifyAllowedRequest(
         .doc(emailLower)
         .get();
       if (!snap.exists) {
-        return false;
+        return true;
       }
       const data = snap.data() as Partial<AllowlistEntry> | undefined;
-      return data?.enabled === true;
+      return data?.enabled !== false;
     },
   });
 }

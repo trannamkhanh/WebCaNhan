@@ -1,19 +1,48 @@
 rules_version = '2';
 
 // ===============================================================
-// Assumed Data Model
+// Assumed Data Model & Access Control
 // ===============================================================
 //
 // This security rules file assumes the following Firestore data structures
-// for the `nook` personal workspace & TOEIC study web app:
+// for the `nook` personal workspace & TOEIC study web app.
 //
-// Collection: allowlist
+// Access Model:
+//   - Open self-signup supporting both Google Sign-In and Email/Password accounts.
+//   - Every non-blocked signed-in user gets a strictly isolated workspace under
+//     `/users/{uid}` and its 12 subcollections (`request.auth.uid == uid`).
+//   - Owner privileges strictly require `email_verified == true` and matching
+//     `ownerEmail()` so unverified Email/Password accounts can never gain owner access.
+//   - Owner moderation reuses `/allowlist/{emailLower}` as a blocklist override:
+//     setting `enabled: false` immediately blocks that account, while existing
+//     `enabled: true` docs and new self-registered users with no doc are allowed.
+//
+// Collection: allowlist (Owner moderation / blocklist & legacy member records)
 // Document ID: {emailLower} (lowercase RFC-style email string, e.g. 'minh@gmail.com')
+// Access: Owner has full CRUD/list; signed-in users may `get` ONLY their own email doc.
+// Moderation semantics:
+//   - Missing document or `enabled: true` => account allowed.
+//   - `enabled: false` => account blocked from `/users/{uid}` and all subcollections.
 // Fields:
 //   - email: string (required, immutable via doc path, must equal emailLower)
-//   - enabled: bool (required)
+//   - enabled: bool (required; false = blocked by owner)
 //   - role: string (required, enum: 'owner' | 'member')
 //   - addedAt: number (required, >= 0, epoch milliseconds)
+//
+// Collection: aiQuota (Server-only daily AI & TTS quota tracking)
+// Document ID: {quotaKey} (server-generated `${safeUid}_${bucket}_${dayKey}`)
+// Access: All client reads and writes are explicitly denied (`allow read, write: if false`).
+//   Accessed exclusively by the server via Firebase Admin SDK to enforce daily limits
+//   (e.g. 5 AI requests/day and 20 TTS requests/day for non-owner accounts).
+// Fields (managed solely by server Admin SDK):
+//   - uid: string (Firebase Auth UID)
+//   - email: string (lowercase user email)
+//   - bucket: string (enum: 'ai' | 'tts')
+//   - dayKey: string (YYYY-MM-DD in Asia/Ho_Chi_Minh)
+//   - count: number (>= 0, daily usage count)
+//   - limit: number (> 0, daily quota cap)
+//   - createdAt: number (epoch milliseconds)
+//   - updatedAt: number (epoch milliseconds)
 //
 // Collection: users
 // Document ID: {uid} (Firebase Auth UID)
@@ -241,8 +270,9 @@ service cloud.firestore {
 
     function isSignedIn() {
       return request.auth != null &&
+             'email' in request.auth.token &&
              request.auth.token.email is string &&
-             request.auth.token.email_verified == true;
+             request.auth.token.email.size() > 0;
     }
 
     function isAuthenticated() {
@@ -254,17 +284,19 @@ service cloud.firestore {
     }
 
     function isOwner() {
-      return isSignedIn() && authEmail() == ownerEmail();
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             authEmail() == ownerEmail();
+    }
+
+    function isBlockedUser() {
+      return exists(/databases/$(database)/documents/allowlist/$(authEmail())) &&
+             get(/databases/$(database)/documents/allowlist/$(authEmail())).data.enabled == false;
     }
 
     function isAllowedUser() {
-      return isSignedIn() && (
-        isOwner() ||
-        (
-          exists(/databases/$(database)/documents/allowlist/$(authEmail())) &&
-          get(/databases/$(database)/documents/allowlist/$(authEmail())).data.enabled == true
-        )
-      );
+      return isSignedIn() && (isOwner() || !isBlockedUser());
     }
 
     function isAuthorizedUser(uid) {
@@ -911,7 +943,8 @@ service cloud.firestore {
     // Collection Rules
     // ===============================================================
 
-    // Allowlist: Owner manages all entries; signed-in users may check ONLY their own entry.
+    // Allowlist / Moderation Blocklist: Owner manages all entries (setting `enabled: false`
+    // blocks an account); signed-in users may check ONLY their own entry.
     match /allowlist/{emailLower} {
       allow get: if isOwner() || (isSignedIn() && authEmail() == emailLower);
       allow list: if isOwner();
@@ -919,6 +952,12 @@ service cloud.firestore {
       allow update: if isOwner() && isValidAllowlistEntry(emailLower) &&
                     areImmutableFieldsUnchanged(['email']);
       allow delete: if isOwner();
+    }
+
+    // AI Daily Quota: Server-only collection managed exclusively by Firebase Admin SDK
+    // to enforce daily AI/TTS limits for non-owner users; clients can never read or tamper.
+    match /aiQuota/{quotaKey} {
+      allow read, write: if false;
     }
 
     // User Profiles & Strictly Isolated Per-User Subcollections

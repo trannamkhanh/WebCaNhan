@@ -17,6 +17,11 @@ const authMocks = vi.hoisted(() => {
     getRedirectResult: vi.fn(),
     signInWithPopup: vi.fn(),
     signInWithRedirect: vi.fn(),
+    signInWithEmailAndPassword: vi.fn(),
+    createUserWithEmailAndPassword: vi.fn(),
+    sendPasswordResetEmail: vi.fn(),
+    sendEmailVerification: vi.fn(),
+    updateProfile: vi.fn(),
     signOut: vi.fn(),
     setCustomParameters: vi.fn(),
     checkSelfAllowed: vi.fn(),
@@ -39,6 +44,15 @@ vi.mock("firebase/auth", () => {
     signInWithPopup: (...args: unknown[]) => authMocks.signInWithPopup(...args),
     signInWithRedirect: (...args: unknown[]) =>
       authMocks.signInWithRedirect(...args),
+    signInWithEmailAndPassword: (...args: unknown[]) =>
+      authMocks.signInWithEmailAndPassword(...args),
+    createUserWithEmailAndPassword: (...args: unknown[]) =>
+      authMocks.createUserWithEmailAndPassword(...args),
+    sendPasswordResetEmail: (...args: unknown[]) =>
+      authMocks.sendPasswordResetEmail(...args),
+    sendEmailVerification: (...args: unknown[]) =>
+      authMocks.sendEmailVerification(...args),
+    updateProfile: (...args: unknown[]) => authMocks.updateProfile(...args),
     signOut: (...args: unknown[]) => authMocks.signOut(...args),
   };
 });
@@ -129,6 +143,13 @@ describe("AuthProvider mobile sign-in & redirect coordination", () => {
     authMocks.getRedirectResult.mockResolvedValue(null);
     authMocks.signInWithPopup.mockResolvedValue(undefined);
     authMocks.signInWithRedirect.mockResolvedValue(undefined);
+    authMocks.signInWithEmailAndPassword.mockResolvedValue(undefined);
+    authMocks.createUserWithEmailAndPassword.mockResolvedValue({
+      user: { uid: "u-new", email: "new@example.com" },
+    });
+    authMocks.sendPasswordResetEmail.mockResolvedValue(undefined);
+    authMocks.sendEmailVerification.mockResolvedValue(undefined);
+    authMocks.updateProfile.mockResolvedValue(undefined);
     authMocks.signOut.mockResolvedValue(undefined);
     authMocks.setCustomParameters.mockReset();
     authMocks.checkSelfAllowed.mockResolvedValue({

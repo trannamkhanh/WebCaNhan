@@ -1,6 +1,13 @@
 import { GoogleGenAI, type Interactions } from "@google/genai";
 import { z } from "zod";
 import {
+  AiQuotaExceededError,
+  buildQuotaHeaders,
+  consumeDailyAiQuota,
+  refundDailyAiQuota,
+  type AiQuotaSnapshot,
+} from "@/lib/ai/quota";
+import {
   AuthError,
   verifyAllowedRequest,
   type VerifiedUserIdentity,
@@ -68,6 +75,8 @@ export interface TtsServerDeps {
 
 export interface TtsRouteDeps extends TtsServerDeps {
   verifyRequest?: (req: Request) => Promise<VerifiedUserIdentity>;
+  consumeQuota?: (identity: VerifiedUserIdentity) => Promise<AiQuotaSnapshot>;
+  refundQuota?: (identity: VerifiedUserIdentity) => Promise<void>;
 }
 
 /**
@@ -557,8 +566,9 @@ export async function handleTtsRequest(
   deps?: TtsRouteDeps
 ): Promise<Response> {
   const verifyRequest = deps?.verifyRequest ?? verifyAllowedRequest;
+  let identity: VerifiedUserIdentity;
   try {
-    await verifyRequest(req);
+    identity = await verifyRequest(req);
   } catch (err) {
     if (err instanceof AuthError) {
       return jsonErrorResponse({ error: err.message, code: err.code }, err.status);
@@ -600,6 +610,49 @@ export async function handleTtsRequest(
     );
   }
 
+  let quotaSnapshot: AiQuotaSnapshot | null = null;
+  let shouldRefund = false;
+  if (deps?.consumeQuota || !deps?.verifyRequest) {
+    const consume =
+      deps?.consumeQuota ?? ((user) => consumeDailyAiQuota(user, "tts"));
+    try {
+      quotaSnapshot = await consume(identity);
+      shouldRefund = !quotaSnapshot.unlimited;
+    } catch (err) {
+      if (err instanceof AiQuotaExceededError) {
+        return new Response(
+          JSON.stringify({
+            error: err.message,
+            code: err.code,
+            quota: err.snapshot,
+          }),
+          {
+            status: err.status,
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": "no-store",
+              ...buildQuotaHeaders(err.snapshot),
+            },
+          }
+        );
+      }
+      return jsonErrorResponse(
+        {
+          error: "Không thể kiểm tra lượt tạo giọng đọc hôm nay.",
+          code: "INTERNAL_ERROR",
+        },
+        500
+      );
+    }
+  }
+
+  const refundIfNeeded = async () => {
+    if (!shouldRefund) return;
+    const refund =
+      deps?.refundQuota ?? ((user) => refundDailyAiQuota(user, "tts"));
+    await refund(identity);
+  };
+
   try {
     const { audioBytes, mimeType } = await synthesizeToeicSpeechWithGemini(
       parsed.data.text,
@@ -614,12 +667,17 @@ export async function handleTtsRequest(
         "Content-Length": String(bodyBytes.byteLength),
         "Cache-Control": "no-store",
         "X-Toeic-Accent": parsed.data.accent,
+        ...buildQuotaHeaders(quotaSnapshot),
       },
     });
   } catch (err) {
     if (err instanceof TtsServiceError) {
+      if (err.status >= 500) {
+        await refundIfNeeded();
+      }
       return jsonErrorResponse({ error: err.message, code: err.code }, err.status);
     }
+    await refundIfNeeded();
     return jsonErrorResponse(
       {
         error:

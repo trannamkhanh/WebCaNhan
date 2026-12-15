@@ -39,19 +39,35 @@ const AUTH_ERROR_MESSAGES_VI: Record<string, string> = {
   "auth/unauthorized-domain":
     "Tên miền hiện tại chưa được cấp phép đăng nhập. Vui lòng liên hệ chủ không gian để kiểm tra cài đặt.",
   "auth/too-many-requests":
-    "Bạn đã thử đăng nhập quá nhiều lần liên tiếp. Vui lòng đợi ít phút rồi thử lại.",
+    "Bạn đã thử quá nhiều lần liên tiếp. Vui lòng đợi ít phút rồi thử lại.",
   "auth/user-disabled":
-    "Tài khoản Google này hiện đang bị tạm khóa hoặc vô hiệu hóa.",
+    "Tài khoản này hiện đang bị tạm khóa hoặc vô hiệu hóa.",
   "auth/popup-blocked":
     "Trình duyệt đang chặn cửa sổ đăng nhập. Vui lòng cho phép mở cửa sổ mới hoặc dùng nút chuyển trang bên dưới.",
   "auth/web-storage-unsupported":
     "Trình duyệt đang tắt bộ nhớ tạm hoặc cookie cần thiết để đăng nhập. Hãy tắt chế độ ẩn danh hoặc mở bằng Safari/Chrome thường.",
   "auth/operation-not-supported-in-this-environment":
     "Trình duyệt hiện tại không hỗ trợ kiểu đăng nhập này. Hãy thử đăng nhập chuyển trang hoặc mở bằng Safari/Chrome.",
+  "auth/invalid-credential":
+    "Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra lại.",
+  "auth/wrong-password":
+    "Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra lại.",
+  "auth/user-not-found":
+    "Email hoặc mật khẩu chưa chính xác. Vui lòng kiểm tra lại.",
+  "auth/email-already-in-use":
+    "Địa chỉ email này đã được đăng ký. Hãy chuyển sang tab Đăng nhập hoặc tiếp tục bằng Google.",
+  "auth/weak-password":
+    "Mật khẩu quá ngắn. Vui lòng nhập ít nhất 6 ký tự.",
+  "auth/invalid-email":
+    "Địa chỉ email chưa đúng định dạng. Vui lòng kiểm tra lại.",
+  "auth/missing-password":
+    "Vui lòng nhập mật khẩu để tiếp tục.",
+  "auth/operation-not-allowed":
+    "Phương thức đăng nhập bằng Email và mật khẩu chưa được kích hoạt trên máy chủ.",
 };
 
 const DEFAULT_AUTH_ERROR_MESSAGE_VI =
-  "Không thể đăng nhập bằng Google lúc này. Vui lòng thử lại.";
+  "Không thể hoàn tất đăng nhập lúc này. Vui lòng thử lại.";
 
 /**
  * Detects embedded in-app browsers (Zalo, Messenger, Facebook, etc.) from a User-Agent string.

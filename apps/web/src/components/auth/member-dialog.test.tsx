@@ -27,6 +27,7 @@ vi.mock("@/lib/firebase/allowlist-client", () => ({
     return trimmed.includes("@") ? trimmed : null;
   },
   addAllowedEmail: vi.fn(),
+  blockEmailAccess: vi.fn(),
   removeAllowedEmail: vi.fn(),
 }));
 

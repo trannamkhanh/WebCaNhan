@@ -10,12 +10,17 @@ import React, {
   useState,
 } from "react";
 import {
+  createUserWithEmailAndPassword,
   getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
   signInWithPopup,
   signInWithRedirect,
   signOut,
+  updateProfile,
   type User,
 } from "firebase/auth";
 import { doc, getDoc, onSnapshot, setDoc } from "firebase/firestore";
@@ -60,10 +65,20 @@ export interface AuthContextValue {
   user: AuthUser | null;
   profile: UserProfile | null;
   isOwner: boolean;
+  emailVerified?: boolean;
   errorMessage: string | null;
   getIdToken: () => Promise<string>;
   signInWithGoogle: () => Promise<void>;
   signInWithGoogleRedirect?: () => Promise<void>;
+  signInWithEmail?: (email: string, password: string) => Promise<void>;
+  signUpWithEmail?: (
+    email: string,
+    password: string,
+    displayName: string
+  ) => Promise<void>;
+  sendPasswordReset?: (email: string) => Promise<void>;
+  resendVerificationEmail?: () => Promise<void>;
+  refreshEmailVerification?: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
   enterDemoPreview: () => void;
   isDemoMode: boolean;
@@ -225,6 +240,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [isOwner, setIsOwner] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDemoMode, setIsDemoMode] = useState(false);
   const [inAppBrowserName, setInAppBrowserName] = useState<string | null>(null);
@@ -233,6 +249,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const profileUnsubRef = useRef<(() => void) | null>(null);
   const authRunIdRef = useRef(0);
+  const pendingDisplayNameRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof navigator === "undefined") {
@@ -371,29 +388,51 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setErrorMessage(null);
 
       const emailLower = (firebaseUser.email ?? "").trim().toLowerCase();
-      const authUser = toAuthUser(firebaseUser, emailLower);
+      const pendingName = pendingDisplayNameRef.current;
+      pendingDisplayNameRef.current = null;
+      const baseAuthUser = toAuthUser(firebaseUser, emailLower);
+      const authUser: AuthUser =
+        pendingName && (!firebaseUser.displayName || !firebaseUser.displayName.trim())
+          ? { ...baseAuthUser, displayName: sanitizeDisplayName(pendingName) || baseAuthUser.displayName }
+          : baseAuthUser;
+      const isVerified = Boolean(firebaseUser.emailVerified);
 
-      if (!emailLower || !firebaseUser.emailVerified) {
+      if (!emailLower) {
         if (runId !== authRunIdRef.current) return;
         setUser(authUser);
         setProfile(null);
         setIsOwner(false);
+        setEmailVerified(false);
+        setErrorMessage("Tài khoản này chưa có địa chỉ email hợp lệ.");
+        setStatus("denied");
+        return;
+      }
+
+      if (ownerEmail && emailLower === ownerEmail && !isVerified) {
+        if (runId !== authRunIdRef.current) return;
+        setUser(authUser);
+        setProfile(null);
+        setIsOwner(false);
+        setEmailVerified(false);
         setErrorMessage(
-          "Tài khoản Google này chưa xác minh địa chỉ email."
+          "Tài khoản chủ không gian cần xác minh địa chỉ email trước khi truy cập."
         );
         setStatus("denied");
         return;
       }
 
       try {
-        const access = await checkSelfAllowed(emailLower, ownerEmail);
+        const access = await checkSelfAllowed(emailLower, ownerEmail, isVerified);
         if (runId !== authRunIdRef.current) return;
 
         if (!access.allowed) {
           setUser(authUser);
           setProfile(null);
           setIsOwner(false);
-          setErrorMessage(null);
+          setEmailVerified(isVerified);
+          setErrorMessage(
+            "Tài khoản này hiện đang bị tạm khóa quyền truy cập không gian làm việc."
+          );
           setStatus("denied");
           return;
         }
@@ -436,7 +475,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         );
 
         setUser(authUser);
-        setIsOwner(access.isOwner);
+        setIsOwner(access.isOwner && isVerified);
+        setEmailVerified(isVerified);
         setErrorMessage(null);
         setStatus("ready");
       } catch {
@@ -444,6 +484,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         setProfile(null);
         setIsOwner(false);
+        setEmailVerified(true);
         setErrorMessage(
           "Không thể kiểm tra quyền truy cập lúc này. Vui lòng thử lại."
         );
@@ -525,10 +566,121 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [signInWithGoogleRedirect]);
 
+  const signInWithEmail = useCallback(
+    async (email: string, password: string) => {
+      if (!isFirebaseConfigured()) {
+        setStatus("unconfigured");
+        return;
+      }
+      setErrorMessage(null);
+      const trimmedEmail = email.trim();
+      try {
+        await signInWithEmailAndPassword(
+          getFirebaseAuth(),
+          trimmedEmail,
+          password
+        );
+      } catch (err) {
+        const message = mapAuthErrorMessageVi(getAuthErrorCode(err));
+        throw new Error(message);
+      }
+    },
+    []
+  );
+
+  const signUpWithEmail = useCallback(
+    async (email: string, password: string, displayName: string) => {
+      if (!isFirebaseConfigured()) {
+        setStatus("unconfigured");
+        return;
+      }
+      setErrorMessage(null);
+      const trimmedEmail = email.trim();
+      const cleanedName = sanitizeDisplayName(displayName);
+      pendingDisplayNameRef.current = cleanedName || null;
+
+      try {
+        const cred = await createUserWithEmailAndPassword(
+          getFirebaseAuth(),
+          trimmedEmail,
+          password
+        );
+        if (cleanedName) {
+          try {
+            await updateProfile(cred.user, { displayName: cleanedName });
+          } catch {
+            // Non-fatal: Firestore profile still stores pendingDisplayNameRef.
+          }
+        }
+        try {
+          await sendEmailVerification(cred.user);
+        } catch {
+          // Best-effort verification email; user can resend inside the workspace.
+        }
+      } catch (err) {
+        pendingDisplayNameRef.current = null;
+        const message = mapAuthErrorMessageVi(getAuthErrorCode(err));
+        throw new Error(message);
+      }
+    },
+    []
+  );
+
+  const sendPasswordReset = useCallback(async (email: string) => {
+    if (!isFirebaseConfigured()) {
+      throw new Error("Ứng dụng chưa cấu hình đăng nhập tài khoản.");
+    }
+    const trimmedEmail = email.trim();
+    try {
+      await sendPasswordResetEmail(getFirebaseAuth(), trimmedEmail);
+    } catch (err) {
+      const code = getAuthErrorCode(err);
+      // Avoid revealing whether an email exists on user-not-found.
+      if (code === "auth/user-not-found") {
+        return;
+      }
+      throw new Error(mapAuthErrorMessageVi(code));
+    }
+  }, []);
+
+  const resendVerificationEmail = useCallback(async () => {
+    if (isDemoMode || !isFirebaseConfigured()) {
+      return;
+    }
+    const currentUser = getFirebaseAuth().currentUser;
+    if (!currentUser) {
+      throw new Error("Bạn chưa đăng nhập tài khoản.");
+    }
+    try {
+      await sendEmailVerification(currentUser);
+    } catch (err) {
+      throw new Error(mapAuthErrorMessageVi(getAuthErrorCode(err)));
+    }
+  }, [isDemoMode]);
+
+  const refreshEmailVerification = useCallback(async (): Promise<boolean> => {
+    if (isDemoMode || !isFirebaseConfigured()) {
+      return true;
+    }
+    const currentUser = getFirebaseAuth().currentUser;
+    if (!currentUser) {
+      return false;
+    }
+    await currentUser.reload();
+    const verified = Boolean(currentUser.emailVerified);
+    if (verified) {
+      await currentUser.getIdToken(true);
+    }
+    setEmailVerified(verified);
+    return verified;
+  }, [isDemoMode]);
+
   const signOutUser = useCallback(async () => {
     cleanupProfileListener();
     clearRedirectPendingMarker();
+    pendingDisplayNameRef.current = null;
     setErrorMessage(null);
+    setEmailVerified(true);
 
     if (isDemoMode) {
       setIsDemoMode(false);
@@ -551,6 +703,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(demo.user);
     setProfile(demo.profile);
     setIsOwner(false);
+    setEmailVerified(true);
     setErrorMessage(null);
     setStatus("ready");
   }, [cleanupProfileListener]);
@@ -572,10 +725,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       isOwner,
+      emailVerified,
       errorMessage,
       getIdToken,
       signInWithGoogle,
       signInWithGoogleRedirect,
+      signInWithEmail,
+      signUpWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshEmailVerification,
       signOutUser,
       enterDemoPreview,
       isDemoMode,
@@ -587,10 +746,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user,
       profile,
       isOwner,
+      emailVerified,
       errorMessage,
       getIdToken,
       signInWithGoogle,
       signInWithGoogleRedirect,
+      signInWithEmail,
+      signUpWithEmail,
+      sendPasswordReset,
+      resendVerificationEmail,
+      refreshEmailVerification,
       signOutUser,
       enterDemoPreview,
       isDemoMode,

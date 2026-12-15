@@ -15,6 +15,7 @@ import {
   Layers,
   Loader2,
   LogOut,
+  Mail,
   Moon,
   RotateCw,
   ShieldAlert,
@@ -28,6 +29,7 @@ import { useTheme } from "@/components/layout/theme-provider";
 import { ParticleCanvas } from "@/components/ui/particle-canvas";
 import { buildAndroidExternalBrowserUrl } from "@/lib/auth/browser-env";
 import { useAuth } from "./auth-provider";
+import { EmailAuthModal, type EmailAuthMode } from "./email-auth-modal";
 
 type PreviewTabId = "today" | "projects" | "toeic" | "tools";
 
@@ -198,6 +200,9 @@ export function LoginScreen() {
     errorMessage,
     signInWithGoogle,
     signInWithGoogleRedirect,
+    signInWithEmail,
+    signUpWithEmail,
+    sendPasswordReset,
     signOutUser,
     enterDemoPreview,
     inAppBrowserName,
@@ -206,6 +211,8 @@ export function LoginScreen() {
   const [submittingMode, setSubmittingMode] = useState<
     "popup" | "redirect" | null
   >(null);
+  const [emailModalOpen, setEmailModalOpen] = useState(false);
+  const [emailModalMode, setEmailModalMode] = useState<EmailAuthMode>("signin");
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [clipboardFallbackUrl, setClipboardFallbackUrl] = useState<
     string | null
@@ -284,6 +291,15 @@ export function LoginScreen() {
       )
     );
   };
+
+  const openEmailModal = (mode: EmailAuthMode) => {
+    setEmailModalMode(mode);
+    setEmailModalOpen(true);
+  };
+
+  const canUseEmailAuth = Boolean(
+    signInWithEmail && signUpWithEmail && sendPasswordReset
+  );
 
   const remainingPreviewCount = previewTasks.filter((t) => !t.done).length;
   const currentUrl = typeof window !== "undefined" ? window.location.href : "";
@@ -509,6 +525,17 @@ export function LoginScreen() {
               )}
             </button>
 
+            {canUseEmailAuth && (
+              <button
+                type="button"
+                onClick={() => openEmailModal("signup")}
+                disabled={submitting}
+                className="ui-btn-outline hidden h-9 rounded-full px-3.5 text-xs sm:inline-flex"
+              >
+                <span>Đăng ký</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -693,7 +720,19 @@ export function LoginScreen() {
                 )}
               </button>
 
-              {signInWithGoogleRedirect && (
+              {canUseEmailAuth && (
+                <button
+                  type="button"
+                  onClick={() => openEmailModal("signin")}
+                  disabled={submitting}
+                  className="ui-btn-outline h-11 w-full rounded-full px-5 text-xs sm:w-auto sm:text-sm"
+                >
+                  <Mail className="h-4 w-4 shrink-0" strokeWidth={1.8} />
+                  <span>Dùng Email &amp; Mật khẩu</span>
+                </button>
+              )}
+
+              {!canUseEmailAuth && signInWithGoogleRedirect && (
                 <button
                   type="button"
                   onClick={() => {
@@ -723,10 +762,32 @@ export function LoginScreen() {
               )}
             </div>
 
-            <p className="mt-2 text-[11.5px] text-[var(--text-subtle)]">
-              Chỉ những tài khoản Gmail được chủ không gian cấp quyền mới có thể
-              truy cập.
-            </p>
+            <div className="mt-2 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-[11.5px] text-[var(--text-subtle)]">
+              <span>
+                Tự đăng ký miễn phí · 5 lượt AI/ngày cho tài khoản thường.
+              </span>
+              {canUseEmailAuth && signInWithGoogleRedirect && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleGoogleRedirectSignIn();
+                    }}
+                    disabled={submitting}
+                    className="inline-flex items-center gap-1 font-medium text-[var(--text-muted)] underline-offset-4 transition-colors hover:text-[var(--text)] hover:underline disabled:opacity-45"
+                  >
+                    {submittingMode === "redirect" && (
+                      <Loader2
+                        className="h-3 w-3 animate-spin"
+                        strokeWidth={1.8}
+                      />
+                    )}
+                    <span>Hoặc đăng nhập chuyển trang</span>
+                  </button>
+                </>
+              )}
+            </div>
           </div>
 
           {/* Signature Browser-Framed Interactive Bento Workspace Stage */}
@@ -1223,6 +1284,18 @@ export function LoginScreen() {
           </section>
         </main>
       </div>
+
+      {canUseEmailAuth && signInWithEmail && signUpWithEmail && sendPasswordReset && (
+        <EmailAuthModal
+          open={emailModalOpen}
+          initialMode={emailModalMode}
+          onClose={() => setEmailModalOpen(false)}
+          onSignInWithEmail={signInWithEmail}
+          onSignUpWithEmail={signUpWithEmail}
+          onSendPasswordReset={sendPasswordReset}
+          onGoogleSignIn={handleGoogleSignIn}
+        />
+      )}
     </div>
   );
 }

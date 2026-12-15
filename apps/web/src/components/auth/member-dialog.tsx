@@ -1,9 +1,10 @@
 "use client";
 
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Loader2, Plus, Trash2, Users, X } from "lucide-react";
+import { Ban, Check, Loader2, Plus, Trash2, Users, X } from "lucide-react";
 import {
   addAllowedEmail,
+  blockEmailAccess,
   removeAllowedEmail,
   subscribeAllowlist,
   validateEmailInput,
@@ -33,6 +34,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
   const [formError, setFormError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removingEmail, setRemovingEmail] = useState<string | null>(null);
+  const [togglingEmail, setTogglingEmail] = useState<string | null>(null);
 
   const ownerLower = ownerEmail.trim().toLowerCase();
 
@@ -124,6 +126,25 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
     }
   };
 
+  const handleToggleBlock = async (entry: AllowlistEntry) => {
+    if (ownerLower && entry.email === ownerLower) {
+      return;
+    }
+    setFormError(null);
+    setTogglingEmail(entry.email);
+    try {
+      if (entry.enabled) {
+        await blockEmailAccess(entry.email);
+      } else {
+        await addAllowedEmail(entry.email);
+      }
+    } catch {
+      setFormError("Không thể cập nhật trạng thái tài khoản lúc này.");
+    } finally {
+      setTogglingEmail((prev) => (prev === entry.email ? null : prev));
+    }
+  };
+
   const handleRemove = async (targetEmail: string) => {
     if (ownerLower && targetEmail === ownerLower) {
       return;
@@ -166,7 +187,7 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
                 Quản lý thành viên
               </h2>
               <p className="text-xs text-[var(--text-subtle)]">
-                Thêm hoặc thu hồi quyền đăng nhập theo địa chỉ Gmail
+                Tự đăng ký đang mở (5 lượt AI/ngày) · quản lý hoặc tạm khóa email
               </p>
             </div>
           </div>
@@ -291,33 +312,67 @@ export function MemberDialog({ open, onClose, ownerEmail }: MemberDialogProps) {
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void handleRemove(entry.email);
-                        }}
-                        disabled={isOwnerRow || isRemoving}
-                        aria-label={
-                          isOwnerRow
-                            ? `Không thể xóa chủ không gian ${entry.email}`
-                            : `Xóa ${entry.email}`
-                        }
-                        title={
-                          isOwnerRow
-                            ? "Không thể xóa email chủ không gian"
-                            : "Thu hồi quyền truy cập"
-                        }
-                        className="ui-btn-ghost h-8 w-8 shrink-0 p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
-                      >
-                        {isRemoving ? (
-                          <Loader2
-                            className="h-3.5 w-3.5 animate-spin"
-                            strokeWidth={1.7}
-                          />
-                        ) : (
-                          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      <div className="flex shrink-0 items-center gap-1">
+                        {!isOwnerRow && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void handleToggleBlock(entry);
+                            }}
+                            disabled={togglingEmail === entry.email || isRemoving}
+                            aria-label={
+                              entry.enabled
+                                ? `Tạm khóa ${entry.email}`
+                                : `Mở khóa ${entry.email}`
+                            }
+                            title={
+                              entry.enabled
+                                ? "Tạm khóa quyền truy cập tài khoản này"
+                                : "Mở lại quyền truy cập tài khoản này"
+                            }
+                            className="ui-btn-ghost h-8 w-8 shrink-0 p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+                          >
+                            {togglingEmail === entry.email ? (
+                              <Loader2
+                                className="h-3.5 w-3.5 animate-spin"
+                                strokeWidth={1.7}
+                              />
+                            ) : entry.enabled ? (
+                              <Ban className="h-3.5 w-3.5" strokeWidth={1.7} />
+                            ) : (
+                              <Check className="h-3.5 w-3.5" strokeWidth={1.8} />
+                            )}
+                          </button>
                         )}
-                      </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleRemove(entry.email);
+                          }}
+                          disabled={isOwnerRow || isRemoving}
+                          aria-label={
+                            isOwnerRow
+                              ? `Không thể xóa chủ không gian ${entry.email}`
+                              : `Xóa ${entry.email}`
+                          }
+                          title={
+                            isOwnerRow
+                              ? "Không thể xóa email chủ không gian"
+                              : "Xóa khỏi danh sách quản lý"
+                          }
+                          className="ui-btn-ghost h-8 w-8 shrink-0 p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+                        >
+                          {isRemoving ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              strokeWidth={1.7}
+                            />
+                          ) : (
+                            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                          )}
+                        </button>
+                      </div>
                     </li>
                   );
                 })}

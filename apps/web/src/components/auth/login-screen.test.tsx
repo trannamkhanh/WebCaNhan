@@ -29,6 +29,9 @@ function makeBaseAuth(
     getIdToken: vi.fn(),
     signInWithGoogle: vi.fn().mockResolvedValue(undefined),
     signInWithGoogleRedirect: vi.fn().mockResolvedValue(undefined),
+    signInWithEmail: vi.fn().mockResolvedValue(undefined),
+    signUpWithEmail: vi.fn().mockResolvedValue(undefined),
+    sendPasswordReset: vi.fn().mockResolvedValue(undefined),
     signOutUser: vi.fn().mockResolvedValue(undefined),
     enterDemoPreview: vi.fn(),
     isDemoMode: false,
@@ -341,5 +344,24 @@ describe("LoginScreen mobile sign-in & in-app browser UX", () => {
     expect(screen.getByText("guest@gmail.com")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Đăng xuất/i }));
     expect(signOutMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens the Bento Email Auth modal in signin and signup modes from hero and navbar buttons", () => {
+    renderLoginScreen();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: /Dùng Email & Mật khẩu/i })
+    );
+    expect(
+      screen.getByRole("dialog", { name: /Đăng nhập bằng Email/i })
+    ).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /^Đăng ký$/i }));
+    expect(
+      screen.getByRole("dialog", { name: /Tạo tài khoản nook\./i })
+    ).toBeTruthy();
   });
 });

@@ -185,6 +185,21 @@ describe("extractBearerToken & verifyRequestWithDeps", () => {
       isOwner: false,
     });
 
+    const selfSignupUnverified = await verifyRequestWithDeps(reqWithToken, {
+      ownerEmail: "owner@gmail.com",
+      verifyIdToken: async () => ({
+        uid: "u4",
+        email: "NewStudent@School.EDU",
+        email_verified: false,
+      }),
+      checkAllowlistDoc: async () => true,
+    });
+    expect(selfSignupUnverified).toEqual({
+      uid: "u4",
+      email: "newstudent@school.edu",
+      isOwner: false,
+    });
+
     const ownerIdentity = await verifyRequestWithDeps(reqWithToken, {
       ownerEmail: "OWNER@gmail.com",
       verifyIdToken: async () => ({
