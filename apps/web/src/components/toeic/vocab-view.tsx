@@ -1307,6 +1307,10 @@ export function VocabView({
   }, [quizAnswers, quizQuestions]);
 
   const nowMs = Date.now();
+  const masteredPct =
+    activeStats.total > 0
+      ? Math.round((activeStats.mastered / activeStats.total) * 100)
+      : 0;
   const activeErrors = [
     progressLoadError,
     customLoadError,
@@ -1316,15 +1320,15 @@ export function VocabView({
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
               <BookOpen className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div>
-              <h1 className="text-base font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Từ vựng TOEIC
               </h1>
               <p className="text-xs text-[var(--text-muted)]">
@@ -1334,12 +1338,6 @@ export function VocabView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-              Cần ôn hôm nay: {activeStats.due}/{activeStats.total}
-            </span>
-            <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-              Đã thuộc: {activeStats.mastered}/{activeStats.total}
-            </span>
             <button
               type="button"
               onClick={() => {
@@ -1359,6 +1357,49 @@ export function VocabView({
               <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
               <span>Thêm từ</span>
             </button>
+          </div>
+        </div>
+
+        {/* Tier & Progress Summary Strip */}
+        <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="bento-tile bento-peach flex items-center justify-between gap-3 px-4 py-3">
+            <div>
+              <div className="text-[11px] font-semibold uppercase tracking-[0.05em] bento-muted">
+                Cần ôn hôm nay
+              </div>
+              <div className="mt-0.5 text-xs bento-muted">
+                Mốc {activeTab === "custom" ? "Từ của tôi" : activeTab === 900 ? "900+" : activeTab}
+              </div>
+            </div>
+            <div className="tabular-nums text-xl font-bold tracking-tight text-[var(--w-peach-ink)]">
+              {activeStats.due}/{activeStats.total}
+            </div>
+          </div>
+
+          <div className="bento-tile bento-lavender space-y-2 px-4 py-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.05em] bento-muted">
+                Đã thuộc
+              </span>
+              <span className="tabular-nums text-sm font-bold text-[var(--w-lavender-ink)]">
+                {activeStats.mastered}/{activeStats.total}{" "}
+                <span className="text-xs font-medium bento-muted">
+                  ({masteredPct}%)
+                </span>
+              </span>
+            </div>
+            <div
+              className="h-1.5 w-full overflow-hidden rounded-full"
+              style={{ backgroundColor: "var(--w-lavender-bar-bg)" }}
+            >
+              <div
+                className="h-full rounded-full transition-all duration-300"
+                style={{
+                  width: `${masteredPct}%`,
+                  backgroundColor: "var(--w-lavender-bar-fg)",
+                }}
+              />
+            </div>
           </div>
         </div>
 
@@ -1599,7 +1640,7 @@ export function VocabView({
                       {/* Front Face */}
                       <div
                         aria-hidden={flipped}
-                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
+                        className={`bento-tile bento-butter relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
                           flipped ? "pointer-events-none" : ""
                         }`}
                         style={{
@@ -1615,18 +1656,18 @@ export function VocabView({
                           tabIndex={flipped ? -1 : 0}
                           disabled={flipped}
                           onClick={(e) => handleFlipCard(e.currentTarget)}
-                          className="absolute inset-0 z-0 cursor-pointer rounded-[10px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                          className="absolute inset-0 z-0 cursor-pointer rounded-[22px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                         />
 
                         <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                            <span className="rounded-lg border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2.5 py-0.5 text-[11px] font-medium text-[var(--text)]">
                               {currentWord.topic || "Chung"}
                             </span>
-                            <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-subtle)]">
+                            <span className="tabular-nums rounded-lg border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2.5 py-0.5 text-[11px] font-medium text-[var(--text)]">
                               {getTierBadgeLabel(currentWord.tier)}
                             </span>
-                            <span className="rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]">
+                            <span className="rounded-lg border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
                               {getStatusLabel(progressMap[currentWord.id])}
                             </span>
                           </div>
@@ -1637,7 +1678,11 @@ export function VocabView({
                             disabled={flipped}
                             onClick={() => speakWord(currentWord.word, accent)}
                             aria-label={`Phát âm từ ${currentWord.word}`}
-                            className="pointer-events-auto ui-btn-outline h-8 px-2.5 text-xs"
+                            className="pointer-events-auto inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                            style={{
+                              backgroundColor: "var(--w-butter-btn)",
+                              color: "var(--w-butter-btn-fg)",
+                            }}
                           >
                             <Volume2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             <span>Phát âm</span>
@@ -1645,22 +1690,22 @@ export function VocabView({
                         </div>
 
                         <div className="pointer-events-none relative z-10 my-4 text-center sm:my-6">
-                          <div className="text-2xl font-semibold tracking-tight text-[var(--text)] sm:text-3xl">
+                          <div className="font-editorial text-3xl font-semibold tracking-tight text-[var(--w-butter-ink)] sm:text-4xl">
                             {currentWord.word}
                           </div>
-                          <div className="mt-2 flex items-center justify-center gap-2 text-xs text-[var(--text-muted)]">
+                          <div className="mt-2.5 flex items-center justify-center gap-2 text-xs bento-muted">
                             {currentWord.ipa && (
                               <span className="font-mono">{currentWord.ipa}</span>
                             )}
                             {currentWord.pos && (
-                              <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.25 text-[11px]">
+                              <span className="rounded-md border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                                 {currentWord.pos}
                               </span>
                             )}
                           </div>
                         </div>
 
-                        <div className="pointer-events-none relative z-10 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                        <div className="pointer-events-none relative z-10 flex items-center justify-between text-[11px] bento-muted">
                           <span>Nhấn vào thẻ để xem nghĩa và câu ví dụ</span>
                           <span className="tabular-nums">
                             {formatNextReviewBadge(
@@ -1674,7 +1719,7 @@ export function VocabView({
                       {/* Back Face */}
                       <div
                         aria-hidden={!flipped}
-                        className={`ui-card relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
+                        className={`bento-tile bento-cream relative col-start-1 row-start-1 flex min-h-[240px] flex-col justify-between p-4 sm:min-h-[270px] sm:p-6 ${
                           !flipped ? "pointer-events-none" : ""
                         }`}
                         style={{
@@ -1691,21 +1736,21 @@ export function VocabView({
                           tabIndex={flipped ? 0 : -1}
                           disabled={!flipped}
                           onClick={(e) => handleFlipCard(e.currentTarget)}
-                          className="absolute inset-0 z-0 cursor-pointer rounded-[10px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+                          className="absolute inset-0 z-0 cursor-pointer rounded-[22px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
                         />
 
                         <div className="pointer-events-none relative z-10 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-baseline gap-2">
-                            <span className="text-base font-semibold text-[var(--text)]">
+                            <span className="font-editorial text-lg font-semibold text-[var(--w-cream-ink)]">
                               {currentWord.word}
                             </span>
                             {currentWord.ipa && (
-                              <span className="font-mono text-xs text-[var(--text-subtle)]">
+                              <span className="font-mono text-xs bento-muted">
                                 {currentWord.ipa}
                               </span>
                             )}
                             {currentWord.pos && (
-                              <span className="text-xs text-[var(--text-muted)]">
+                              <span className="text-xs bento-muted">
                                 ({currentWord.pos})
                               </span>
                             )}
@@ -1717,7 +1762,7 @@ export function VocabView({
                             disabled={!flipped}
                             onClick={() => speakWord(currentWord.word, accent)}
                             aria-label={`Nghe lại từ ${currentWord.word}`}
-                            className="pointer-events-auto ui-btn-outline h-8 px-2.5 text-xs"
+                            className="pointer-events-auto ui-btn-outline h-8 border-[var(--w-cream-line)] px-2.5 text-xs"
                           >
                             <Volume2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                             <span>Phát âm</span>
@@ -1726,16 +1771,16 @@ export function VocabView({
 
                         <div className="pointer-events-none relative z-10 my-4 space-y-3">
                           <div>
-                            <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-subtle)]">
+                            <div className="text-[11px] font-medium uppercase tracking-wide bento-muted">
                               Nghĩa tiếng Việt
                             </div>
-                            <p className="mt-1 text-lg font-semibold text-[var(--text)]">
+                            <p className="font-editorial mt-1 text-xl font-semibold text-[var(--w-cream-ink)]">
                               {currentWord.meaningVi}
                             </p>
                           </div>
 
                           {(currentWord.exampleEn || currentWord.exampleVi) && (
-                            <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3.5 py-2.5 text-xs">
+                            <div className="rounded-2xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-3.5 py-2.5 text-xs">
                               {currentWord.exampleEn && (
                                 <p className="font-medium text-[var(--text)]">
                                   {currentWord.exampleEn}
@@ -1750,7 +1795,7 @@ export function VocabView({
                           )}
                         </div>
 
-                        <div className="pointer-events-none relative z-10 flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                        <div className="pointer-events-none relative z-10 flex items-center justify-between border-t border-[var(--w-cream-line)] pt-3 text-[11px] bento-muted">
                           <span>Nhấn lại vào thẻ để úp xuống</span>
                           {currentWord.isCustom && (
                             <button
@@ -1760,7 +1805,7 @@ export function VocabView({
                               onClick={() => {
                                 void handleDeleteCustomWord(currentWord.id);
                               }}
-                              className="pointer-events-auto ui-btn-ghost h-7 px-2 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)]"
+                              className="pointer-events-auto ui-btn-ghost h-7 px-2 text-[11px] text-[var(--w-cream-muted)] hover:text-[var(--status-err)]"
                             >
                               <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
                               <span>Xóa từ này</span>
@@ -2203,7 +2248,7 @@ export function VocabView({
             role="dialog"
             aria-modal="true"
             aria-labelledby={modalTitleId}
-            className="ui-card relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+            className="ui-card relative z-10 max-h-[88dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
           >
             <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
               <div>

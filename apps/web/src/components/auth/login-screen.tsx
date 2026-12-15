@@ -160,13 +160,59 @@ export function LoginScreen() {
       </div>
 
       <main className="relative z-10 w-full max-w-md">
-        <div className="ui-card-interactive p-7 sm:p-8">
-          <div className="mb-6 flex items-baseline justify-between">
-            <div className="text-[26px] font-bold tracking-[-0.045em] text-[var(--text)]">
+        <div className="bento-tile rounded-[26px] border border-[var(--border-strong)] bg-[var(--surface)] p-7 shadow-xs sm:p-8">
+          <div className="mb-5 flex items-baseline justify-between">
+            <div className="font-editorial text-[28px] font-bold tracking-[-0.04em] text-[var(--text)]">
               nook<span className="text-[var(--text-subtle)]">.</span>
             </div>
-            <span className="rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+            <span className="rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
               Không gian riêng
+            </span>
+          </div>
+
+          <div
+            aria-hidden="true"
+            className="mb-5 grid grid-cols-4 gap-1.5"
+          >
+            <span
+              className="truncate rounded-full border px-2 py-1 text-center text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--w-cream-bg)",
+                borderColor: "var(--w-cream-line)",
+                color: "var(--w-cream-ink)",
+              }}
+            >
+              Ghi chú
+            </span>
+            <span
+              className="truncate rounded-full border px-2 py-1 text-center text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--w-lavender-bg)",
+                borderColor: "var(--w-lavender-line)",
+                color: "var(--w-lavender-ink)",
+              }}
+            >
+              Lịch trình
+            </span>
+            <span
+              className="truncate rounded-full border px-2 py-1 text-center text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--w-butter-bg)",
+                borderColor: "var(--w-butter-line)",
+                color: "var(--w-butter-ink)",
+              }}
+            >
+              Từ vựng
+            </span>
+            <span
+              className="truncate rounded-full border px-2 py-1 text-center font-mono text-[10px] font-medium"
+              style={{
+                backgroundColor: "var(--w-jet-bg)",
+                borderColor: "var(--w-jet-line)",
+                color: "var(--w-jet-ink)",
+              }}
+            >
+              Đồ án
             </span>
           </div>
 
@@ -188,13 +234,13 @@ export function LoginScreen() {
 
           {status === "unconfigured" && (
             <div className="space-y-5">
-              <div className="flex items-start gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-3.5">
+              <div className="flex items-start gap-3 rounded-2xl border border-[var(--w-cream-line)] bg-[var(--w-cream-bg)] p-3.5 text-[var(--w-cream-ink)]">
                 <SlidersHorizontal
-                  className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text)]"
+                  className="mt-0.5 h-4 w-4 shrink-0"
                   strokeWidth={1.7}
                 />
-                <div className="space-y-1 text-xs leading-relaxed text-[var(--text-muted)]">
-                  <p className="font-semibold text-[var(--text)]">
+                <div className="space-y-1 text-xs leading-relaxed text-[var(--w-cream-muted)]">
+                  <p className="font-semibold text-[var(--w-cream-ink)]">
                     Chưa cấu hình biến môi trường đăng nhập
                   </p>
                   <p>
@@ -223,7 +269,7 @@ export function LoginScreen() {
             <div className="space-y-5">
               <div
                 role="alert"
-                className="flex items-start gap-3 rounded-lg border p-3.5"
+                className="flex items-start gap-3 rounded-2xl border p-3.5"
                 style={{
                   backgroundColor: "var(--status-warn-bg)",
                   borderColor: "var(--status-warn-border)",
@@ -269,7 +315,7 @@ export function LoginScreen() {
           {status === "signed_out" && (
             <div className="space-y-5">
               <div className="space-y-1.5">
-                <h1 className="text-lg font-semibold tracking-tight text-[var(--text)]">
+                <h1 className="font-editorial text-xl font-semibold tracking-tight text-[var(--text)]">
                   Đăng nhập để tiếp tục
                 </h1>
                 <p className="text-sm leading-relaxed text-[var(--text-muted)]">
@@ -281,7 +327,7 @@ export function LoginScreen() {
               {inAppBrowserName && (
                 <div
                   role="alert"
-                  className="space-y-3 rounded-lg border p-3.5"
+                  className="space-y-3 rounded-2xl border p-3.5"
                   style={{
                     backgroundColor: "var(--status-warn-bg)",
                     borderColor: "var(--status-warn-border)",
@@ -371,7 +417,7 @@ export function LoginScreen() {
               {errorMessage && (
                 <div
                   role="alert"
-                  className="rounded-lg border px-3.5 py-2.5 text-xs leading-relaxed"
+                  className="rounded-2xl border px-3.5 py-2.5 text-xs leading-relaxed"
                   style={{
                     backgroundColor: "var(--status-err-bg)",
                     borderColor: "var(--status-err-border)",

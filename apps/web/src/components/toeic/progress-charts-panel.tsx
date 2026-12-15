@@ -118,12 +118,12 @@ export function ProgressChartsPanel({
 
   if (analytics.totalAttempts === 0) {
     return (
-      <section className="ui-card space-y-4 p-4 text-center sm:p-6">
-        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)]">
+      <section className="bento-tile space-y-4 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-4 text-center sm:p-6">
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)]">
           <BarChart3 className="h-5 w-5" strokeWidth={1.65} />
         </div>
         <div className="space-y-1.5">
-          <h2 className="text-base font-semibold text-[var(--text)]">
+          <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
             Chưa có dữ liệu tiến độ
           </h2>
           <p className="mx-auto max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
@@ -154,7 +154,7 @@ export function ProgressChartsPanel({
     <section className="space-y-5">
       {/* 4 Monochrome KPI Cards */}
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+        <div className="bento-tile space-y-1.5 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Điểm gần nhất</span>
             <TrendingUp className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
@@ -171,7 +171,7 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+        <div className="bento-tile space-y-1.5 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Điểm cao nhất</span>
             <Award className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
@@ -186,7 +186,7 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+        <div className="bento-tile space-y-1.5 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Tổng lượt làm bài</span>
             <ListChecks className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
@@ -200,7 +200,7 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-1.5 p-3.5 sm:p-4">
+        <div className="bento-tile space-y-1.5 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-4">
           <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)] sm:text-xs">
             <span>Khoảng cách mục tiêu</span>
             <Target className="h-3.5 w-3.5 shrink-0" strokeWidth={1.65} />
@@ -223,10 +223,10 @@ export function ProgressChartsPanel({
       </div>
 
       {/* Monochrome SVG Score Trend Line Chart */}
-      <div className="ui-card space-y-3 p-3.5 sm:p-5">
+      <div className="bento-tile space-y-3 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-[var(--text)]">
+            <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
               Biểu đồ xu hướng điểm (0–990)
             </h2>
             <p className="mt-0.5 text-xs text-[var(--text-subtle)]">
@@ -394,9 +394,9 @@ export function ProgressChartsPanel({
 
       {/* 4-Skill Accuracy Bars & Top 6 Weak Subtopics */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-6">
+        <div className="bento-tile space-y-4 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 lg:col-span-6">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-[var(--text)]">
+            <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
               Độ chính xác theo 4 kỹ năng
             </h2>
             <span className="text-xs text-[var(--text-subtle)]">
@@ -450,9 +450,9 @@ export function ProgressChartsPanel({
           </div>
         </div>
 
-        <div className="ui-card space-y-4 p-3.5 sm:p-5 lg:col-span-6">
+        <div className="bento-tile space-y-4 rounded-[22px] border border-[var(--border)] bg-[var(--surface)] p-3.5 sm:p-5 lg:col-span-6">
           <div className="flex flex-wrap items-center justify-between gap-x-2">
-            <h2 className="text-sm font-semibold text-[var(--text)]">
+            <h2 className="font-editorial text-base font-semibold text-[var(--text)]">
               Chủ điểm cần ưu tiên
             </h2>
             <span className="text-xs text-[var(--text-subtle)]">
