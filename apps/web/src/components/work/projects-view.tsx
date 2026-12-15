@@ -549,7 +549,7 @@ function ProjectFormModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
-        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
@@ -1820,20 +1820,29 @@ export function ProjectsView({
           {/* Top Project Workspace Bar */}
           <section
             aria-label="Thanh điều khiển dự án"
-            className="ui-card space-y-3 p-3.5 sm:p-4"
+            className="bento-tile bento-crimson space-y-3.5 p-4 sm:p-5"
           >
-            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
-              <div className="flex min-w-0 flex-1 items-center gap-2">
-                <FolderKanban
-                  className="h-4 w-4 shrink-0 text-[var(--text-subtle)]"
-                  strokeWidth={1.7}
-                  aria-hidden="true"
-                />
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] bento-muted">
+                  <FolderKanban
+                    className="h-3.5 w-3.5 shrink-0"
+                    strokeWidth={1.7}
+                    aria-hidden="true"
+                  />
+                  <span>Không gian dự án</span>
+                </div>
+                <h1 className="font-editorial truncate text-xl font-semibold tracking-tight sm:text-2xl">
+                  {selectedProject.name}
+                </h1>
+              </div>
+
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center lg:justify-end">
                 <select
                   aria-label="Chọn dự án"
                   value={selectedProject.id}
                   onChange={(e) => handleSelectProject(e.target.value)}
-                  className="ui-input h-10 min-w-0 flex-1 px-3 text-base font-medium sm:h-9 sm:max-w-md sm:text-sm"
+                  className="ui-input h-10 min-w-0 border-[var(--w-crimson-line)] px-3 text-base font-medium sm:h-9 sm:w-auto sm:max-w-[260px] sm:text-sm"
                 >
                   {projects.map((proj) => (
                     <option key={proj.id} value={proj.id}>
@@ -1841,37 +1850,37 @@ export function ProjectsView({
                     </option>
                   ))}
                 </select>
-              </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleOpenCreateProjectModal}
-                  className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
-                >
-                  <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>+ Dự án mới</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleOpenCreateProjectModal}
+                    className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--w-crimson-ink)] px-3.5 text-xs font-semibold text-[var(--w-crimson-bg)] transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-crimson-ink)] sm:h-9"
+                  >
+                    <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>+ Dự án mới</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={handleOpenEditProjectModal}
-                  className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
-                >
-                  <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>Chỉnh sửa</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenEditProjectModal}
+                    className="inline-flex h-10 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[var(--w-crimson-line)] bg-black/15 px-3 text-xs font-medium text-[var(--w-crimson-ink)] transition-colors hover:bg-black/25 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--w-crimson-ink)] sm:h-9"
+                  >
+                    <Pencil className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Chỉnh sửa</span>
+                  </button>
 
-                <button
-                  type="button"
-                  disabled={deletingProject}
-                  onClick={() => setConfirmDeleteBarOpen((prev) => !prev)}
-                  className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
-                  style={{ color: "var(--status-err)" }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-                  <span>Xóa dự án</span>
-                </button>
+                  <button
+                    type="button"
+                    disabled={deletingProject}
+                    onClick={() => setConfirmDeleteBarOpen((prev) => !prev)}
+                    className="ui-btn-outline h-10 border-[var(--w-crimson-line)] px-3 text-xs sm:h-9"
+                    style={{ color: "var(--status-err)" }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                    <span>Xóa dự án</span>
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1879,7 +1888,7 @@ export function ProjectsView({
               <div
                 role="region"
                 aria-label="Xác nhận xóa dự án"
-                className="flex flex-col gap-2 rounded-lg border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
+                className="flex flex-col gap-2 rounded-xl border p-3 text-xs sm:flex-row sm:items-center sm:justify-between"
                 style={{
                   backgroundColor: "var(--status-err-bg)",
                   borderColor: "var(--status-err-border)",
@@ -1917,22 +1926,22 @@ export function ProjectsView({
             )}
 
             {/* Compact Summary Strip */}
-            <div className="space-y-2 border-t border-[var(--border)] pt-2.5">
+            <div className="space-y-2.5 border-t border-[var(--w-crimson-line)] pt-3">
               {selectedProject.description.trim().length > 0 && (
-                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                <p className="text-xs leading-relaxed bento-muted">
                   {selectedProject.description}
                 </p>
               )}
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {selectedProject.courseCode && (
-                  <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
+                  <span className="rounded-lg border border-[var(--w-crimson-line)] bg-black/15 px-2.5 py-0.5 text-[11px] font-medium text-[var(--w-crimson-ink)]">
                     {selectedProject.courseCode}
                   </span>
                 )}
 
                 {selectedProject.targetDate !== null && (
-                  <span className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+                  <span className="inline-flex items-center gap-1 rounded-lg border border-[var(--w-crimson-line)] bg-black/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--w-crimson-ink)]">
                     <Calendar className="h-3 w-3 shrink-0" strokeWidth={1.7} />
                     <span>
                       Mục tiêu:{" "}
@@ -1946,11 +1955,11 @@ export function ProjectsView({
                   </span>
                 )}
 
-                <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+                <span className="rounded-lg border border-[var(--w-crimson-line)] bg-black/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--w-crimson-ink)]">
                   {selectedProjectOpenCount} việc đang mở
                 </span>
 
-                <span className="rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium tabular-nums text-[var(--text-muted)]">
+                <span className="rounded-lg border border-[var(--w-crimson-line)] bg-black/15 px-2.5 py-0.5 text-[11px] font-medium tabular-nums text-[var(--w-crimson-ink)]">
                   {selectedProjectResources.length} tài liệu
                 </span>
 
@@ -1958,10 +1967,10 @@ export function ProjectsView({
                   <button
                     type="button"
                     onClick={() => handleSelectSubTab("github")}
-                    className="inline-flex items-center gap-1 rounded border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 font-mono text-[11px] text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)]"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--w-crimson-line)] bg-black/15 px-2.5 py-0.5 font-mono text-[11px] text-[var(--w-crimson-ink)] transition-colors hover:bg-black/25"
                   >
                     <GitBranch
-                      className="h-3 w-3 shrink-0 text-[var(--text-subtle)]"
+                      className="h-3 w-3 shrink-0 bento-muted"
                       strokeWidth={1.7}
                     />
                     <span>{selectedProject.githubRepo}</span>

@@ -296,7 +296,7 @@ function ResourceFormModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
-        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
@@ -908,10 +908,10 @@ export function ProjectResourcesPanel({
   return (
     <div className="space-y-4">
       {/* Toolbar: search + create + IEEE/APA citation export */}
-      <div className="ui-card flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="bento-tile bento-cream flex flex-col gap-3 p-3.5 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
         <div className="relative min-w-0 flex-1">
           <Search
-            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-subtle)]"
+            className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--w-cream-muted)]"
             strokeWidth={1.7}
             aria-hidden="true"
           />
@@ -921,7 +921,7 @@ export function ProjectResourcesPanel({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Tìm tiêu đề, tác giả, thẻ hoặc ghi chú..."
-            className="ui-input h-10 pr-3 pl-9 text-base sm:h-9 sm:text-sm"
+            className="ui-input h-10 border-[var(--w-cream-line)] pr-3 pl-9 text-base sm:h-9 sm:text-sm"
           />
         </div>
 
@@ -930,7 +930,7 @@ export function ProjectResourcesPanel({
             type="button"
             disabled={filteredResources.length === 0}
             onClick={() => void handleExportCitations("ieee")}
-            className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
+            className="ui-btn-outline h-10 border-[var(--w-cream-line)] px-3 text-xs sm:h-9"
           >
             {copiedStyle === "ieee" ? (
               <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -946,7 +946,7 @@ export function ProjectResourcesPanel({
             type="button"
             disabled={filteredResources.length === 0}
             onClick={() => void handleExportCitations("apa")}
-            className="ui-btn-outline h-10 px-3 text-xs sm:h-9"
+            className="ui-btn-outline h-10 border-[var(--w-cream-line)] px-3 text-xs sm:h-9"
           >
             {copiedStyle === "apa" ? (
               <Check className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -1128,7 +1128,7 @@ export function ProjectResourcesPanel({
                   }
                 }}
                 data-testid={`resource-card-${resource.id}`}
-                className={`ui-card flex flex-col justify-between gap-3 p-4 transition-colors hover:border-[var(--border-strong)] ${
+                className={`ui-card-interactive flex flex-col justify-between gap-3 p-4 ${
                   isHighlighted ? "ring-2 ring-[var(--text)]" : ""
                 } ${isBusy ? "opacity-65" : ""}`}
               >

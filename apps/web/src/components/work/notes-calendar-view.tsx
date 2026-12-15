@@ -2122,7 +2122,7 @@ export function NotesCalendarView({
               }
             >
               {/* Notes Collection Card */}
-              <div className="ui-card p-3.5 sm:p-4">
+              <div className="ui-card bento-tile p-3.5 sm:p-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <h1 className="text-sm font-semibold tracking-tight text-[var(--text)]">
@@ -2255,7 +2255,7 @@ export function NotesCalendarView({
             </div>
 
             {/* Note Editor Card */}
-            <div className="ui-card p-3.5 sm:p-4">
+            <div className="bento-tile bento-cream p-3.5 sm:p-4">
               {selectedNote ? (
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2269,7 +2269,7 @@ export function NotesCalendarView({
                       }}
                       placeholder="Tiêu đề ghi chú..."
                       aria-label="Tiêu đề ghi chú"
-                      className="ui-input h-9 min-w-0 flex-1 px-3 text-sm font-semibold"
+                      className="ui-input font-editorial h-10 min-w-0 flex-1 border-[var(--w-cream-line)] px-3 text-base font-semibold"
                     />
                     <button
                       type="button"
@@ -2277,7 +2277,7 @@ export function NotesCalendarView({
                         void handleSaveCurrentNote();
                       }}
                       disabled={savingNote || !dirtyNote}
-                      className="ui-btn-primary h-9 shrink-0 px-3 text-xs"
+                      className="ui-btn-primary h-10 shrink-0 px-3 text-xs sm:h-9"
                     >
                       {savingNote ? (
                         <Loader2
@@ -2303,9 +2303,9 @@ export function NotesCalendarView({
                       {draftTags.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex items-center gap-1 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] text-[var(--text-muted)]"
+                          className="inline-flex items-center gap-1 rounded-md border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] text-[var(--text)]"
                         >
-                          <Tag className="h-2.5 w-2.5" strokeWidth={1.7} />
+                          <Tag className="h-2.5 w-2.5 text-[var(--text-muted)]" strokeWidth={1.7} />
                           <span>{tag}</span>
                           <button
                             type="button"
@@ -2331,14 +2331,14 @@ export function NotesCalendarView({
                         onBlur={handleAddTag}
                         placeholder="+ Thêm thẻ"
                         aria-label="Thêm thẻ ghi chú"
-                        className="ui-input h-6.5 w-28 px-2 text-[11px]"
+                        className="ui-input h-6.5 w-28 border-[var(--w-cream-line)] px-2 text-[11px]"
                       />
                     </div>
 
                     <button
                       type="button"
                       onClick={handleAppendChecklistItem}
-                      className="ui-btn-outline h-6.5 shrink-0 px-2 text-[11px]"
+                      className="ui-btn-outline h-6.5 shrink-0 border-[var(--w-cream-line)] px-2 text-[11px]"
                     >
                       <ListTodo className="h-3 w-3" strokeWidth={1.7} />
                       <span>+ Thêm mục việc</span>
@@ -2364,17 +2364,17 @@ export function NotesCalendarView({
                       "Viết ghi chú theo từng dòng, có thể kèm mốc giờ:\n09:00 Họp chốt tiến độ team\n14h30 Nộp báo cáo tuần\nmai 8h sáng Khám răng"
                     }
                     aria-label="Nội dung ghi chú"
-                    className="ui-input min-h-[168px] resize-y p-3 text-xs leading-relaxed"
+                    className="ui-input min-h-[168px] resize-y border-[var(--w-cream-line)] p-3 text-xs leading-relaxed"
                   />
 
                   {/* Interactive Checklist Panel */}
                   {checklistItems.length > 0 && (
-                    <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                    <div className="space-y-2 border-t border-[var(--w-cream-line)] pt-3">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[var(--text)]">
+                        <span className="font-medium text-[var(--w-cream-ink)]">
                           Việc cần làm
                         </span>
-                        <span className="tabular-nums text-[var(--text-subtle)]">
+                        <span className="tabular-nums text-[var(--w-cream-muted)]">
                           {completedChecklistCount}/{checklistItems.length} hoàn
                           thành
                         </span>
@@ -2386,10 +2386,10 @@ export function NotesCalendarView({
                         aria-valuenow={completedChecklistCount}
                         aria-valuemin={0}
                         aria-valuemax={checklistItems.length}
-                        className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-muted)]"
+                        className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--w-cream-line)]"
                       >
                         <div
-                          className="h-full rounded-full bg-[var(--text)] transition-all duration-150"
+                          className="h-full rounded-full bg-[var(--w-cream-ink)] transition-all duration-150"
                           style={{
                             width: `${Math.round(
                               (completedChecklistCount / checklistItems.length) *
@@ -2402,7 +2402,7 @@ export function NotesCalendarView({
                       <ul className="space-y-1">
                         {checklistItems.map((item) => (
                           <li key={item.lineIndex}>
-                            <label className="ui-row-hover flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1.5 text-xs">
+                            <label className="ui-row-hover flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-2.5 py-1.5 text-xs">
                               <input
                                 type="checkbox"
                                 checked={item.checked}
@@ -2430,19 +2430,19 @@ export function NotesCalendarView({
                   )}
 
                   {/* Live Extracted Schedule Lines */}
-                  <div className="space-y-2 border-t border-[var(--border)] pt-3">
+                  <div className="space-y-2 border-t border-[var(--w-cream-line)] pt-3">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[var(--text)]">
+                      <span className="font-medium text-[var(--w-cream-ink)]">
                         Đã gắn lên lịch
                       </span>
-                      <span className="tabular-nums text-[var(--text-subtle)]">
+                      <span className="tabular-nums text-[var(--w-cream-muted)]">
                         {parsedLines.filter((l) => !l.muted).length}/
                         {parsedLines.length} dòng
                       </span>
                     </div>
 
                     {parsedLines.length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-xs text-[var(--text-subtle)]">
+                      <p className="rounded-xl border border-dashed border-[var(--w-cream-line)] px-3 py-3 text-xs text-[var(--w-cream-muted)]">
                         Chưa phát hiện dòng nào có giờ hợp lệ. Giá tiền hoặc số
                         lượng như 250k hay 20 cái sẽ được bỏ qua.
                       </p>
@@ -2455,7 +2455,7 @@ export function NotesCalendarView({
                           return (
                             <li
                               key={line.lineKey}
-                              className="flex items-center justify-between gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-2 text-xs"
+                              className="flex items-center justify-between gap-2 rounded-xl border border-[var(--w-cream-line)] bg-[var(--surface)]/85 px-2.5 py-2 text-xs text-[var(--text)]"
                             >
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
@@ -2537,7 +2537,7 @@ export function NotesCalendarView({
                 </div>
               ) : (
                 <div className="py-6 text-center">
-                  <p className="text-xs text-[var(--text-muted)]">
+                  <p className="text-xs text-[var(--w-cream-muted)]">
                     Chọn một ghi chú bên trên hoặc tạo ghi chú mới để soạn thảo.
                   </p>
                 </div>
@@ -2554,11 +2554,11 @@ export function NotesCalendarView({
                 : "hidden space-y-4 xl:col-span-7 xl:block"
             }
           >
-            <div className="ui-card p-3.5 sm:p-4">
+            <div className="bento-tile bento-lavender p-3.5 sm:p-4">
               {/* Calendar Top Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">
+                  <h2 className="font-editorial text-lg font-semibold tracking-tight text-[var(--w-lavender-ink)]">
                     {periodHeaderLabel}
                   </h2>
                   <div className="flex items-center gap-1">
@@ -2566,14 +2566,14 @@ export function NotesCalendarView({
                       type="button"
                       onClick={() => navigatePeriod(-1)}
                       aria-label="Khoảng thời gian trước"
-                      className="ui-btn-outline h-7 w-7 p-0"
+                      className="ui-btn-outline h-7 w-7 border-[var(--w-lavender-line)] p-0"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" strokeWidth={1.7} />
                     </button>
                     <button
                       type="button"
                       onClick={jumpToToday}
-                      className="ui-btn-outline h-7 px-2.5 text-xs"
+                      className="ui-btn-outline h-7 border-[var(--w-lavender-line)] px-2.5 text-xs"
                     >
                       Hôm nay
                     </button>
@@ -2581,7 +2581,7 @@ export function NotesCalendarView({
                       type="button"
                       onClick={() => navigatePeriod(1)}
                       aria-label="Khoảng thời gian sau"
-                      className="ui-btn-outline h-7 w-7 p-0"
+                      className="ui-btn-outline h-7 w-7 border-[var(--w-lavender-line)] p-0"
                     >
                       <ChevronRight
                         className="h-3.5 w-3.5"
@@ -2595,7 +2595,7 @@ export function NotesCalendarView({
                   <div
                     role="tablist"
                     aria-label="Chế độ xem lịch"
-                    className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5"
+                    className="inline-flex rounded-xl border border-[var(--w-lavender-line)] bg-[var(--w-lavender-bar-bg)]/60 p-0.5"
                   >
                     {(
                       [
@@ -2612,10 +2612,10 @@ export function NotesCalendarView({
                           role="tab"
                           aria-selected={active}
                           onClick={() => setCalendarMode(tab.id)}
-                          className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                          className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                             active
-                              ? "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]"
-                              : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                              ? "border border-[var(--w-lavender-line)] bg-[var(--surface)] text-[var(--text)]"
+                              : "border border-transparent text-[var(--w-lavender-muted)] hover:text-[var(--w-lavender-ink)]"
                           }`}
                         >
                           {tab.label}
@@ -2639,7 +2639,7 @@ export function NotesCalendarView({
                         ? "Đang bật thông báo trình duyệt"
                         : "Bật nhắc trên trình duyệt"
                     }
-                    className="ui-btn-outline h-8 px-2.5 text-xs"
+                    className="ui-btn-outline h-8 border-[var(--w-lavender-line)] px-2.5 text-xs"
                   >
                     {browserNotifyEnabled ? (
                       <Bell className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -2665,7 +2665,7 @@ export function NotesCalendarView({
                         ? "Chưa có sự kiện để xuất"
                         : "Xuất toàn bộ lịch ra file .ics"
                     }
-                    className="ui-btn-outline h-8 px-2.5 text-xs"
+                    className="ui-btn-outline h-8 border-[var(--w-lavender-line)] px-2.5 text-xs"
                   >
                     <Download className="h-3.5 w-3.5" strokeWidth={1.7} />
                     <span>Xuất .ics</span>
@@ -2685,7 +2685,7 @@ export function NotesCalendarView({
               {/* Calendar Body */}
               {calendarMode === "month" && (
                 <div className="mt-4">
-                  <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--text-subtle)]">
+                  <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-[var(--w-lavender-muted)]">
                     {WEEKDAY_LABELS.map((label) => (
                       <div key={label} className="py-1">
                         {label}
@@ -2710,21 +2710,21 @@ export function NotesCalendarView({
                           onClick={() => setSelectedDate(day)}
                           aria-label={`Chọn ngày ${formatDateVi(day)}`}
                           aria-pressed={isSelected}
-                          className={`flex min-h-[46px] flex-col items-start justify-between rounded-lg border p-1 text-left transition-colors sm:min-h-[68px] sm:p-1.5 ${
+                          className={`flex min-h-[46px] flex-col items-start justify-between rounded-xl border p-1 text-left transition-colors sm:min-h-[68px] sm:p-1.5 ${
                             isSelected
-                              ? "border-[var(--ring)] bg-[var(--surface-muted)]"
-                              : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]"
+                              ? "border-[var(--w-lavender-bar-fg)] bg-[var(--surface)]"
+                              : "border-[var(--w-lavender-line)] bg-[var(--surface)]/85 hover:bg-[var(--surface)]"
                           }`}
                         >
                           <span
-                            className={`tabular-nums inline-flex h-5 min-w-[20px] items-center justify-center rounded px-1 text-xs font-medium ${
+                            className={`tabular-nums inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1 text-xs ${
                               isSelected
-                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-white"
                                 : isToday
-                                  ? "border border-[var(--border-strong)] text-[var(--text)]"
+                                  ? "border border-[var(--w-lavender-bar-fg)] font-semibold text-[var(--text)]"
                                   : inCurrentMonth
-                                    ? "text-[var(--text)]"
-                                    : "text-[var(--text-subtle)] opacity-55"
+                                    ? "font-medium text-[var(--text)]"
+                                    : "font-medium text-[var(--text-subtle)] opacity-55"
                             }`}
                           >
                             {day.getDate()}
@@ -2739,8 +2739,8 @@ export function NotesCalendarView({
                                     occ.masterEvent.completed
                                       ? "bg-[var(--text-subtle)] opacity-45"
                                       : occ.masterEvent.autoDetected
-                                        ? "bg-[var(--text-muted)]"
-                                        : "bg-[var(--text)]"
+                                        ? "bg-[var(--w-lavender-muted)]"
+                                        : "bg-[var(--w-lavender-bar-fg)]"
                                   }`}
                                   aria-hidden="true"
                                 />
@@ -2774,23 +2774,23 @@ export function NotesCalendarView({
                         key={key}
                         type="button"
                         onClick={() => setSelectedDate(day)}
-                        className={`flex min-h-[116px] flex-col rounded-lg border p-2 text-left transition-colors ${
+                        className={`flex min-h-[116px] flex-col rounded-xl border p-2 text-left transition-colors ${
                           isSelected
-                            ? "border-[var(--ring)] bg-[var(--surface-muted)]"
-                            : "border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]"
+                            ? "border-[var(--w-lavender-bar-fg)] bg-[var(--surface)]"
+                            : "border-[var(--w-lavender-line)] bg-[var(--surface)]/85 hover:bg-[var(--surface)]"
                         }`}
                       >
-                        <div className="flex w-full items-center justify-between border-b border-[var(--border)] pb-1.5">
-                          <span className="text-[11px] font-semibold text-[var(--text-subtle)]">
+                        <div className="flex w-full items-center justify-between border-b border-[var(--w-lavender-line)] pb-1.5">
+                          <span className="text-[11px] font-semibold text-[var(--text-muted)]">
                             {WEEKDAY_LABELS[idx]}
                           </span>
                           <span
-                            className={`tabular-nums rounded px-1.5 py-0.5 text-xs font-medium ${
+                            className={`tabular-nums rounded-md px-1.5 py-0.5 text-xs ${
                               isSelected
-                                ? "bg-[var(--accent)] text-[var(--accent-fg)]"
+                                ? "bg-[var(--w-lavender-bar-fg)] font-semibold text-white"
                                 : isToday
-                                  ? "border border-[var(--border-strong)] text-[var(--text)]"
-                                  : "text-[var(--text)]"
+                                  ? "border border-[var(--w-lavender-bar-fg)] font-semibold text-[var(--text)]"
+                                  : "font-medium text-[var(--text)]"
                             }`}
                           >
                             {day.getDate()}
@@ -2805,7 +2805,7 @@ export function NotesCalendarView({
                             dayOccurrences.slice(0, 3).map((occ) => (
                               <div
                                 key={occ.occurrenceKey}
-                                className={`truncate rounded border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] ${
+                                className={`truncate rounded border border-[var(--w-lavender-line)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] ${
                                   occ.masterEvent.completed
                                     ? "line-through text-[var(--text-subtle)]"
                                     : "text-[var(--text)]"
@@ -2837,8 +2837,8 @@ export function NotesCalendarView({
                 <div className="mt-4 space-y-4">
                   {agendaDayGroups.map((group) => (
                     <div key={group.key} className="space-y-2">
-                      <div className="flex items-center justify-between border-b border-[var(--border)] pb-1.5">
-                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
+                      <div className="flex items-center justify-between border-b border-[var(--w-lavender-line)] pb-1.5">
+                        <div className="flex items-center gap-2 text-xs font-semibold text-[var(--w-lavender-ink)]">
                           <span>
                             {group.key === todayKey
                               ? `Hôm nay · ${formatDateVi(group.date)}`
@@ -2848,7 +2848,7 @@ export function NotesCalendarView({
                         <button
                           type="button"
                           onClick={() => openCreateEventModal(group.date)}
-                          className="ui-btn-ghost h-6 px-2 text-[11px]"
+                          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-lg border border-[var(--w-lavender-line)] bg-[var(--surface)]/80 px-2 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
                         >
                           <Plus className="h-3 w-3" strokeWidth={1.7} />
                           <span>Thêm</span>
@@ -2856,7 +2856,7 @@ export function NotesCalendarView({
                       </div>
 
                       {group.items.length === 0 ? (
-                        <p className="text-xs text-[var(--text-subtle)]">
+                        <p className="text-xs text-[var(--w-lavender-muted)]">
                           Không có sự kiện trong ngày này.
                         </p>
                       ) : (
@@ -2872,18 +2872,24 @@ export function NotesCalendarView({
 
             {/* Selected-Day Chronological Agenda (shown beneath Month & Week views) */}
             {calendarMode !== "agenda" && (
-              <div className="ui-card p-3.5 sm:p-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="ui-card bento-tile overflow-hidden">
+                <div className="bento-butter flex flex-wrap items-center justify-between gap-2 border-b border-[var(--w-butter-line)] px-3.5 py-3 sm:px-4">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold tracking-tight text-[var(--text)]">
+                    <h3 className="font-editorial text-sm font-semibold tracking-tight text-[var(--w-butter-ink)]">
                       Lịch ngày {formatDateVi(selectedDate)}
                     </h3>
                     {selectedDayKey === todayKey && (
-                      <span className="rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                        style={{
+                          backgroundColor: "var(--w-butter-btn)",
+                          color: "var(--w-butter-btn-fg)",
+                        }}
+                      >
                         Hôm nay
                       </span>
                     )}
-                    <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    <span className="tabular-nums rounded-full border border-[var(--w-butter-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-semibold text-[var(--text)]">
                       {selectedDayOccurrences.length}
                     </span>
                   </div>
@@ -2891,24 +2897,26 @@ export function NotesCalendarView({
                   <button
                     type="button"
                     onClick={() => openCreateEventModal(selectedDate)}
-                    className="ui-btn-outline h-7 px-2.5 text-xs"
+                    className="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-xl border border-[var(--w-butter-line)] bg-[var(--surface)]/90 px-2.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
                   >
                     <Plus className="h-3 w-3" strokeWidth={1.7} />
                     <span>Thêm vào ngày này</span>
                   </button>
                 </div>
 
-                {selectedDayOccurrences.length === 0 ? (
-                  <p className="mt-3 rounded-lg border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
-                    Chưa có lịch nào trong ngày {formatDateVi(selectedDate)}.
-                    Hãy thêm sự kiện mới hoặc viết dòng có mốc giờ trong ghi
-                    chú.
-                  </p>
-                ) : (
-                  <div className="mt-3 space-y-2">
-                    {selectedDayOccurrences.map(renderEventRow)}
-                  </div>
-                )}
+                <div className="p-3.5 sm:p-4">
+                  {selectedDayOccurrences.length === 0 ? (
+                    <p className="rounded-xl border border-dashed border-[var(--border)] px-3 py-4 text-center text-xs text-[var(--text-subtle)]">
+                      Chưa có lịch nào trong ngày {formatDateVi(selectedDate)}.
+                      Hãy thêm sự kiện mới hoặc viết dòng có mốc giờ trong ghi
+                      chú.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {selectedDayOccurrences.map(renderEventRow)}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

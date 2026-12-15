@@ -69,6 +69,36 @@ const PRIORITY_BADGE_CLASSES: Record<ProjectTaskPriority, string> = {
   low: "border-[var(--border)] bg-[var(--surface)] text-[var(--text-subtle)]",
 };
 
+const COLUMN_SURFACE_STYLES: Record<
+  ProjectTaskColumn,
+  {
+    surfaceClass: string;
+    lineVar: string;
+    dragRingClass: string;
+  }
+> = {
+  idea: {
+    surfaceClass: "bento-cream",
+    lineVar: "var(--w-cream-line)",
+    dragRingClass: "ring-2 ring-[var(--w-cream-ink)]/40",
+  },
+  in_progress: {
+    surfaceClass: "bento-sky",
+    lineVar: "var(--w-sky-line)",
+    dragRingClass: "ring-2 ring-[var(--w-sky-ink)]/40",
+  },
+  review: {
+    surfaceClass: "bento-lavender",
+    lineVar: "var(--w-lavender-line)",
+    dragRingClass: "ring-2 ring-[var(--w-lavender-ink)]/40",
+  },
+  done: {
+    surfaceClass: "bento-forest-soft",
+    lineVar: "var(--w-forest-soft-line)",
+    dragRingClass: "ring-2 ring-[var(--w-forest-soft-ink)]/40",
+  },
+};
+
 const BANNED_ERROR_TERMS =
   /\b(firestore|firebase|api|sdk|vercel|render|json|zod|permission-denied|unavailable|network|offline|error|exception|failed|fetch|missing|insufficient|permissions?|invalid|quota|aborted|deadline-exceeded|unauthorized|forbidden|setdoc|writebatch)\b/i;
 
@@ -341,7 +371,7 @@ function TaskFormModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={modalTitleId}
-        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[10px] sm:border-b sm:pb-0"
+        className="ui-card relative z-10 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-t-2xl rounded-b-none border-b-0 pb-safe shadow-lg sm:rounded-[20px] sm:border-b sm:pb-0"
       >
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3.5 sm:px-5 sm:py-4">
           <div>
@@ -1063,6 +1093,7 @@ export function ProjectKanbanPanel({
       <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
         {PROJECT_COLUMNS.map((col, colIndex) => {
           const columnTasks = tasksByColumn[col.id];
+          const colTheme = COLUMN_SURFACE_STYLES[col.id];
           const isMobileVisible =
             mobileColumnFilter === "all" || mobileColumnFilter === col.id;
           const isDragTarget = dragOverColumn === col.id;
@@ -1109,30 +1140,41 @@ export function ProjectKanbanPanel({
               }}
               className={`${
                 isMobileVisible ? "flex" : "hidden lg:flex"
-              } ui-card flex-col gap-2.5 p-3 transition-colors ${
-                isDragTarget
-                  ? "border-[var(--border-strong)] bg-[var(--surface-muted)]"
-                  : ""
+              } bento-tile ${colTheme.surfaceClass} flex-col gap-2.5 p-3.5 ${
+                isDragTarget ? colTheme.dragRingClass : ""
               }`}
             >
-              <header className="flex items-start justify-between gap-2 border-b border-[var(--border)] pb-2.5">
+              <header
+                className="flex items-start justify-between gap-2 border-b pb-2.5"
+                style={{ borderColor: colTheme.lineVar }}
+              >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--text)]">
+                    <h3 className="text-xs font-semibold uppercase tracking-wide">
                       {col.label}
                     </h3>
-                    <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                    <span
+                      className="tabular-nums rounded-md border px-1.5 py-0.5 text-[11px] font-semibold"
+                      style={{
+                        borderColor: colTheme.lineVar,
+                        backgroundColor: "var(--surface)",
+                        color: "var(--text)",
+                      }}
+                    >
                       {columnTasks.length}
                     </span>
                   </div>
-                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--text-subtle)]">
+                  <p className="mt-0.5 text-[11px] leading-snug bento-muted">
                     {col.description}
                   </p>
                 </div>
               </header>
 
               {columnTasks.length === 0 ? (
-                <div className="flex min-h-[104px] items-center justify-center rounded-lg border border-dashed border-[var(--border)] px-3 py-5 text-center text-xs text-[var(--text-subtle)]">
+                <div
+                  className="flex min-h-[104px] items-center justify-center rounded-2xl border border-dashed px-3 py-5 text-center text-xs bento-muted"
+                  style={{ borderColor: colTheme.lineVar }}
+                >
                   Chưa có việc ở cột này.
                 </div>
               ) : (
@@ -1170,7 +1212,7 @@ export function ProjectKanbanPanel({
                           draggingTaskIdRef.current = null;
                           setDragOverColumn(null);
                         }}
-                        className={`rounded-lg border border-[var(--border)] bg-[var(--surface)] p-3 transition-colors hover:border-[var(--border-strong)] ${
+                        className={`rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3 text-[var(--text)] transition-colors hover:border-[var(--border-strong)] ${
                           isHighlighted ? "ring-2 ring-[var(--text)]" : ""
                         } ${isBusy ? "opacity-65" : ""}`}
                       >

@@ -896,7 +896,7 @@ export function WebcamView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card p-3.5 sm:p-5">
+      <div className="ui-card bento-tile p-3.5 sm:p-5">
         {/* 2-Tab Studio Bar */}
         <div
           role="tablist"
@@ -945,7 +945,7 @@ export function WebcamView() {
               <Camera className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
                 Webcam
               </h1>
               <p className="text-xs text-[var(--text-muted)]">
@@ -1052,7 +1052,7 @@ export function WebcamView() {
         </div>
 
         {/* Viewfinder */}
-        <div className="relative mt-4 aspect-[3/4] w-full overflow-hidden rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] sm:aspect-video">
+        <div className="relative mt-4 aspect-[3/4] w-full overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--surface-muted)] sm:aspect-video">
           <video
             ref={videoRef}
             autoPlay
@@ -1301,7 +1301,7 @@ export function WebcamView() {
         </div>
 
         {teleprompterOpen && (
-          <div className="mt-4 border-t border-[var(--border)] pt-4">
+          <div className="mt-4 border-t border-[var(--border)] pt-4 [&>div]:rounded-[22px]">
             <TeleprompterPanel
               script={teleprompterScript}
               onScriptChange={setTeleprompterScript}
