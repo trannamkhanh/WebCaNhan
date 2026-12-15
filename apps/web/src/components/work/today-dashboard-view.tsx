@@ -879,7 +879,9 @@ export function TodayDashboardView({
             return b.updatedAt - a.updatedAt;
           });
         setLiveNotes(parsed);
-        setOptimisticNote(null);
+        if (!savingChecklistRef.current) {
+          setOptimisticNote(null);
+        }
         clearColError("notes");
       },
       recordColError("notes")
@@ -1315,12 +1317,19 @@ export function TodayDashboardView({
 
   // Derived Tile 3a: TOEIC Vocab Flashcard
   const targetScore = useMemo(() => {
+    if (!isLiveMode) {
+      return demoSeed.diagnostic.targetScore;
+    }
     const raw = auth?.profile?.toeicTargetScore;
     if (typeof raw === "number" && Number.isFinite(raw)) {
       return Math.max(450, Math.min(990, Math.round(raw)));
     }
     return 750;
-  }, [auth?.profile?.toeicTargetScore]);
+  }, [
+    auth?.profile?.toeicTargetScore,
+    demoSeed.diagnostic.targetScore,
+    isLiveMode,
+  ]);
 
   const targetTier = useMemo(
     () => resolveNearestVocabTier(targetScore),
@@ -1929,7 +1938,9 @@ export function TodayDashboardView({
               ) : githubLoading && !activeGithubSnapshot ? (
                 <p className="text-xs bento-muted">Đang đồng bộ kho mã nguồn...</p>
               ) : githubError && !activeGithubSnapshot ? (
-                <p className="text-xs bento-muted">{githubError}</p>
+                <p role="alert" className="text-xs text-[#fca5a5]">
+                  {githubError}
+                </p>
               ) : activeGithubSnapshot ? (
                 <div className="space-y-1.5">
                   <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1971,6 +1982,16 @@ export function TodayDashboardView({
                       {activeGithubSnapshot.repo.openIssuesCount} issue
                     </span>
                   </div>
+
+                  {githubError && (
+                    <p
+                      role="alert"
+                      className="rounded-lg border px-2 py-1 text-[11px] text-[#fca5a5]"
+                      style={{ borderColor: "var(--w-jet-line)" }}
+                    >
+                      {githubError}
+                    </p>
+                  )}
                 </div>
               ) : null}
             </div>
@@ -2164,7 +2185,7 @@ export function TodayDashboardView({
         </section>
 
         {/* 7. Sắp tới & Phản biện */}
-        <div className="flex flex-col gap-3.5 sm:col-span-2 xl:col-span-2">
+        <div className="flex flex-col gap-3.5 sm:col-span-1 xl:col-span-2">
           {/* 7a. Sắp tới (Sky) */}
           <section
             aria-label="Sắp tới"

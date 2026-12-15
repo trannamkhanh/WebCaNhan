@@ -778,4 +778,166 @@ describe("TodayDashboardView", () => {
     expect(signalWeatherB?.aborted).toBe(true);
     expect(consoleErrorSpy).not.toHaveBeenCalled();
   });
+
+  it("pins Demo Mode targetScore to 750 even when AuthProvider profile specifies 650", () => {
+    authState.isDemoMode = true;
+    authState.toeicTargetScore = 650;
+
+    render(<TodayDashboardView {...makeCallbacks()} />);
+
+    expect(screen.getByText(/^Mốc 750/i)).toBeTruthy();
+    expect(screen.getByText("Mục tiêu 750")).toBeTruthy();
+    expect(screen.queryByText(/Mốc 600/i)).toBeNull();
+    expect(screen.queryByText("Mục tiêu 650")).toBeNull();
+  });
+
+  it("keeps cached GitHub snapshot visible with compact alert on manual refresh failure and preserves optimistic checklist during pending save", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-polish";
+
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            repo: {
+              fullName: "polish/repo",
+              description: null,
+              htmlUrl: "https://github.com/polish/repo",
+              defaultBranch: "main",
+              language: "TypeScript",
+              stars: 5,
+              openIssuesCount: 2,
+              isPrivate: false,
+              pushedAt: "2026-12-15T08:00:00Z",
+            },
+            pulls: [],
+            issues: [],
+            commits: [
+              {
+                sha: "11223344556677889900aabbccddeeff11223344",
+                shortSha: "1122334",
+                messageHeadline: "chore: initial snapshot",
+                htmlUrl: "https://github.com/polish/repo/commit/11223344",
+                authorName: "Dev",
+                committedAt: "2026-12-15T08:00:00Z",
+              },
+            ],
+            fetchedAt: Date.now(),
+          }),
+          { status: 200 }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ code: "RATE_LIMITED" }), { status: 429 })
+      );
+
+    let resolveChecklistSave!: (res: {
+      toUpsert: never[];
+      toDeleteIds: never[];
+    }) => void;
+    syncMocks.saveNoteWithCalendarBatch.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveChecklistSave = resolve;
+        })
+    );
+
+    render(<TodayDashboardView {...makeCallbacks()} />);
+
+    await act(async () => {
+      emitLiveCollection("user-polish", "notes", [
+        {
+          id: "note-p",
+          data: {
+            title: "Note",
+            content: "- [ ] Việc đang lưu",
+            tags: [],
+            pinned: true,
+            ignoredLineKeys: [],
+            createdAt: 1000,
+            updatedAt: 2000,
+          },
+        },
+      ]);
+      emitLiveCollection("user-polish", "projects", [
+        {
+          id: "proj-p",
+          data: {
+            name: "Dự án Polish",
+            description: "",
+            courseCode: null,
+            githubRepo: "polish/repo",
+            targetDate: null,
+            createdAt: 1000,
+            updatedAt: 1000,
+          },
+        },
+      ]);
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("polish/repo")).toBeTruthy();
+
+    // Trigger manual refresh -> fails with 429, cached snapshot MUST remain and compact alert MUST render
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Làm mới GitHub" }));
+      await Promise.resolve();
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("polish/repo")).toBeTruthy();
+    expect(screen.getByText("1122334")).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("alert")
+        .some((el) => /giới hạn lượt truy vấn/i.test(el.textContent ?? ""))
+    ).toBe(true);
+
+    // Toggle checklist -> while save is pending, background unsubNotes must NOT clear optimistic toggle
+    const checkbox = screen.getByRole("checkbox", { name: /Việc đang lưu/i });
+    fireEvent.click(checkbox);
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+
+    act(() => {
+      emitLiveCollection("user-polish", "notes", [
+        {
+          id: "note-p",
+          data: {
+            title: "Note",
+            content: "- [ ] Việc đang lưu",
+            tags: [],
+            pinned: true,
+            ignoredLineKeys: [],
+            createdAt: 1000,
+            updatedAt: 2500,
+          },
+        },
+      ]);
+    });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+
+    // Settle save and emit synced snapshot
+    await act(async () => {
+      resolveChecklistSave({ toUpsert: [], toDeleteIds: [] });
+      await Promise.resolve();
+    });
+    act(() => {
+      emitLiveCollection("user-polish", "notes", [
+        {
+          id: "note-p",
+          data: {
+            title: "Note",
+            content: "- [x] Việc đang lưu",
+            tags: [],
+            pinned: true,
+            ignoredLineKeys: [],
+            createdAt: 1000,
+            updatedAt: 3000,
+          },
+        },
+      ]);
+    });
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+  });
 });
