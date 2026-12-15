@@ -896,163 +896,171 @@ export function WebcamView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card bento-tile p-3.5 sm:p-5">
-        {/* 2-Tab Studio Bar */}
-        <div
-          role="tablist"
-          aria-label="Chế độ phòng luyện"
-          className="mb-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:inline-grid sm:grid-cols-2"
-        >
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "studio"}
-            onClick={() => handleTabChange("studio")}
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "studio"
-                ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+      <div className="ui-card bento-tile overflow-hidden">
+        {/* Peach Studio Header Banner */}
+        <div className="bento-peach border-x-0 border-t-0 border-b border-[var(--w-peach-line)] px-3.5 py-3.5 sm:px-5 sm:py-4">
+          {/* 2-Tab Studio Bar */}
+          <div
+            role="tablist"
+            aria-label="Chế độ phòng luyện"
+            className={`flex gap-1 overflow-x-auto rounded-lg border border-[var(--w-peach-line)] bg-[var(--surface)]/65 p-1 no-scrollbar sm:inline-grid sm:grid-cols-2 ${
+              activeTab === "studio" ? "mb-4" : ""
             }`}
           >
-            <Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-            <span>Camera &amp; Thuyết trình</span>
-          </button>
-
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === "interview"}
-            onClick={() => handleTabChange("interview")}
-            className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-              activeTab === "interview"
-                ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
-            }`}
-          >
-            <MessageSquareText
-              className="h-3.5 w-3.5 shrink-0"
-              strokeWidth={1.7}
-            />
-            <span>Ôn Phản biện &amp; Phỏng vấn</span>
-          </button>
-        </div>
-
-        {activeTab === "studio" ? (
-          <>
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
-              <Camera className="h-5 w-5" strokeWidth={1.7} />
-            </div>
-            <div className="min-w-0">
-              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
-                Webcam
-              </h1>
-              <p className="text-xs text-[var(--text-muted)]">
-                Kiểm tra khung hình, lật gương, bật lưới căn khung, chụp ảnh hẹn giờ và quay video.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
-            {isActive ? (
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
-              >
-                <CameraOff className="h-4 w-4" strokeWidth={1.7} />
-                <span>Tắt camera</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  void startCamera();
-                }}
-                disabled={isStarting}
-                className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
-              >
-                {isStarting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
-                ) : (
-                  <Camera className="h-4 w-4" strokeWidth={1.7} />
-                )}
-                <span>{isStarting ? "Đang bật..." : "Bật camera"}</span>
-              </button>
-            )}
-
-            <div
-              role="group"
-              aria-label="Hẹn giờ chụp ảnh"
-              className="inline-flex h-10 w-full items-center justify-between rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5 sm:h-9 sm:w-auto sm:justify-start"
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "studio"}
+              onClick={() => handleTabChange("studio")}
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === "studio"
+                  ? "border border-transparent bg-[var(--w-peach-ink)] text-[var(--w-peach-bg)] shadow-xs"
+                  : "border border-transparent text-[var(--w-peach-muted)] hover:text-[var(--w-peach-ink)]"
+              }`}
             >
-              {COUNTDOWN_OPTIONS.map((seconds) => {
-                const selected = countdownPreset === seconds;
-                return (
-                  <button
-                    key={seconds}
-                    type="button"
-                    aria-pressed={selected}
-                    disabled={isCountingDown || isRecording || isPreparingRecording}
-                    onClick={() => setCountdownPreset(seconds)}
-                    className={
-                      selected
-                        ? "h-8 flex-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2.5 text-xs font-medium text-[var(--text)] transition-colors sm:h-7.5 sm:flex-initial"
-                        : "h-8 flex-1 rounded-md border border-transparent px-2.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:text-[var(--text)] disabled:opacity-45 sm:h-7.5 sm:flex-initial"
-                    }
-                  >
-                    {seconds}s
-                  </button>
-                );
-              })}
-            </div>
+              <Camera className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+              <span>Camera &amp; Thuyết trình</span>
+            </button>
 
             <button
               type="button"
-              onClick={handleCaptureSnapshot}
-              disabled={
-                !isActive || isCountingDown || isRecording || isPreparingRecording
-              }
-              className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
+              role="tab"
+              aria-selected={activeTab === "interview"}
+              onClick={() => handleTabChange("interview")}
+              className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                activeTab === "interview"
+                  ? "border border-transparent bg-[var(--w-peach-ink)] text-[var(--w-peach-bg)] shadow-xs"
+                  : "border border-transparent text-[var(--w-peach-muted)] hover:text-[var(--w-peach-ink)]"
+              }`}
             >
-              <Download className="h-4 w-4" strokeWidth={1.7} />
-              <span>Chụp ảnh</span>
+              <MessageSquareText
+                className="h-3.5 w-3.5 shrink-0"
+                strokeWidth={1.7}
+              />
+              <span>Ôn Phản biện &amp; Phỏng vấn</span>
             </button>
-
-            {isRecording ? (
-              <button
-                type="button"
-                onClick={stopRecording}
-                className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
-              >
-                <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.7} />
-                <span>Dừng &amp; lưu</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => {
-                  void startRecording();
-                }}
-                disabled={!isActive || isCountingDown || isPreparingRecording}
-                className="ui-btn-outline h-10 px-3.5 text-xs sm:h-9"
-              >
-                {isPreparingRecording ? (
-                  <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
-                ) : (
-                  <Video className="h-4 w-4" strokeWidth={1.7} />
-                )}
-                <span>
-                  {isPreparingRecording ? "Đang chuẩn bị..." : "Quay video"}
-                </span>
-              </button>
-            )}
           </div>
+
+          {activeTab === "studio" && (
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--w-peach-line)] bg-[var(--surface)]/80 text-[var(--w-peach-ink)]">
+                  <Camera className="h-5 w-5" strokeWidth={1.7} />
+                </div>
+                <div className="min-w-0">
+                  <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--w-peach-ink)]">
+                    Webcam
+                  </h1>
+                  <p className="text-xs text-[var(--w-peach-muted)]">
+                    Kiểm tra khung hình, lật gương, bật lưới căn khung, chụp ảnh hẹn giờ và quay video.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
+                {isActive ? (
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="ui-btn-outline h-10 border-[var(--w-peach-line)] px-3.5 text-xs sm:h-9"
+                  >
+                    <CameraOff className="h-4 w-4" strokeWidth={1.7} />
+                    <span>Tắt camera</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void startCamera();
+                    }}
+                    disabled={isStarting}
+                    className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
+                  >
+                    {isStarting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+                    ) : (
+                      <Camera className="h-4 w-4" strokeWidth={1.7} />
+                    )}
+                    <span>{isStarting ? "Đang bật..." : "Bật camera"}</span>
+                  </button>
+                )}
+
+                <div
+                  role="group"
+                  aria-label="Hẹn giờ chụp ảnh"
+                  className="inline-flex h-10 w-full items-center justify-between rounded-lg border border-[var(--w-peach-line)] bg-[var(--surface)]/65 p-0.5 sm:h-9 sm:w-auto sm:justify-start"
+                >
+                  {COUNTDOWN_OPTIONS.map((seconds) => {
+                    const selected = countdownPreset === seconds;
+                    return (
+                      <button
+                        key={seconds}
+                        type="button"
+                        aria-pressed={selected}
+                        disabled={isCountingDown || isRecording || isPreparingRecording}
+                        onClick={() => setCountdownPreset(seconds)}
+                        className={
+                          selected
+                            ? "h-8 flex-1 rounded-md border border-transparent bg-[var(--w-peach-ink)] px-2.5 text-xs font-medium text-[var(--w-peach-bg)] shadow-xs transition-colors sm:h-7.5 sm:flex-initial"
+                            : "h-8 flex-1 rounded-md border border-transparent px-2.5 text-xs font-medium text-[var(--w-peach-muted)] transition-colors hover:text-[var(--w-peach-ink)] disabled:opacity-45 sm:h-7.5 sm:flex-initial"
+                        }
+                      >
+                        {seconds}s
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCaptureSnapshot}
+                  disabled={
+                    !isActive || isCountingDown || isRecording || isPreparingRecording
+                  }
+                  className="ui-btn-outline h-10 border-[var(--w-peach-line)] px-3.5 text-xs sm:h-9"
+                >
+                  <Download className="h-4 w-4" strokeWidth={1.7} />
+                  <span>Chụp ảnh</span>
+                </button>
+
+                {isRecording ? (
+                  <button
+                    type="button"
+                    onClick={stopRecording}
+                    className="ui-btn-primary h-10 px-3.5 text-xs sm:h-9"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" strokeWidth={1.7} />
+                    <span>Dừng &amp; lưu</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void startRecording();
+                    }}
+                    disabled={!isActive || isCountingDown || isPreparingRecording}
+                    className="ui-btn-outline h-10 border-[var(--w-peach-line)] px-3.5 text-xs sm:h-9"
+                  >
+                    {isPreparingRecording ? (
+                      <Loader2 className="h-4 w-4 animate-spin" strokeWidth={1.7} />
+                    ) : (
+                      <Video className="h-4 w-4" strokeWidth={1.7} />
+                    )}
+                    <span>
+                      {isPreparingRecording ? "Đang chuẩn bị..." : "Quay video"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
+        <div className="p-3.5 sm:p-5">
+          {activeTab === "studio" ? (
+            <>
         {/* Viewfinder */}
-        <div className="relative mt-4 aspect-[3/4] w-full overflow-hidden rounded-[22px] border border-[var(--border)] bg-[var(--surface-muted)] sm:aspect-video">
+        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-[22px] border border-[var(--border)] bg-[#0f1014] sm:aspect-video">
           <video
             ref={videoRef}
             autoPlay
@@ -1062,7 +1070,7 @@ export function WebcamView() {
             style={{ transform: getFlipTransform(flipH, flipV) }}
             className={
               isActive
-                ? "h-full w-full bg-[var(--bg)] object-cover"
+                ? "h-full w-full bg-[#0f1014] object-cover"
                 : "hidden"
             }
           />
@@ -1134,19 +1142,19 @@ export function WebcamView() {
 
           {!isActive && (
             <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)]">
+              <div className="flex h-12 w-12 items-center justify-center rounded-full border border-zinc-800 bg-zinc-900 text-zinc-300">
                 {isStarting ? (
                   <Loader2 className="h-5 w-5 animate-spin" strokeWidth={1.7} />
                 ) : (
                   <Video className="h-5 w-5" strokeWidth={1.7} />
                 )}
               </div>
-              <p className="mt-3 text-sm font-medium text-[var(--text)]">
+              <p className="mt-3 text-sm font-medium text-zinc-100">
                 {isStarting
                   ? "Đang kết nối với camera..."
                   : "Camera đang tắt"}
               </p>
-              <p className="mt-1 max-w-sm text-xs leading-relaxed text-[var(--text-muted)]">
+              <p className="mt-1 max-w-sm text-xs leading-relaxed text-zinc-400">
                 {isStarting
                   ? "Hãy xác nhận quyền truy cập camera trên trình duyệt nếu được hỏi."
                   : 'Nhấn "Bật camera" để bắt đầu xem khung hình. Camera sẽ tự ngắt ngay khi bạn chuyển tab.'}
@@ -1167,7 +1175,7 @@ export function WebcamView() {
         )}
 
         {/* Controls bar */}
-        <div className="mt-4 flex flex-col gap-3 border-t border-[var(--border)] pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+        <div className="mt-4 flex flex-col gap-3 border-t border-[var(--w-peach-line)]/50 pt-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1301,7 +1309,7 @@ export function WebcamView() {
         </div>
 
         {teleprompterOpen && (
-          <div className="mt-4 border-t border-[var(--border)] pt-4 [&>div]:rounded-[22px]">
+          <div className="mt-4 border-t border-[var(--w-peach-line)]/50 pt-4 [&>div]:rounded-[22px]">
             <TeleprompterPanel
               script={teleprompterScript}
               onScriptChange={setTeleprompterScript}
@@ -1321,10 +1329,11 @@ export function WebcamView() {
             />
           </div>
         )}
-        </>
-        ) : (
-          <InterviewPrepPanel />
-        )}
+            </>
+          ) : (
+            <InterviewPrepPanel />
+          )}
+        </div>
       </div>
     </section>
   );

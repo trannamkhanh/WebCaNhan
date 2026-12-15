@@ -1624,57 +1624,62 @@ export function ConverterView() {
 
   return (
     <section className="space-y-4">
-      <div className="ui-card bento-tile p-3.5 sm:p-5">
-        {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
-              <ArrowLeftRight className="h-5 w-5" strokeWidth={1.7} />
+      <div className="ui-card bento-tile overflow-hidden">
+        {/* Forest-Soft Header + 7-Tab Navigation Bar */}
+        <div className="bento-forest-soft border-x-0 border-t-0 border-b border-[var(--w-forest-soft-line)] p-3.5 sm:p-5">
+          {/* Header */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/80 text-[var(--w-forest-soft-ink)]">
+                <ArrowLeftRight className="h-5 w-5" strokeWidth={1.7} />
+              </div>
+              <div className="min-w-0">
+                <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--w-forest-soft-ink)]">
+                  Chuyển đổi file
+                </h1>
+                <p className="text-xs bento-muted">
+                  Chuyển đổi PDF ↔ Word, ảnh ↔ PDF, gộp/tách/nén, ký tên, trích xuất chữ và trợ lý tài liệu.
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
-                Chuyển đổi file
-              </h1>
-              <p className="text-xs text-[var(--text-muted)]">
-                Chuyển đổi PDF ↔ Word, ảnh ↔ PDF, gộp/tách/nén, ký tên, trích xuất chữ và trợ lý tài liệu.
-              </p>
-            </div>
+
+            <span className="tabular-nums rounded-md border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/85 px-2.5 py-1 text-[11px] font-medium text-[var(--text)]">
+              {headerBadgeText}
+            </span>
           </div>
 
-          <span className="tabular-nums rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-1 text-[11px] font-medium text-[var(--text-muted)]">
-            {headerBadgeText}
-          </span>
+          {/* 7-Tab Navigation Bar */}
+          <div
+            role="tablist"
+            aria-label="Công cụ chuyển đổi file"
+            className="mt-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/65 p-1 no-scrollbar sm:grid sm:grid-cols-4 lg:grid-cols-7"
+          >
+            {CONVERTER_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  disabled={isProcessing}
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`flex min-w-0 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
+                    selected
+                      ? "border border-transparent bg-[var(--w-forest-soft-ink)] text-[var(--w-forest-soft-bg)] shadow-xs"
+                      : "border border-transparent text-[var(--w-forest-soft-muted)] hover:text-[var(--w-forest-soft-ink)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
+                  <span className="sm:truncate">{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        {/* 7-Tab Navigation Bar */}
-        <div
-          role="tablist"
-          aria-label="Công cụ chuyển đổi file"
-          className="mt-4 flex gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:grid sm:grid-cols-4 lg:grid-cols-7"
-        >
-          {CONVERTER_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                disabled={isProcessing}
-                onClick={() => handleTabChange(tab.id)}
-                className={`flex min-w-0 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 rounded-md px-2.5 py-2 text-xs font-medium transition-colors ${
-                  selected
-                    ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                    : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                <span className="sm:truncate">{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        <div className="p-3.5 sm:p-5 [&>*:first-child]:mt-0">
 
         {/* Tab 1 & 2: PDF <-> Word */}
         {isRemoteTab && (
@@ -3214,6 +3219,7 @@ export function ConverterView() {
             <span>{successMessage}</span>
           </div>
         )}
+        </div>
       </div>
     </section>
   );

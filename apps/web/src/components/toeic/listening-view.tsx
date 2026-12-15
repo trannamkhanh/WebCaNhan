@@ -1281,17 +1281,17 @@ export function ListeningView({
   return (
     <section className="space-y-4">
       {/* Header & Origin UI 2-Tab Mode Switcher */}
-      <div className="ui-card bento-tile p-3.5 sm:p-5">
+      <div className="bento-tile bento-forest-soft p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/80 text-[var(--w-forest-soft-ink)]">
               <Headphones className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div>
-              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--w-forest-soft-ink)]">
                 Luyện nghe TOEIC
               </h1>
-              <p className="mt-0.5 text-xs leading-relaxed text-[var(--text-muted)]">
+              <p className="mt-0.5 text-xs leading-relaxed bento-muted">
                 Luyện hội thoại chuẩn giọng Anh–Mỹ–Úc hoặc nạp tệp MP3 từ máy để lặp đoạn A–B và chép chính tả.
               </p>
             </div>
@@ -1300,7 +1300,7 @@ export function ListeningView({
           <div
             role="tablist"
             aria-label="Chế độ luyện nghe"
-            className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 sm:inline-grid"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/65 p-1 sm:inline-grid"
           >
             <button
               type="button"
@@ -1309,8 +1309,8 @@ export function ListeningView({
               onClick={() => handleSwitchMode("drill")}
               className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeMode === "drill"
-                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                  ? "border border-transparent bg-[var(--w-forest-soft-ink)] text-[var(--w-forest-soft-bg)] shadow-xs"
+                  : "border border-transparent text-[var(--w-forest-soft-muted)] hover:text-[var(--w-forest-soft-ink)]"
               }`}
             >
               <Headphones className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -1323,8 +1323,8 @@ export function ListeningView({
               onClick={() => handleSwitchMode("mp3_lab")}
               className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeMode === "mp3_lab"
-                  ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
-                  : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                  ? "border border-transparent bg-[var(--w-forest-soft-ink)] text-[var(--w-forest-soft-bg)] shadow-xs"
+                  : "border border-transparent text-[var(--w-forest-soft-muted)] hover:text-[var(--w-forest-soft-ink)]"
               }`}
             >
               <FileAudio className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -1334,20 +1334,22 @@ export function ListeningView({
         </div>
 
         {activeAlerts.length > 0 && (
-          <div
-            role="alert"
-            className="mt-4 flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
-            style={{
-              backgroundColor: "var(--status-err-bg)",
-              borderColor: "var(--status-err-border)",
-              color: "var(--status-err)",
-            }}
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
-            <div className="space-y-1">
-              {activeAlerts.map((msg, idx) => (
-                <p key={idx}>{msg}</p>
-              ))}
+          <div className="mt-4 border-t border-[var(--w-forest-soft-line)] pt-3.5">
+            <div
+              role="alert"
+              className="flex items-start gap-2.5 rounded-lg border px-3.5 py-2.5 text-xs"
+              style={{
+                backgroundColor: "var(--status-err-bg)",
+                borderColor: "var(--status-err-border)",
+                color: "var(--status-err)",
+              }}
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={1.7} />
+              <div className="space-y-1">
+                {activeAlerts.map((msg, idx) => (
+                  <p key={idx}>{msg}</p>
+                ))}
+              </div>
             </div>
           </div>
         )}

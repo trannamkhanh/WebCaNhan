@@ -3040,17 +3040,17 @@ export function EvalView({
   return (
     <section className="space-y-5">
       {/* Header, Target Score Control & Sub-Tab Switcher */}
-      <div className="ui-card bento-tile space-y-4 p-3.5 sm:p-5">
+      <div className="bento-tile bento-lavender space-y-4 p-3.5 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--w-lavender-line)] bg-[var(--surface)]/80 text-[var(--w-lavender-ink)]">
               <Gauge className="h-5 w-5" strokeWidth={1.7} />
             </div>
             <div>
-              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]">
+              <h1 className="font-editorial text-lg font-semibold tracking-tight text-[var(--w-lavender-ink)]">
                 Đánh giá năng lực
               </h1>
-              <p className="mt-0.5 text-sm text-[var(--text-muted)]">
+              <p className="mt-0.5 text-sm text-[var(--w-lavender-muted)]">
                 Đánh giá trình độ 4 kỹ năng, luyện tập điểm yếu có bấm giờ, ôn
                 tập sổ lỗi sai và theo dõi tiến bộ theo mục tiêu.
               </p>
@@ -3058,7 +3058,7 @@ export function EvalView({
           </div>
 
           <div
-            className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1 no-scrollbar sm:inline-grid sm:grid-cols-3"
+            className="flex max-w-full gap-1 overflow-x-auto rounded-lg border border-[var(--w-lavender-line)] bg-[var(--surface)]/65 p-1 no-scrollbar sm:inline-grid sm:grid-cols-3"
             role="tablist"
             aria-label="Phân khu đánh giá năng lực TOEIC"
           >
@@ -3069,8 +3069,8 @@ export function EvalView({
               onClick={() => setActiveSubTab("practice")}
               className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "practice"
-                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  ? "bg-[var(--w-lavender-ink)] text-[var(--w-lavender-bg)] shadow-xs"
+                  : "text-[var(--w-lavender-muted)] hover:text-[var(--w-lavender-ink)]"
               }`}
             >
               <Play className="h-3.5 w-3.5" strokeWidth={1.65} />
@@ -3084,8 +3084,8 @@ export function EvalView({
               onClick={() => setActiveSubTab("mistakes")}
               className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "mistakes"
-                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  ? "bg-[var(--w-lavender-ink)] text-[var(--w-lavender-bg)] shadow-xs"
+                  : "text-[var(--w-lavender-muted)] hover:text-[var(--w-lavender-ink)]"
               }`}
             >
               <ListChecks className="h-3.5 w-3.5" strokeWidth={1.65} />
@@ -3094,8 +3094,8 @@ export function EvalView({
                 <span
                   className={`tabular-nums rounded px-1.5 py-0.5 text-[10px] font-semibold ${
                     activeSubTab === "mistakes"
-                      ? "bg-[var(--surface)] text-[var(--text)]"
-                      : "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]"
+                      ? "bg-[var(--w-lavender-bg)] text-[var(--w-lavender-ink)]"
+                      : "border border-[var(--w-lavender-line)] bg-[var(--surface)] text-[var(--text)]"
                   }`}
                 >
                   {dueMistakesCount}
@@ -3110,8 +3110,8 @@ export function EvalView({
               onClick={() => setActiveSubTab("progress")}
               className={`inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                 activeSubTab === "progress"
-                  ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                  : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  ? "bg-[var(--w-lavender-ink)] text-[var(--w-lavender-bg)] shadow-xs"
+                  : "text-[var(--w-lavender-muted)] hover:text-[var(--w-lavender-ink)]"
               }`}
             >
               <BarChart3 className="h-3.5 w-3.5" strokeWidth={1.65} />
@@ -3121,17 +3121,17 @@ export function EvalView({
         </div>
 
         {/* Target Score Segmented Control */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-3.5">
-          <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-muted)]">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--w-lavender-line)] pt-3.5">
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--w-lavender-muted)]">
             <Target className="h-4 w-4" strokeWidth={1.7} />
             <span>Mốc điểm mục tiêu</span>
             {savingTarget && (
-              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--text-subtle)]" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--w-lavender-muted)]" />
             )}
           </div>
 
           <div
-            className="inline-flex rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-0.5"
+            className="inline-flex rounded-lg border border-[var(--w-lavender-line)] bg-[var(--surface)]/65 p-0.5"
             role="group"
             aria-label="Chọn điểm mục tiêu TOEIC"
           >
@@ -3147,8 +3147,8 @@ export function EvalView({
                   }}
                   className={`tabular-nums rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                     active
-                      ? "bg-[var(--accent)] text-[var(--accent-fg)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                      ? "bg-[var(--w-lavender-ink)] text-[var(--w-lavender-bg)] shadow-xs"
+                      : "text-[var(--w-lavender-muted)] hover:text-[var(--w-lavender-ink)]"
                   }`}
                 >
                   {preset.label}
@@ -3272,10 +3272,10 @@ export function EvalView({
           {/* 4 Exam Launchers Grid */}
           <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
             {/* Launcher 1: 16-Q Diagnostic (Baseline + Generated + Optional 12m Timer) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
+            <div className="bento-tile bento-cream flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="text-sm font-semibold text-[var(--w-cream-ink)]">
                     Đánh giá 16 câu (4 kỹ năng)
                   </h2>
                   <button
@@ -3285,14 +3285,14 @@ export function EvalView({
                     className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                       diagnosticTimedToggle
                         ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                        : "border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+                        : "border-[var(--w-cream-line)] bg-[var(--surface)]/85 text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface)]"
                     }`}
                   >
                     <Clock className="h-3 w-3" strokeWidth={1.65} />
                     <span>Bấm giờ 12 phút</span>
                   </button>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                <p className="text-xs leading-relaxed bento-muted">
                   Kiểm tra cân bằng 4 kỹ năng (Nghe, Ngữ pháp, Từ vựng, Đọc
                   hiểu) để ước lượng band điểm 0–990 và lộ trình 4 tuần.
                 </p>
@@ -3314,7 +3314,7 @@ export function EvalView({
                     void handleGenerateNewTest();
                   }}
                   disabled={generatingMode !== null}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-9 border-[var(--w-cream-line)] px-3.5 text-xs"
                 >
                   {generatingMode === "diagnostic_16" ? (
                     <>
@@ -3335,13 +3335,13 @@ export function EvalView({
             </div>
 
             {/* Launcher 2: Weakness 10-Q Drill (8 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
+            <div className="bento-tile bento-peach flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="text-sm font-semibold text-[var(--w-peach-ink)]">
                     Luyện điểm yếu 10 câu (8 phút)
                   </h2>
-                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  <span className="tabular-nums rounded border border-[var(--w-peach-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                     08:00
                   </span>
                 </div>
@@ -3366,7 +3366,7 @@ export function EvalView({
                         className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors sm:py-1 ${
                           active
                             ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-fg)]"
-                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)]"
+                            : "border-[var(--w-peach-line)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)]"
                         }`}
                       >
                         {SKILL_LABELS_VI[skill]}
@@ -3384,7 +3384,7 @@ export function EvalView({
                   }}
                   aria-label="Chủ điểm trọng tâm (tùy chọn)"
                   placeholder="Chủ điểm cần xoáy sâu (tùy chọn, vd: Mệnh đề quan hệ)"
-                  className="ui-input h-9 px-2.5 text-xs sm:h-8"
+                  className="ui-input h-9 border-[var(--w-peach-line)] px-2.5 text-xs sm:h-8"
                 />
               </div>
 
@@ -3395,7 +3395,7 @@ export function EvalView({
                     void handleStartWeaknessDrill();
                   }}
                   disabled={generatingMode !== null}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-9 border-[var(--w-peach-line)] px-3.5 text-xs"
                 >
                   {generatingMode === "weakness_10" ? (
                     <>
@@ -3416,17 +3416,17 @@ export function EvalView({
             </div>
 
             {/* Launcher 3: Mini Mock 20-Q (15 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
+            <div className="bento-tile bento-sky flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="text-sm font-semibold text-[var(--w-sky-ink)]">
                     Mini Mock 20 câu (15 phút)
                   </h2>
-                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  <span className="tabular-nums rounded border border-[var(--w-sky-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                     15:00
                   </span>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                <p className="text-xs leading-relaxed bento-muted">
                   Đề thi thử thu gọn 20 câu (5 câu mỗi kỹ năng), bấm giờ 15 phút
                   với đánh dấu câu phân vân và tự nộp khi hết giờ.
                 </p>
@@ -3439,7 +3439,7 @@ export function EvalView({
                     void handleStartMiniMock();
                   }}
                   disabled={generatingMode !== null}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-9 border-[var(--w-sky-line)] px-3.5 text-xs"
                 >
                   {generatingMode === "mock_mini" ? (
                     <>
@@ -3460,17 +3460,17 @@ export function EvalView({
             </div>
 
             {/* Launcher 4: Half Mock 40-Q (30 min) */}
-            <div className="ui-card flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
+            <div className="bento-tile bento-forest-soft flex flex-col justify-between gap-3.5 p-3.5 sm:p-4">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold text-[var(--text)]">
+                  <h2 className="text-sm font-semibold text-[var(--w-forest-soft-ink)]">
                     Half Mock 40 câu (30 phút)
                   </h2>
-                  <span className="tabular-nums rounded border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  <span className="tabular-nums rounded border border-[var(--w-forest-soft-line)] bg-[var(--surface)]/85 px-2 py-0.5 text-[11px] font-medium text-[var(--text)]">
                     30:00
                   </span>
                 </div>
-                <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                <p className="text-xs leading-relaxed bento-muted">
                   Mô phỏng nửa đề thi thực tế 40 câu (10 câu mỗi kỹ năng) tạo
                   theo 2 phần liên tiếp với bảng điều hướng câu phân vân.
                 </p>
@@ -3483,7 +3483,7 @@ export function EvalView({
                     void handleStartHalfMock();
                   }}
                   disabled={generatingMode !== null}
-                  className="ui-btn-outline h-9 px-3.5 text-xs"
+                  className="ui-btn-outline h-9 border-[var(--w-forest-soft-line)] px-3.5 text-xs"
                 >
                   {generatingMode === "mock_half" ? (
                     <>
