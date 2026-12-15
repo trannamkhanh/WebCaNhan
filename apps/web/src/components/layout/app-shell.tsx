@@ -48,19 +48,94 @@ interface NavItemConfig {
   label: string;
   group: "Tổng quan" | "Cá nhân" | "TOEIC";
   icon: LucideIcon;
+  dotVar: string;
+  activeSurface: string;
 }
 
 const NAV_ITEMS: NavItemConfig[] = [
-  { id: "work-today", label: "Hôm nay", group: "Tổng quan", icon: LayoutDashboard },
-  { id: "work-notes", label: "Ghi chú & Lịch", group: "Cá nhân", icon: CalendarDays },
-  { id: "work-projects", label: "Dự án", group: "Cá nhân", icon: FolderKanban },
-  { id: "work-weather", label: "Thời tiết", group: "Cá nhân", icon: CloudSun },
-  { id: "work-webcam", label: "Webcam", group: "Cá nhân", icon: Camera },
-  { id: "work-converter", label: "Chuyển đổi file", group: "Cá nhân", icon: ArrowLeftRight },
-  { id: "toeic-eval", label: "Đánh giá năng lực", group: "TOEIC", icon: Gauge },
-  { id: "toeic-vocab", label: "Từ vựng", group: "TOEIC", icon: BookOpen },
-  { id: "toeic-listening", label: "Luyện nghe", group: "TOEIC", icon: Headphones },
+  {
+    id: "work-today",
+    label: "Hôm nay",
+    group: "Tổng quan",
+    icon: LayoutDashboard,
+    dotVar: "var(--dot-today)",
+    activeSurface: "bento-cream",
+  },
+  {
+    id: "work-notes",
+    label: "Ghi chú & Lịch",
+    group: "Cá nhân",
+    icon: CalendarDays,
+    dotVar: "var(--dot-notes)",
+    activeSurface: "bento-lavender",
+  },
+  {
+    id: "work-projects",
+    label: "Dự án",
+    group: "Cá nhân",
+    icon: FolderKanban,
+    dotVar: "var(--dot-projects)",
+    activeSurface: "bento-crimson",
+  },
+  {
+    id: "work-weather",
+    label: "Thời tiết",
+    group: "Cá nhân",
+    icon: CloudSun,
+    dotVar: "var(--dot-weather)",
+    activeSurface: "bento-sky",
+  },
+  {
+    id: "work-webcam",
+    label: "Webcam",
+    group: "Cá nhân",
+    icon: Camera,
+    dotVar: "var(--dot-webcam)",
+    activeSurface: "bento-peach",
+  },
+  {
+    id: "work-converter",
+    label: "Chuyển đổi file",
+    group: "Cá nhân",
+    icon: ArrowLeftRight,
+    dotVar: "var(--dot-converter)",
+    activeSurface: "bento-forest",
+  },
+  {
+    id: "toeic-eval",
+    label: "Đánh giá năng lực",
+    group: "TOEIC",
+    icon: Gauge,
+    dotVar: "var(--dot-eval)",
+    activeSurface: "bento-lavender",
+  },
+  {
+    id: "toeic-vocab",
+    label: "Từ vựng",
+    group: "TOEIC",
+    icon: BookOpen,
+    dotVar: "var(--dot-vocab)",
+    activeSurface: "bento-butter",
+  },
+  {
+    id: "toeic-listening",
+    label: "Luyện nghe",
+    group: "TOEIC",
+    icon: Headphones,
+    dotVar: "var(--dot-listening)",
+    activeSurface: "bento-forest",
+  },
 ];
+
+function getUserInitials(email: string): string {
+  const local = email.split("@")[0]?.trim() ?? "";
+  const parts = local.split(/[._\-\s]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+  }
+  const letters = local.replace(/[^a-zA-Z0-9]/g, "");
+  return (letters.slice(0, 2) || "NK").toUpperCase();
+}
 
 const NAV_GROUPS: Array<"Tổng quan" | "Cá nhân" | "TOEIC"> = [
   "Tổng quan",
@@ -221,30 +296,36 @@ export function AppShell({
     }
   };
 
+  const userInitials = getUserInitials(userEmail);
+
   const renderSidebarContent = () => (
-    <div className="flex h-full flex-col">
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
+    <div className="flex h-full flex-col rounded-[22px] border border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-xs">
+      <div className="flex shrink-0 items-center justify-between px-4 pt-4 pb-3">
         <button
           type="button"
           onClick={() => handleSelectNav("work-today")}
-          className="rounded-md text-left text-[19px] font-bold tracking-[-0.04em] text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
+          className="rounded-lg text-left text-[20px] font-extrabold tracking-[-0.04em] text-[var(--text)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)]"
         >
           nook<span className="text-[var(--text-subtle)]">.</span>
         </button>
+        <span
+          aria-hidden="true"
+          className="h-2 w-2 rounded-full bg-[var(--status-ok)]"
+        />
       </div>
 
       <nav
         aria-label="Điều hướng chính"
-        className="flex-1 space-y-5 overflow-y-auto px-3 py-4"
+        className="flex-1 space-y-4 overflow-y-auto px-3 py-1"
       >
         {NAV_GROUPS.map((group) => {
           const items = NAV_ITEMS.filter((item) => item.group === group);
           return (
             <div key={group}>
-              <div className="mb-1.5 px-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-subtle)]">
+              <div className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-[var(--text-subtle)]">
                 {group}
               </div>
-              <div className="space-y-0.5">
+              <div className="space-y-1">
                 {items.map((item) => {
                   const Icon = item.icon;
                   const isActive = item.id === activeView;
@@ -255,21 +336,34 @@ export function AppShell({
                       type="button"
                       onClick={() => handleSelectNav(item.id)}
                       aria-current={isActive ? "page" : undefined}
-                      className={`ui-row-hover flex w-full items-center justify-between px-2.5 py-2 text-[13.5px] font-medium ${
+                      className={`flex w-full items-center justify-between rounded-[14px] px-2.5 py-2 text-[13px] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
                         isActive
-                          ? "bg-[var(--surface-muted)] text-[var(--text)] border border-[var(--border)]"
-                          : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
+                          ? `${item.activeSurface} font-semibold`
+                          : "border border-transparent font-medium text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
                       }`}
                     >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <Icon
-                          className="h-4 w-4 shrink-0"
-                          strokeWidth={1.7}
-                        />
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <span
+                          aria-hidden="true"
+                          className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
+                            isActive
+                              ? "bg-black/12 text-current"
+                              : "bg-[var(--surface-muted)]"
+                          }`}
+                          style={isActive ? undefined : { color: item.dotVar }}
+                        >
+                          <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                        </span>
                         <span className="truncate">{item.label}</span>
                       </span>
                       {badge && (
-                        <span className="tabular-nums ml-2 shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--text-muted)]">
+                        <span
+                          className={`tabular-nums ml-2 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[11px] font-medium ${
+                            isActive
+                              ? "bg-black/12 text-current"
+                              : "bg-[var(--surface-muted)] text-[var(--text-subtle)]"
+                          }`}
+                        >
                           {badge}
                         </span>
                       )}
@@ -282,38 +376,53 @@ export function AppShell({
         })}
       </nav>
 
-      <div className="shrink-0 space-y-2 border-t border-[var(--border)] p-3">
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-2">
-          <div className="truncate text-xs font-medium text-[var(--text)]">
-            {userEmail}
+      <div className="shrink-0 border-t border-[var(--border)] p-3">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span
+              aria-hidden="true"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-bold text-[var(--accent-fg)]"
+            >
+              {userInitials}
+            </span>
+            <div className="min-w-0">
+              <div
+                title={userEmail}
+                className="truncate text-xs font-semibold text-[var(--text)]"
+              >
+                {userEmail}
+              </div>
+              <div className="text-[10.5px] text-[var(--text-subtle)]">
+                {isOwner ? "Chủ không gian" : "Thành viên"}
+              </div>
+            </div>
           </div>
-          <div className="mt-0.5 text-[11px] text-[var(--text-subtle)]">
-            {isOwner ? "Chủ không gian" : "Thành viên"}
-          </div>
-        </div>
 
-        <div className="flex flex-col gap-1">
-          {isOwner && (
+          <div className="flex shrink-0 items-center gap-1">
+            {isOwner && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreSheetOpen(false);
+                  onOpenMembers();
+                }}
+                aria-label="Thành viên"
+                title="Thành viên"
+                className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+              >
+                <Users className="h-3.5 w-3.5" strokeWidth={1.7} />
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setMoreSheetOpen(false);
-                onOpenMembers();
-              }}
-              className="ui-btn-outline h-8 w-full justify-start px-2.5 text-xs"
+              onClick={onSignOut}
+              aria-label="Đăng xuất"
+              title="Đăng xuất"
+              className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
             >
-              <Users className="h-3.5 w-3.5" strokeWidth={1.7} />
-              <span>Thành viên</span>
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
-          )}
-          <button
-            type="button"
-            onClick={onSignOut}
-            className="ui-btn-ghost h-8 w-full justify-start px-2.5 text-xs"
-          >
-            <LogOut className="h-3.5 w-3.5" strokeWidth={1.7} />
-            <span>Đăng xuất</span>
-          </button>
+          </div>
         </div>
       </div>
     </div>
@@ -324,14 +433,16 @@ export function AppShell({
       <ParticleCanvas intensity="subtle" />
 
       <div className="relative z-10 flex min-h-screen">
-        {/* Desktop Sidebar */}
-        <aside className="hidden w-60 shrink-0 border-r border-[var(--border)] bg-[var(--surface-muted)]/85 backdrop-blur-xs lg:block">
-          <div className="sticky top-0 h-screen">{renderSidebarContent()}</div>
+        {/* Desktop Floating Bento Dock Sidebar */}
+        <aside className="hidden w-[268px] shrink-0 lg:block">
+          <div className="sticky top-0 h-screen p-3">
+            {renderSidebarContent()}
+          </div>
         </aside>
 
         {/* Main Column */}
         <div className="flex min-w-0 flex-1 flex-col">
-          <header className="sticky top-0 z-20 shrink-0 border-b border-[var(--border)] bg-[var(--surface)]/90 pt-safe backdrop-blur-xs">
+          <header className="sticky top-0 z-20 shrink-0 border-b border-[var(--border)] bg-[var(--bg)]/90 pt-safe backdrop-blur-xs">
             <div className="flex min-h-13 items-center justify-between gap-2 px-3.5 lg:min-h-12 lg:px-6">
               <div className="flex min-w-0 items-center gap-2 text-sm">
                 <button
@@ -512,27 +623,45 @@ export function AppShell({
                       const Icon = item.icon;
                       const isActive = item.id === activeView;
                       const badge = getBadgeText(item.id);
+                      const navMeta = NAV_ITEMS.find((n) => n.id === item.id);
                       return (
                         <button
                           key={item.id}
                           type="button"
                           onClick={() => handleSelectNav(item.id)}
                           aria-current={isActive ? "page" : undefined}
-                          className={`flex min-h-12 w-full items-center justify-between rounded-lg border px-3 py-2.5 text-sm font-medium transition-colors ${
-                            isActive
-                              ? "border-[var(--border-strong)] bg-[var(--surface-muted)] text-[var(--text)]"
+                          className={`flex min-h-12 w-full items-center justify-between rounded-[14px] border px-3 py-2.5 text-sm font-medium transition-colors ${
+                            isActive && navMeta
+                              ? `${navMeta.activeSurface} font-semibold`
                               : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:bg-[var(--surface-muted)] hover:text-[var(--text)]"
                           }`}
                         >
                           <span className="flex items-center gap-3 truncate">
-                            <Icon
-                              className="h-4 w-4 shrink-0"
-                              strokeWidth={1.7}
-                            />
+                            <span
+                              aria-hidden="true"
+                              className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+                                isActive
+                                  ? "bg-black/12 text-current"
+                                  : "bg-[var(--surface-muted)]"
+                              }`}
+                              style={
+                                isActive || !navMeta
+                                  ? undefined
+                                  : { color: navMeta.dotVar }
+                              }
+                            >
+                              <Icon className="h-4 w-4" strokeWidth={1.75} />
+                            </span>
                             <span className="truncate">{item.label}</span>
                           </span>
                           {badge && (
-                            <span className="tabular-nums ml-2 shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 text-xs font-medium text-[var(--text)]">
+                            <span
+                              className={`tabular-nums ml-2 shrink-0 rounded-md px-2 py-0.5 font-mono text-xs font-medium ${
+                                isActive
+                                  ? "bg-black/12 text-current"
+                                  : "border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]"
+                              }`}
+                            >
                               {badge}
                             </span>
                           )}

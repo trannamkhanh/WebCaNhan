@@ -68,6 +68,15 @@
   --w-peach-ink: #29140b;
   --w-peach-muted: #6e351e;
   --w-peach-line: #e68965;
+  --dot-today: #b47b16;
+  --dot-notes: #5b45b8;
+  --dot-projects: #a81e46;
+  --dot-weather: #2563eb;
+  --dot-webcam: #c25128;
+  --dot-converter: #0d5e3a;
+  --dot-eval: #5b45b8;
+  --dot-vocab: #9a7408;
+  --dot-listening: #15803d;
   color-scheme: light;
 }
 
@@ -138,12 +147,21 @@
   --w-peach-ink: #ffded0;
   --w-peach-muted: #d6a28d;
   --w-peach-line: #613524;
+  --dot-today: #f5df9e;
+  --dot-notes: #b7a4fa;
+  --dot-projects: #f47296;
+  --dot-weather: #7cc4fa;
+  --dot-webcam: #fba986;
+  --dot-converter: #8ee0b5;
+  --dot-eval: #a792f6;
+  --dot-vocab: #fbe774;
+  --dot-listening: #a3e635;
   color-scheme: dark;
 }
 
 @theme inline {
   --font-sans: var(--font-be-vietnam), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: Georgia, Cambria, "Times New Roman", serif;
+  --font-serif: var(--font-be-vietnam), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -195,7 +213,9 @@
   }
 
   .font-editorial {
-    font-family: var(--font-serif);
+    font-family: var(--font-sans);
+    font-weight: 700;
+    letter-spacing: -0.028em;
   }
 
   .bento-tile {
