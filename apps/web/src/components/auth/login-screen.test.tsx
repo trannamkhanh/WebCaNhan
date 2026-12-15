@@ -266,4 +266,77 @@ describe("LoginScreen mobile sign-in & in-app browser UX", () => {
       screen.queryByRole("button", { name: /Hoặc đăng nhập chuyển trang/i })
     ).toBeNull();
   });
+
+  it("renders interactive Bento browser preview stage, switches tabs, toggles checklist/flashcard/Pomodoro, and wires navbar Đăng nhập", async () => {
+    const signInMock = vi.fn().mockResolvedValue(undefined);
+    mockAuthState.value = makeBaseAuth({
+      signInWithGoogle: signInMock,
+    });
+
+    renderLoginScreen();
+
+    // Default Today preview shows 2 remaining tasks and toggles live
+    expect(screen.getByText("Còn 2 việc")).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Luyện 10 câu Part 5 ngữ pháp từ loại/i,
+      })
+    );
+    expect(screen.getByText("Còn 1 việc")).toBeTruthy();
+
+    // Switch preview tab to Đồ án HK2
+    fireEvent.click(screen.getByRole("tab", { name: /Đồ án HK2/i }));
+    expect(screen.getByText("Kanban Đồ án chuyên ngành HK2")).toBeTruthy();
+
+    // Switch preview tab to TOEIC and flip sample flashcard
+    fireEvent.click(screen.getByRole("tab", { name: /TOEIC/i }));
+    expect(screen.getByText("comply with (v)")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Lật thẻ mẫu/i }));
+    expect(screen.getByText("tuân thủ quy định, tiêu chuẩn")).toBeTruthy();
+
+    // Switch preview tab to Tiện ích and toggle sample Pomodoro
+    fireEvent.click(screen.getByRole("tab", { name: /Tiện ích/i }));
+    expect(screen.getByText("25:00")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Chạy thử 25:00/i }));
+    expect(screen.getByText("24:59")).toBeTruthy();
+
+    // Navbar quick Đăng nhập button triggers Google sign-in
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Đăng nhập$/i }));
+      await Promise.resolve();
+    });
+    expect(signInMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps compact status cards for loading, unconfigured, and denied states without landing stage", () => {
+    const demoMock = vi.fn();
+    mockAuthState.value = makeBaseAuth({
+      status: "unconfigured",
+      enterDemoPreview: demoMock,
+    });
+
+    const { unmount } = renderLoginScreen();
+    expect(
+      screen.queryByRole("region", { name: /Xem trước không gian làm việc/i })
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Xem thử giao diện/i }));
+    expect(demoMock).toHaveBeenCalledTimes(1);
+    unmount();
+
+    const signOutMock = vi.fn().mockResolvedValue(undefined);
+    mockAuthState.value = makeBaseAuth({
+      status: "denied",
+      user: {
+        uid: "u1",
+        email: "guest@gmail.com",
+        displayName: "Guest",
+        photoURL: null,
+      },
+      signOutUser: signOutMock,
+    });
+    renderLoginScreen();
+    expect(screen.getByText("guest@gmail.com")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Đăng xuất/i }));
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+  });
 });
