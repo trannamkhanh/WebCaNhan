@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Be_Vietnam_Pro, JetBrains_Mono, Lora } from "next/font/google";
+import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import "./globals.css";
@@ -15,13 +15,6 @@ const jetbrainsMono = JetBrains_Mono({
   subsets: ["latin", "vietnamese"],
   weight: ["400", "500", "600"],
   variable: "--font-jetbrains-mono",
-  display: "swap",
-});
-
-const lora = Lora({
-  subsets: ["latin", "vietnamese"],
-  weight: ["500", "600", "700"],
-  variable: "--font-lora",
   display: "swap",
 });
 
@@ -59,7 +52,7 @@ export default function RootLayout({
       lang="vi"
       data-theme="light"
       suppressHydrationWarning
-      className={`${beVietnam.variable} ${jetbrainsMono.variable} ${lora.variable}`}
+      className={`${beVietnam.variable} ${jetbrainsMono.variable}`}
     >
       <body>
         <ThemeProvider>

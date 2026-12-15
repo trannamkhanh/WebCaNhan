@@ -143,7 +143,7 @@
 
 @theme inline {
   --font-sans: var(--font-be-vietnam), ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-serif: var(--font-lora), Georgia, Cambria, "Times New Roman", serif;
+  --font-serif: Georgia, Cambria, "Times New Roman", serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
