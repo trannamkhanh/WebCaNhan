@@ -1,4 +1,5 @@
 export type NavViewId =
+  | "work-today"
   | "work-notes"
   | "work-projects"
   | "work-weather"
