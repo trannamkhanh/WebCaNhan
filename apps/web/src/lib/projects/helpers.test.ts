@@ -246,8 +246,8 @@ describe("createDemoProjectsSeed", () => {
     expect(seedA.projects).toHaveLength(1);
     expect(seedA.projects[0]).toMatchObject({
       id: "demo-proj-hk2",
-      name: "Đồ án HK2 — Nền tảng học tập cá nhân",
-      courseCode: "HK2 · Đồ án chuyên ngành",
+      name: "Đồ án cá nhân — Không gian học tập",
+      courseCode: "Đồ án cá nhân",
       githubRepo: "trannamkhanh/WebCaNhan",
     });
 

@@ -238,7 +238,9 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
     const palette = screen.getByRole("dialog", { name: "Tìm kiếm nhanh" });
     const input = within(palette).getByRole("combobox");
     fireEvent.change(input, { target: { value: "du an" } });
-    fireEvent.click(within(palette).getByRole("option", { name: /^Dự án/i }));
+    fireEvent.click(
+      within(palette).getByRole("option", { name: /^Đồ án cá nhân/i })
+    );
 
     // ProjectsView renders Kanban board + AppShell sidebar badge shows 4 open tasks
     expect(screen.getByTestId("kanban-col-idea")).toBeTruthy();
@@ -247,7 +249,8 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
       name: "Điều hướng chính",
     });
     expect(
-      within(desktopNav).getByRole("button", { name: /Dự án/i }).textContent
+      within(desktopNav).getByRole("button", { name: /Đồ án cá nhân/i })
+        .textContent
     ).toContain("4");
 
     // Switch to Tài liệu & Trích dẫn and GitHub sub-tabs
@@ -270,7 +273,7 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
     ).getByRole("combobox");
     fireEvent.change(inputTask, { target: { value: "Chốt đề tài" } });
     fireEvent.click(
-      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án HK2/i })
+      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án/i })
     );
     expect(screen.getByTestId("kanban-task-demo-task-1").className).toContain(
       "ring-2"
@@ -339,7 +342,7 @@ describe("HomePage + AppShell + Pomodoro + CommandPalette wiring", () => {
 
     // Interactive checklist toggle updates remaining count right on HomePage
     fireEvent.click(
-      screen.getByRole("checkbox", { name: /Chốt đề cương chi tiết HK2/i })
+      screen.getByRole("checkbox", { name: /Chốt đề cương chi tiết đồ án/i })
     );
     expect(screen.getByText("Còn 1 việc")).toBeTruthy();
 

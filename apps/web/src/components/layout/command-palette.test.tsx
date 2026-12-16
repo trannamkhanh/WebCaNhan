@@ -484,12 +484,14 @@ describe("CommandPalette", () => {
     for (const kw of ["du an", "kanban", "github"]) {
       fireEvent.change(input, { target: { value: kw } });
       expect(
-        within(dialog).getByRole("option", { name: /^Dự án/i })
+        within(dialog).getByRole("option", { name: /^Đồ án cá nhân/i })
       ).toBeTruthy();
     }
 
     fireEvent.change(input, { target: { value: "du an" } });
-    fireEvent.click(within(dialog).getByRole("option", { name: /^Dự án/i }));
+    fireEvent.click(
+      within(dialog).getByRole("option", { name: /^Đồ án cá nhân/i })
+    );
     expect(callbacks.onNavigate).toHaveBeenCalledWith("work-projects");
 
     // Demo project task
@@ -499,7 +501,7 @@ describe("CommandPalette", () => {
     ).getByRole("combobox");
     fireEvent.change(inputTask, { target: { value: "Chốt đề tài" } });
     fireEvent.click(
-      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án HK2/i })
+      screen.getByRole("option", { name: /Chốt đề tài & phạm vi đồ án/i })
     );
     expect(callbacks.onSelectProjectTask).toHaveBeenCalledWith(
       "demo-proj-hk2",

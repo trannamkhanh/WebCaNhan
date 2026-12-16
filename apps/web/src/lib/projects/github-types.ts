@@ -311,7 +311,7 @@ export function createDemoGitHubSnapshot(
       {
         sha: "c3d4e5f60718293a4b5c6d7e8f90123456789ab0",
         shortSha: "c3d4e5f",
-        messageHeadline: "docs(hk2): cập nhật lộ trình 7 mốc đồ án chuyên ngành",
+        messageHeadline: "docs(project): cập nhật lộ trình 7 mốc đồ án cá nhân",
         htmlUrl: `${repoUrl}/commit/c3d4e5f60718293a4b5c6d7e8f90123456789ab0`,
         authorName: "Tran Nam Khanh",
         committedAt: "2026-12-10T10:00:00Z",

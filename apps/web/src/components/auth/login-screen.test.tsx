@@ -287,9 +287,12 @@ describe("LoginScreen mobile sign-in & in-app browser UX", () => {
     );
     expect(screen.getByText("Còn 1 việc")).toBeTruthy();
 
-    // Switch preview tab to Đồ án
-    fireEvent.click(screen.getByRole("tab", { name: /Đồ án/i }));
-    expect(screen.getByText("Kanban Đồ án Cá nhân")).toBeTruthy();
+    // Switch preview tab to Đồ án cá nhân
+    fireEvent.click(screen.getByRole("tab", { name: /Đồ án cá nhân/i }));
+    expect(screen.getByText("Tên & hạn tự đặt")).toBeTruthy();
+    expect(
+      screen.getByText(/Tự đặt tên đồ án & hạn hoàn thành/i)
+    ).toBeTruthy();
 
     // Redundant middle capability bar must not be rendered
     expect(screen.queryByRole("button", { name: /Ghi chú & Lịch/i })).toBeNull();

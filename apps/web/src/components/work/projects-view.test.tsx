@@ -253,7 +253,7 @@ describe("ProjectsView", () => {
     // Top bar selector + summary strip + 3 internal sub-tabs
     const selector = screen.getByLabelText("Chọn dự án") as HTMLSelectElement;
     expect(selector.value).toBe("demo-proj-hk2");
-    expect(screen.getByText("HK2 · Đồ án chuyên ngành")).toBeTruthy();
+    expect(screen.getAllByText("Đồ án cá nhân").length).toBeGreaterThan(0);
     expect(screen.getByText("4 việc đang mở")).toBeTruthy();
     expect(screen.getByText("4 tài liệu")).toBeTruthy();
     expect(screen.getByText(/trannamkhanh\/WebCaNhan/i)).toBeTruthy();
@@ -281,7 +281,7 @@ describe("ProjectsView", () => {
       target: { value: "SE401" },
     });
     fireEvent.click(
-      within(createDialog).getByLabelText(/Nạp sẵn 7 mốc đồ án CNTT/i)
+      within(createDialog).getByLabelText(/Nạp sẵn 7 mốc đồ án gợi ý/i)
     );
     await act(async () => {
       fireEvent.click(
@@ -517,7 +517,7 @@ describe("ProjectsView", () => {
     expect(firestoreHandlers.unsubResources).toHaveBeenCalledTimes(1);
   });
 
-  it("shows onboarding card when live user has 0 projects, creates HK2 project + optional 7 milestones, and wires Live Mode sync mutations", async () => {
+  it("shows user-configurable onboarding form when live user has 0 projects, saves custom name and optional deadline + 7 milestones, and wires Live Mode sync mutations", async () => {
     authState.isDemoMode = false;
     authState.uid = "live-user-2";
 
@@ -529,22 +529,38 @@ describe("ProjectsView", () => {
       firestoreHandlers.resourcesNext?.(makeSnap([]));
     });
 
-    expect(screen.getByText("Chưa có dự án nào")).toBeTruthy();
+    expect(screen.getByText("Chưa có đồ án cá nhân nào")).toBeTruthy();
+
+    // Submitting blank name shows friendly validation error instead of creating hardcoded HK2 project
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: /^Tạo đồ án cá nhân$/i })
+      );
+    });
+    expect(syncSpies.saveProjectDoc).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toContain("nhập tên đồ án");
+
+    // User sets their own name and leaves deadline blank (optional)
+    fireEvent.change(screen.getByLabelText(/Tên đồ án cá nhân/i), {
+      target: { value: "Ứng dụng quản lý học tập cá nhân" },
+    });
     const seedCheckbox = screen.getByLabelText(
-      /Tạo sẵn 7 mốc đồ án CNTT gợi ý/i
+      /Tạo sẵn 7 mốc đồ án gợi ý/i
     ) as HTMLInputElement;
     fireEvent.click(seedCheckbox);
     expect(seedCheckbox.checked).toBe(true);
 
     await act(async () => {
       fireEvent.click(
-        screen.getByRole("button", { name: /\+ Tạo dự án Đồ án HK2/i })
+        screen.getByRole("button", { name: /^Tạo đồ án cá nhân$/i })
       );
     });
 
     expect(syncSpies.saveProjectDoc).toHaveBeenCalledTimes(1);
     expect(syncSpies.seedProjectTasksBatch).toHaveBeenCalledTimes(1);
     const createdProj = syncSpies.saveProjectDoc.mock.calls[0][1] as ProjectDoc;
+    expect(createdProj.name).toBe("Ứng dụng quản lý học tập cá nhân");
+    expect(createdProj.targetDate).toBeNull();
     const seededTasks = syncSpies.seedProjectTasksBatch.mock
       .calls[0][1] as ProjectTaskDoc[];
     expect(seededTasks).toHaveLength(7);
@@ -757,7 +773,7 @@ describe("ProjectsView", () => {
       target: { value: "Dự án Mới Đã Lưu" },
     });
     fireEvent.click(
-      within(createDialog).getByLabelText(/Nạp sẵn 7 mốc đồ án CNTT/i)
+      within(createDialog).getByLabelText(/Nạp sẵn 7 mốc đồ án gợi ý/i)
     );
 
     await act(async () => {
@@ -776,6 +792,6 @@ describe("ProjectsView", () => {
     // Clear Vietnamese partial-failure alert surfaced
     const alert = screen.getByRole("alert");
     expect(alert.textContent).not.toMatch(BANNED_UI_JARGON_REGEX);
-    expect(alert.textContent).toContain("Nạp 7 mốc đồ án CNTT");
+    expect(alert.textContent).toContain("Nạp 7 mốc đồ án gợi ý");
   });
 });

@@ -1007,7 +1007,7 @@ export function ProjectKanbanPanel({
             ) : (
               <ListChecks className="h-3.5 w-3.5" strokeWidth={1.7} />
             )}
-            <span>Nạp 7 mốc đồ án CNTT</span>
+            <span>Nạp 7 mốc đồ án gợi ý</span>
           </button>
 
           <button

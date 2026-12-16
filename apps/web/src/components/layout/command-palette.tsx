@@ -158,10 +158,10 @@ const NAV_COMMANDS: Array<{
   },
   {
     view: "work-projects",
-    title: "Dự án",
+    title: "Đồ án cá nhân",
     subtitle: "Cá nhân · Bảng mốc đồ án, tài liệu tham khảo và GitHub",
     keywords:
-      "du an do an hk2 kanban cot moc cong viec tai lieu trich dan ieee apa github pr commit issue",
+      "do an ca nhan du an kanban cot moc cong viec tai lieu trich dan ieee apa github pr commit issue",
     icon: FolderKanban,
   },
   {

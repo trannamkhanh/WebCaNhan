@@ -72,7 +72,7 @@ const NAV_ITEMS: NavItemConfig[] = [
   },
   {
     id: "work-projects",
-    label: "Dự án",
+    label: "Đồ án cá nhân",
     group: "Cá nhân",
     icon: FolderKanban,
     dotVar: "var(--dot-projects)",
@@ -175,7 +175,7 @@ const MOBILE_SECONDARY_VIEWS: Array<{
   label: string;
   icon: LucideIcon;
 }> = [
-  { id: "work-projects", label: "Dự án", icon: FolderKanban },
+  { id: "work-projects", label: "Đồ án cá nhân", icon: FolderKanban },
   { id: "toeic-listening", label: "Luyện nghe", icon: Headphones },
   { id: "work-weather", label: "Thời tiết", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", icon: Camera },

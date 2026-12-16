@@ -44,6 +44,7 @@ const firestoreMocks = vi.hoisted(() => ({
 
 const syncMocks = vi.hoisted(() => ({
   saveNoteWithCalendarBatch: vi.fn(),
+  saveProjectDoc: vi.fn(),
 }));
 
 const weatherMocks = vi.hoisted(() => ({
@@ -143,6 +144,16 @@ vi.mock("@/lib/notes/sync", async () => {
   };
 });
 
+vi.mock("@/lib/projects/sync", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/projects/sync")>(
+    "@/lib/projects/sync"
+  );
+  return {
+    ...actual,
+    saveProjectDoc: (...args: unknown[]) => syncMocks.saveProjectDoc(...args),
+  };
+});
+
 vi.mock("@/lib/weather/open-meteo", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@/lib/weather/open-meteo")>();
@@ -232,6 +243,9 @@ describe("TodayDashboardView", () => {
       toUpsert: [],
       toDeleteIds: [],
     });
+    syncMocks.saveProjectDoc
+      .mockReset()
+      .mockImplementation(async (_uid: string, project: unknown) => project);
 
     weatherMocks.fetchWeatherForecast.mockReset();
     weatherMocks.fetchWeatherForecast.mockResolvedValue(makeForecast(29));
@@ -258,7 +272,7 @@ describe("TodayDashboardView", () => {
     expect(screen.getByText(/Thứ Ba, 15 Tháng 12/i)).toBeTruthy();
     expect(screen.getByText("Còn 2 việc")).toBeTruthy();
     expect(
-      screen.getByRole("checkbox", { name: /Chốt đề cương chi tiết HK2/i })
+      screen.getByRole("checkbox", { name: /Chốt đề cương chi tiết đồ án/i })
     ).toBeTruthy();
     expect(
       screen.getByRole("checkbox", { name: /Ôn 15 từ TOEIC mốc 750/i })
@@ -267,9 +281,10 @@ describe("TodayDashboardView", () => {
       screen.getByRole("checkbox", { name: /Hoàn thiện nhánh tính năng mới/i })
     ).toBeTruthy();
 
-    // 2. Đếm ngược Dự án (.bento-crimson)
+    // 2. Đồ án cá nhân (.bento-crimson)
+    expect(screen.getByText("Đồ án cá nhân")).toBeTruthy();
     expect(
-      screen.getByText(/Đồ án HK2 — Nền tảng học tập cá nhân/i)
+      screen.getByText(/Đồ án cá nhân — Không gian học tập/i)
     ).toBeTruthy();
     expect(screen.getByText("Còn 60 ngày")).toBeTruthy();
     expect(screen.getByTestId("today-project-dots").children).toHaveLength(28);
@@ -343,7 +358,7 @@ describe("TodayDashboardView", () => {
 
     // Toggle checklist item in Demo Mode
     const firstCheck = screen.getByRole("checkbox", {
-      name: /Chốt đề cương chi tiết HK2/i,
+      name: /Chốt đề cương chi tiết đồ án/i,
     });
     expect(firstCheck.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(firstCheck);
@@ -357,7 +372,7 @@ describe("TodayDashboardView", () => {
     );
     expect(
       screen
-        .getByRole("checkbox", { name: /Chốt đề cương chi tiết HK2/i })
+        .getByRole("checkbox", { name: /Chốt đề cương chi tiết đồ án/i })
         .getAttribute("aria-checked")
     ).toBe("false");
     expect(screen.getByText("Còn 2 việc")).toBeTruthy();
@@ -939,5 +954,54 @@ describe("TodayDashboardView", () => {
       ]);
     });
     expect(checkbox.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("lets users customize personal project name and optional deadline inline on the Đồ án cá nhân card", async () => {
+    authState.isDemoMode = false;
+    authState.uid = "user-custom-project";
+
+    render(<TodayDashboardView {...makeCallbacks()} />);
+
+    act(() => {
+      emitLiveCollection("user-custom-project", "projects", []);
+      emitLiveCollection("user-custom-project", "projectTasks", []);
+    });
+
+    // Empty state invites user to set their own name & optional deadline
+    expect(screen.getByText("Chưa đặt tên đồ án")).toBeTruthy();
+    expect(screen.getByText("Chưa đặt hạn")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Đặt tên & hạn/i }));
+    fireEvent.change(screen.getByLabelText(/Tên đồ án/i), {
+      target: { value: "Hệ thống quản lý chi tiêu" },
+    });
+    fireEvent.change(screen.getByLabelText(/Hạn hoàn thành/i), {
+      target: { value: "2026-12-25" },
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Lưu$/i }));
+      await Promise.resolve();
+    });
+
+    expect(syncMocks.saveProjectDoc).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("Hệ thống quản lý chi tiêu")).toBeTruthy();
+    expect(screen.getByText("Còn 10 ngày")).toBeTruthy();
+
+    // User can edit again and clear deadline via "Bỏ hạn"
+    fireEvent.click(screen.getByRole("button", { name: /Tùy chỉnh/i }));
+    fireEvent.change(screen.getByLabelText(/Tên đồ án/i), {
+      target: { value: "Đồ án cá nhân 2027" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Bỏ hạn" }));
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^Lưu$/i }));
+      await Promise.resolve();
+    });
+
+    expect(syncMocks.saveProjectDoc).toHaveBeenCalledTimes(2);
+    expect(screen.getByText("Đồ án cá nhân 2027")).toBeTruthy();
+    expect(screen.getByText("Chưa đặt hạn")).toBeTruthy();
   });
 });

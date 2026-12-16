@@ -597,7 +597,7 @@ function ProjectFormModal({
               disabled={saving}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Ví dụ: Đồ án HK2 — Hệ thống quản lý học tập"
+              placeholder="Ví dụ: Đồ án tốt nghiệp — Hệ thống quản lý học tập"
               className="ui-input h-10 px-3 text-base sm:h-9 sm:text-sm"
             />
           </div>
@@ -617,7 +617,7 @@ function ProjectFormModal({
                 disabled={saving}
                 value={courseCode}
                 onChange={(e) => setCourseCode(e.target.value)}
-                placeholder="Ví dụ: HK2 · Đồ án chuyên ngành"
+                placeholder="Ví dụ: Đồ án chuyên ngành, Dự án cá nhân"
                 className="ui-input h-10 px-3 text-base sm:h-9 sm:text-sm"
               />
             </div>
@@ -709,7 +709,7 @@ function ProjectFormModal({
                   onChange={(e) => setSeedMilestones(e.target.checked)}
                   className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)]"
                 />
-                <span>Nạp sẵn 7 mốc đồ án CNTT</span>
+                <span>Nạp sẵn 7 mốc đồ án gợi ý</span>
               </label>
               <p className="mt-1 pl-6 text-[11px] text-[var(--text-subtle)]">
                 Tự động tạo 7 cột mốc gợi ý từ chốt đề tài đến luyện bảo vệ.
@@ -874,6 +874,9 @@ export function ProjectsView({
   const [editingProject, setEditingProject] = useState<ProjectDoc | null>(null);
   const [savingProject, setSavingProject] = useState(false);
   const [creatingOnboarding, setCreatingOnboarding] = useState(false);
+  const [onboardingName, setOnboardingName] = useState("");
+  const [onboardingDateStr, setOnboardingDateStr] = useState("");
+  const [onboardingError, setOnboardingError] = useState<string | null>(null);
   const [onboardingSeedMilestones, setOnboardingSeedMilestones] =
     useState(false);
   const [confirmDeleteBarOpen, setConfirmDeleteBarOpen] = useState(false);
@@ -1207,82 +1210,114 @@ export function ProjectsView({
     setEditingProject(null);
   }, [savingProject]);
 
-  const handleCreateQuickOnboardingProject = useCallback(async () => {
-    if (creatingOnboarding) {
-      return;
-    }
-    setMutationError(null);
-    setCreatingOnboarding(true);
-
-    const nowMs = Date.now();
-    const newProject: ProjectDoc = {
-      id: makeProjectId(),
-      name: "Đồ án HK2",
-      description:
-        "Theo dõi các mốc triển khai, tài liệu tham khảo và kho mã nguồn đồ án chuyên ngành học kỳ 2.",
-      courseCode: "HK2 · Đồ án chuyên ngành",
-      githubRepo: null,
-      targetDate: nowMs + 84 * DAY_MS,
-      createdAt: nowMs,
-      updatedAt: nowMs,
-    };
-
-    const starterTasks = onboardingSeedMilestones
-      ? buildTemplateTasksForProject(newProject.id, 0, nowMs)
-      : [];
-
-    if (isDemo) {
-      setProjects((prev) => sortProjects([...prev, newProject]));
-      if (starterTasks.length > 0) {
-        setTasks((prev) => sortProjectTasks([...prev, ...starterTasks]));
+  const handleCreateQuickOnboardingProject = useCallback(
+    async (event?: React.FormEvent<HTMLFormElement>) => {
+      event?.preventDefault();
+      if (creatingOnboarding) {
+        return;
       }
-      setSelectedProjectId(newProject.id);
-      setCreatingOnboarding(false);
-      return;
-    }
+      setMutationError(null);
+      setOnboardingError(null);
 
-    const uid = user?.uid;
-    if (!uid) {
-      setCreatingOnboarding(false);
-      return;
-    }
+      const trimmedName = onboardingName.trim();
+      if (!trimmedName) {
+        setOnboardingError("Vui lòng nhập tên đồ án cá nhân của bạn.");
+        return;
+      }
+      if (trimmedName.length > MAX_NAME_LEN) {
+        setOnboardingError(`Tên đồ án tối đa ${MAX_NAME_LEN} ký tự.`);
+        return;
+      }
 
-    let saved: ProjectDoc;
-    try {
-      saved = await saveProjectDoc(uid, newProject);
-    } catch (err) {
-      if (mountedRef.current) {
-        setMutationError(
-          getFriendlyProjectError(
-            err,
-            "Không thể tạo dự án Đồ án HK2 lúc này. Vui lòng thử lại."
-          )
-        );
+      const parsedDate = parseDateInputValue(onboardingDateStr);
+      if (!parsedDate.ok) {
+        setOnboardingError(parsedDate.error);
+        return;
+      }
+
+      setCreatingOnboarding(true);
+
+      const nowMs = Date.now();
+      const newProject: ProjectDoc = {
+        id: makeProjectId(),
+        name: trimmedName,
+        description: "",
+        courseCode: null,
+        githubRepo: null,
+        targetDate: parsedDate.ms,
+        createdAt: nowMs,
+        updatedAt: nowMs,
+      };
+
+      const starterTasks = onboardingSeedMilestones
+        ? buildTemplateTasksForProject(newProject.id, 0, nowMs)
+        : [];
+
+      if (isDemo) {
+        setProjects((prev) => sortProjects([...prev, newProject]));
+        if (starterTasks.length > 0) {
+          setTasks((prev) => sortProjectTasks([...prev, ...starterTasks]));
+        }
+        setSelectedProjectId(newProject.id);
+        setOnboardingName("");
+        setOnboardingDateStr("");
         setCreatingOnboarding(false);
+        return;
       }
-      return;
-    }
 
-    if (mountedRef.current) {
-      setSelectedProjectId(saved.id);
-    }
+      const uid = user?.uid;
+      if (!uid) {
+        setCreatingOnboarding(false);
+        return;
+      }
 
-    if (starterTasks.length > 0) {
+      let saved: ProjectDoc;
       try {
-        await seedProjectTasksBatch(uid, starterTasks);
-      } catch {
+        saved = await saveProjectDoc(uid, newProject);
+      } catch (err) {
         if (mountedRef.current) {
           setMutationError(
-            'Đã tạo dự án Đồ án HK2 nhưng chưa thể nạp sẵn 7 mốc đồ án CNTT. Bạn có thể bấm "Nạp 7 mốc đồ án CNTT" trực tiếp trên bảng việc.'
+            getFriendlyProjectError(
+              err,
+              "Không thể tạo đồ án cá nhân lúc này. Vui lòng thử lại."
+            )
           );
+          setCreatingOnboarding(false);
+        }
+        return;
+      }
+
+      if (mountedRef.current) {
+        setSelectedProjectId(saved.id);
+        setOnboardingName("");
+        setOnboardingDateStr("");
+      }
+
+      if (starterTasks.length > 0) {
+        try {
+          await seedProjectTasksBatch(uid, starterTasks);
+        } catch {
+          if (mountedRef.current) {
+            setMutationError(
+              'Đã tạo đồ án cá nhân nhưng chưa thể nạp sẵn 7 mốc đồ án gợi ý. Bạn có thể bấm "Nạp 7 mốc đồ án gợi ý" trực tiếp trên bảng việc.'
+            );
+          }
         }
       }
-    }
 
-    if (mountedRef.current) {
-      setCreatingOnboarding(false);
-    }
-  }, [creatingOnboarding, isDemo, onboardingSeedMilestones, user?.uid]);
+      if (mountedRef.current) {
+        setCreatingOnboarding(false);
+      }
+    },
+    [
+      creatingOnboarding,
+      isDemo,
+      onboardingDateStr,
+      onboardingName,
+      onboardingSeedMilestones,
+      user?.uid,
+    ]
+  );
 
   const handleSaveProjectDraft = useCallback(
     async (draft: ProjectModalDraft): Promise<string | null> => {
@@ -1365,7 +1400,7 @@ export function ProjectsView({
         } catch {
           if (mountedRef.current) {
             setMutationError(
-              'Đã tạo dự án nhưng chưa thể nạp sẵn 7 mốc đồ án CNTT. Bạn có thể bấm "Nạp 7 mốc đồ án CNTT" trực tiếp trên bảng việc.'
+              'Đã tạo đồ án nhưng chưa thể nạp sẵn 7 mốc đồ án gợi ý. Bạn có thể bấm "Nạp 7 mốc đồ án gợi ý" trực tiếp trên bảng việc.'
             );
           }
         }
@@ -1763,57 +1798,119 @@ export function ProjectsView({
       ))}
 
       {projects.length === 0 || !selectedProject ? (
-        <section className="ui-card flex flex-col items-center justify-center px-5 py-12 text-center">
+        <section className="ui-card flex flex-col items-center justify-center px-5 py-10 text-center">
           <FolderKanban
             className="mb-3 h-7 w-7 text-[var(--text-subtle)]"
             strokeWidth={1.7}
           />
           <h2 className="text-base font-semibold tracking-tight text-[var(--text)]">
-            Chưa có dự án nào
+            Chưa có đồ án cá nhân nào
           </h2>
           <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[var(--text-muted)]">
-            Khởi tạo không gian dự án để quản lý các mốc công việc trên bảng
-            Kanban, lưu tài liệu tham khảo IEEE/APA và theo dõi kho GitHub.
+            Tự đặt tên đồ án, thời hạn hoàn thành (nếu cần) để quản lý bảng việc
+            Kanban, tài liệu tham khảo IEEE/APA và theo dõi kho GitHub.
           </p>
 
-          <label className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs font-medium text-[var(--text)]">
-            <input
-              type="checkbox"
-              disabled={creatingOnboarding}
-              checked={onboardingSeedMilestones}
-              onChange={(e) => setOnboardingSeedMilestones(e.target.checked)}
-              className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)]"
-            />
-            <span>Tạo sẵn 7 mốc đồ án CNTT gợi ý</span>
-          </label>
+          <form
+            onSubmit={(e) => void handleCreateQuickOnboardingProject(e)}
+            className="mt-5 w-full max-w-md space-y-3 text-left"
+          >
+            <div>
+              <label
+                htmlFor="onboarding-project-name"
+                className="mb-1 block text-xs font-medium text-[var(--text-muted)]"
+              >
+                Tên đồ án cá nhân *
+              </label>
+              <input
+                id="onboarding-project-name"
+                type="text"
+                maxLength={MAX_NAME_LEN}
+                disabled={creatingOnboarding}
+                value={onboardingName}
+                onChange={(e) => setOnboardingName(e.target.value)}
+                placeholder="Ví dụ: Đồ án tốt nghiệp, Ứng dụng quản lý chi tiêu..."
+                className="ui-input h-10 px-3 text-base sm:h-9 sm:text-sm"
+              />
+            </div>
 
-          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              disabled={creatingOnboarding}
-              onClick={() => void handleCreateQuickOnboardingProject()}
-              className="ui-btn-primary h-10 px-4 text-xs sm:h-9"
-            >
-              {creatingOnboarding ? (
-                <Loader2
-                  className="h-3.5 w-3.5 animate-spin"
-                  strokeWidth={1.7}
-                />
-              ) : (
-                <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
-              )}
-              <span>+ Tạo dự án Đồ án HK2</span>
-            </button>
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label
+                  htmlFor="onboarding-project-date"
+                  className="text-xs font-medium text-[var(--text-muted)]"
+                >
+                  Hạn hoàn thành (tùy chọn)
+                </label>
+                {onboardingDateStr.trim().length > 0 && (
+                  <button
+                    type="button"
+                    disabled={creatingOnboarding}
+                    onClick={() => setOnboardingDateStr("")}
+                    className="text-[11px] font-medium text-[var(--text-subtle)] hover:text-[var(--text)]"
+                  >
+                    Bỏ ngày
+                  </button>
+                )}
+              </div>
+              <input
+                id="onboarding-project-date"
+                type="date"
+                disabled={creatingOnboarding}
+                value={onboardingDateStr}
+                onChange={(e) => setOnboardingDateStr(e.target.value)}
+                className="ui-input h-10 px-2.5 text-base sm:h-9 sm:text-sm"
+              />
+            </div>
 
-            <button
-              type="button"
-              disabled={creatingOnboarding}
-              onClick={handleOpenCreateProjectModal}
-              className="ui-btn-outline h-10 px-4 text-xs sm:h-9"
-            >
-              <span>Tạo dự án tùy chỉnh</span>
-            </button>
-          </div>
+            <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-2 text-xs font-medium text-[var(--text)]">
+              <input
+                type="checkbox"
+                disabled={creatingOnboarding}
+                checked={onboardingSeedMilestones}
+                onChange={(e) => setOnboardingSeedMilestones(e.target.checked)}
+                className="h-4 w-4 rounded border-[var(--border-strong)] accent-[var(--accent)]"
+              />
+              <span>Tạo sẵn 7 mốc đồ án gợi ý</span>
+            </label>
+
+            {onboardingError && (
+              <p
+                role="alert"
+                className="text-xs font-medium"
+                style={{ color: "var(--status-err)" }}
+              >
+                {onboardingError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="submit"
+                disabled={creatingOnboarding}
+                className="ui-btn-primary h-10 px-4 text-xs sm:h-9"
+              >
+                {creatingOnboarding ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    strokeWidth={1.7}
+                  />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" strokeWidth={1.7} />
+                )}
+                <span>Tạo đồ án cá nhân</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={creatingOnboarding}
+                onClick={handleOpenCreateProjectModal}
+                className="ui-btn-outline h-10 px-4 text-xs sm:h-9"
+              >
+                <span>Thêm chi tiết khác</span>
+              </button>
+            </div>
+          </form>
         </section>
       ) : (
         <>
@@ -1830,7 +1927,7 @@ export function ProjectsView({
                     strokeWidth={1.7}
                     aria-hidden="true"
                   />
-                  <span>Không gian dự án</span>
+                  <span>Đồ án cá nhân</span>
                 </div>
                 <h1 className="font-editorial truncate text-xl font-semibold tracking-tight sm:text-2xl">
                   {selectedProject.name}

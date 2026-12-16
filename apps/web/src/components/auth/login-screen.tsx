@@ -80,8 +80,8 @@ const PREVIEW_TABS: {
   },
   {
     id: "projects",
-    label: "Đồ án",
-    meta: "14 ngày",
+    label: "Đồ án cá nhân",
+    meta: "Tự đặt",
     dotVar: "var(--dot-projects)",
     activeDotVar: "var(--w-crimson-dot-on)",
     bentoClass: "bento-crimson",
@@ -996,10 +996,10 @@ export function LoginScreen() {
                                 className="h-3.5 w-3.5"
                                 strokeWidth={1.8}
                               />
-                              <span>Đếm ngược mốc đồ án</span>
+                              <span>Đồ án cá nhân</span>
                             </span>
-                            <span className="font-mono font-bold tabular-nums">
-                              14 ngày
+                            <span className="font-mono font-bold">
+                              Tự đặt hạn
                             </span>
                           </div>
                           <div
@@ -1019,8 +1019,8 @@ export function LoginScreen() {
                             ))}
                           </div>
                           <p className="bento-muted mt-2 text-xs">
-                            Mốc kế tiếp: Hoàn thiện chương 3 &amp; chạy thử sản
-                            phẩm.
+                            Tự đặt tên đồ án, thời hạn hoàn thành và theo dõi
+                            các cột mốc theo tiến độ riêng.
                           </p>
                         </div>
                       </div>
@@ -1037,29 +1037,29 @@ export function LoginScreen() {
                               strokeWidth={1.8}
                             />
                             <span className="text-sm font-bold">
-                              Kanban Đồ án Cá nhân
+                              Đồ án cá nhân
                             </span>
                           </div>
                           <span className="bento-muted font-mono text-xs font-semibold">
-                            5 / 7 cột mốc hoàn tất
+                            Tên &amp; hạn tự đặt
                           </span>
                         </div>
 
                         <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3">
                           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
                             <div className="font-mono text-[10px] font-semibold uppercase text-[var(--text-subtle)]">
-                              Cần làm (2)
+                              Cần làm
                             </div>
                             <p className="mt-1 font-medium">
-                              Chuẩn bị slide bảo vệ 12 trang
+                              Tự đặt tên đồ án &amp; hạn hoàn thành
                             </p>
                           </div>
                           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
                             <div className="font-mono text-[10px] font-semibold uppercase text-[var(--text-subtle)]">
-                              Đang làm (1)
+                              Đang làm
                             </div>
                             <p className="mt-1 font-medium">
-                              Kiểm thử tốc độ &amp; rà soát trích dẫn IEEE
+                              Chia nhỏ đầu việc theo lộ trình riêng
                             </p>
                           </div>
                           <div className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-2.5 text-xs text-[var(--text)]">
@@ -1067,7 +1067,7 @@ export function LoginScreen() {
                               className="font-mono text-[10px] font-semibold uppercase"
                               style={{ color: "var(--status-ok)" }}
                             >
-                              Hoàn tất (5)
+                              Hoàn tất
                             </div>
                             <p className="mt-1 font-medium">
                               Đồng bộ hạn chót Kanban sang Lịch

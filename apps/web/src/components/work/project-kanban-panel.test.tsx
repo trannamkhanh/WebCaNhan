@@ -201,7 +201,7 @@ describe("ProjectKanbanPanel", () => {
     );
 
     const seedBtn = screen.getByRole("button", {
-      name: /Nạp 7 mốc đồ án CNTT/i,
+      name: /Nạp 7 mốc đồ án gợi ý/i,
     });
 
     await act(async () => {

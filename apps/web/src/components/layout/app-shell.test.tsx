@@ -260,7 +260,7 @@ describe("AppShell mobile navigation and More sheet", () => {
 
   it("marks Thêm tab as active when activeView is a secondary utility view", () => {
     const secondaryViews: Array<{ id: NavViewId; label: string }> = [
-      { id: "work-projects", label: "Dự án" },
+      { id: "work-projects", label: "Đồ án cá nhân" },
       { id: "toeic-listening", label: "Luyện nghe" },
       { id: "work-weather", label: "Thời tiết" },
       { id: "work-webcam", label: "Webcam" },
@@ -442,22 +442,24 @@ describe("AppShell mobile navigation and More sheet", () => {
       .getAllByRole("button")
       .map((btn) => btn.textContent ?? "");
     const notesIdx = desktopButtons.findIndex((t) => t.includes("Ghi chú & Lịch"));
-    const projectsIdx = desktopButtons.findIndex((t) => t.includes("Dự án"));
+    const projectsIdx = desktopButtons.findIndex((t) =>
+      t.includes("Đồ án cá nhân")
+    );
     expect(notesIdx).toBeGreaterThanOrEqual(0);
     expect(projectsIdx).toBe(notesIdx + 1);
 
     const desktopProjectBtn = within(desktopNav).getByRole("button", {
-      name: /Dự án/i,
+      name: /Đồ án cá nhân/i,
     });
     expect(desktopProjectBtn.textContent).toContain("4");
 
-    // Mobile "Thêm" sheet renders Dự án FIRST under Tiện ích khác with live badge 4
+    // Mobile "Thêm" sheet renders Đồ án cá nhân FIRST under Tiện ích khác with live badge 4
     fireEvent.click(within(mobileNav).getByRole("button", { name: /Thêm/i }));
     const sheet = screen.getByRole("dialog", { name: "Tiện ích và tài khoản" });
     const secondaryHeading = within(sheet).getByText("Tiện ích khác");
     const secondaryContainer = secondaryHeading.parentElement!;
     const secondaryButtons = within(secondaryContainer).getAllByRole("button");
-    expect(secondaryButtons[0].textContent).toContain("Dự án");
+    expect(secondaryButtons[0].textContent).toContain("Đồ án cá nhân");
     expect(secondaryButtons[0].textContent).toContain("4");
 
     fireEvent.click(secondaryButtons[0]);

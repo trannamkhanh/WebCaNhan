@@ -85,7 +85,7 @@ export const HK2_MILESTONE_TEMPLATE: readonly ProjectMilestoneTemplate[] = [
   {
     title: "Chốt đề tài & phạm vi đồ án",
     description:
-      "Xác định bài toán cốt lõi, đối tượng người dùng, mục tiêu đầu ra và phạm vi tính năng HK2.",
+      "Xác định bài toán cốt lõi, đối tượng người dùng, mục tiêu đầu ra và phạm vi tính năng.",
     stage: "Đề tài",
     column: "idea",
     priority: "high",
@@ -321,10 +321,10 @@ export function createDemoProjectsSeed(referenceDate: Date = new Date()): {
   const projects: ProjectDoc[] = [
     {
       id: projectId,
-      name: "Đồ án HK2 — Nền tảng học tập cá nhân",
+      name: "Đồ án cá nhân — Không gian học tập",
       description:
-        "Không gian làm việc hợp nhất cho ghi chú, quản lý tiến độ đồ án chuyên ngành và luyện thi TOEIC theo lộ trình cá nhân.",
-      courseCode: "HK2 · Đồ án chuyên ngành",
+        "Không gian làm việc hợp nhất cho ghi chú, quản lý tiến độ đồ án cá nhân và luyện thi TOEIC theo lộ trình riêng.",
+      courseCode: "Đồ án cá nhân",
       githubRepo: "trannamkhanh/WebCaNhan",
       targetDate: refMs + 60 * DAY_MS,
       createdAt: Math.max(0, refMs - 14 * DAY_MS),
@@ -336,7 +336,7 @@ export function createDemoProjectsSeed(referenceDate: Date = new Date()): {
     {
       id: "demo-task-1",
       projectId,
-      title: "Chốt đề tài & phạm vi đồ án HK2",
+      title: "Chốt đề tài & phạm vi đồ án",
       description:
         "Thống nhất mục tiêu sản phẩm, luồng sử dụng chính trên di động và danh mục tính năng bàn giao.",
       column: "done",

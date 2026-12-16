@@ -20,7 +20,9 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   ListChecks,
+  Loader2,
   MessageSquareText,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Timer,
@@ -44,6 +46,7 @@ import {
   countOpenProjectTasks,
   createDemoProjectsSeed,
 } from "@/lib/projects/helpers";
+import { saveProjectDoc } from "@/lib/projects/sync";
 import {
   computeDiagnosticSkillPercentages,
   computeProjectCountdown,
@@ -572,7 +575,7 @@ function createDemoChecklistNote(nowMs: number): NoteDoc {
     id: "demo-note-work",
     title: "Lịch làm việc hôm nay",
     content: [
-      "- [ ] Chốt đề cương chi tiết HK2",
+      "- [ ] Chốt đề cương chi tiết đồ án",
       "- [ ] Ôn 15 từ TOEIC mốc 750",
       "- [x] Hoàn thiện nhánh tính năng mới",
     ].join("\n"),
@@ -671,7 +674,7 @@ function createDemoPomodoroSeed(now: Date): PomodoroSessionDoc[] {
     {
       id: "demo-pomo-1",
       category: "work",
-      label: "Đồ án HK2",
+      label: "Đồ án cá nhân",
       durationMinutes: 25,
       completedAt: baseMs - 5_400_000,
       dayKey,
@@ -702,6 +705,56 @@ function formatCountdownBadge(daysLeft: number | null): string {
   if (daysLeft > 0) return `Còn ${daysLeft} ngày`;
   if (daysLeft === 0) return "Hôm nay";
   return `Quá hạn ${Math.abs(daysLeft)} ngày`;
+}
+
+function makeDashboardProjectId(): string {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID().replace(/-/g, "").slice(0, 10)
+      : Math.random().toString(36).slice(2, 12);
+  return `proj-${Date.now()}-${rand}`;
+}
+
+function toProjectDateInputValue(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+    return "";
+  }
+  const d = new Date(ms);
+  const yyyy = String(d.getFullYear()).padStart(4, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}`;
+}
+
+function parseProjectDateInputValue(
+  raw: string
+): { ok: true; ms: number | null } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: true, ms: null };
+  }
+  const match = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(trimmed);
+  if (!match) {
+    return { ok: false, error: "Ngày hạn hoàn thành không hợp lệ." };
+  }
+  const year = Number.parseInt(match[1], 10);
+  const month = Number.parseInt(match[2], 10);
+  const day = Number.parseInt(match[3], 10);
+  const probe = new Date(year, month - 1, day, 0, 0, 0, 0);
+  if (
+    year < 1970 ||
+    year > 2100 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    probe.getFullYear() !== year ||
+    probe.getMonth() !== month - 1 ||
+    probe.getDate() !== day
+  ) {
+    return { ok: false, error: "Ngày hạn hoàn thành không hợp lệ." };
+  }
+  return { ok: true, ms: probe.getTime() };
 }
 
 /**
@@ -792,6 +845,17 @@ export function TodayDashboardView({
   // Flashcard state inside TOEIC Vocab tile
   const [vocabCardIndex, setVocabCardIndex] = useState(0);
   const [vocabFlipped, setVocabFlipped] = useState(false);
+
+  // Inline quick editor for "Đồ án cá nhân" tile
+  const [demoProjectOverride, setDemoProjectOverride] = useState<{
+    name: string;
+    targetDate: number | null;
+  } | null>(null);
+  const [editingProjectMeta, setEditingProjectMeta] = useState(false);
+  const [projectNameDraft, setProjectNameDraft] = useState("");
+  const [projectDateDraft, setProjectDateDraft] = useState("");
+  const [projectMetaError, setProjectMetaError] = useState<string | null>(null);
+  const [savingProjectMeta, setSavingProjectMeta] = useState(false);
 
   const mountedRef = useRef(true);
   const savingChecklistRef = useRef(false);
@@ -1153,11 +1217,30 @@ export function TodayDashboardView({
   }, [demoNote, isLiveMode, liveNotes, optimisticNote]);
 
   const activeEvents = isLiveMode ? liveEvents : demoSeed.events;
-  const activeProjects = isLiveMode
-    ? liveProjects.uid === liveUid
-      ? liveProjects.items
-      : []
-    : demoSeed.projectsData.projects;
+  const activeProjects = useMemo(() => {
+    if (isLiveMode) {
+      return liveProjects.uid === liveUid ? liveProjects.items : [];
+    }
+    const baseProjects = demoSeed.projectsData.projects;
+    if (!demoProjectOverride || baseProjects.length === 0) {
+      return baseProjects;
+    }
+    return [
+      {
+        ...baseProjects[0],
+        name: demoProjectOverride.name,
+        targetDate: demoProjectOverride.targetDate,
+      },
+      ...baseProjects.slice(1),
+    ];
+  }, [
+    demoProjectOverride,
+    demoSeed.projectsData.projects,
+    isLiveMode,
+    liveProjects.items,
+    liveProjects.uid,
+    liveUid,
+  ]);
   const activeTasks = isLiveMode ? liveTasks : demoSeed.projectsData.tasks;
   const activeProject = activeProjects[0] ?? null;
 
@@ -1545,6 +1628,110 @@ export function TodayDashboardView({
     onNavigate("work-projects");
   }, [activeProject?.id, onNavigate, onOpenProjectSubTab]);
 
+  const handleOpenProjectMetaEditor = useCallback(() => {
+    setProjectNameDraft(activeProject?.name ?? "");
+    setProjectDateDraft(toProjectDateInputValue(activeProject?.targetDate));
+    setProjectMetaError(null);
+    setEditingProjectMeta(true);
+  }, [activeProject?.name, activeProject?.targetDate]);
+
+  const handleCancelProjectMetaEditor = useCallback(() => {
+    if (savingProjectMeta) return;
+    setEditingProjectMeta(false);
+    setProjectMetaError(null);
+  }, [savingProjectMeta]);
+
+  const handleSaveProjectMeta = useCallback(
+    async (event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      if (savingProjectMeta) return;
+      setProjectMetaError(null);
+
+      const trimmedName = projectNameDraft.trim();
+      if (!trimmedName) {
+        setProjectMetaError("Vui lòng nhập tên đồ án.");
+        return;
+      }
+      if (trimmedName.length > 120) {
+        setProjectMetaError("Tên đồ án tối đa 120 ký tự.");
+        return;
+      }
+
+      const parsedDate = parseProjectDateInputValue(projectDateDraft);
+      if (!parsedDate.ok) {
+        setProjectMetaError(parsedDate.error);
+        return;
+      }
+
+      if (!isLiveMode || !liveUid) {
+        setDemoProjectOverride({
+          name: trimmedName,
+          targetDate: parsedDate.ms,
+        });
+        setEditingProjectMeta(false);
+        return;
+      }
+
+      setSavingProjectMeta(true);
+      const now = Date.now();
+      const candidate: ProjectDoc = activeProject
+        ? {
+            ...activeProject,
+            name: trimmedName,
+            targetDate: parsedDate.ms,
+            updatedAt: now,
+          }
+        : {
+            id: makeDashboardProjectId(),
+            name: trimmedName,
+            description: "",
+            courseCode: null,
+            githubRepo: null,
+            targetDate: parsedDate.ms,
+            createdAt: now,
+            updatedAt: now,
+          };
+
+      try {
+        const saved = await saveProjectDoc(liveUid, candidate);
+        if (mountedRef.current) {
+          setLiveProjects((prev) => {
+            const currentItems = prev.uid === liveUid ? prev.items : [];
+            const exists = currentItems.some((item) => item.id === saved.id);
+            const nextItems = exists
+              ? currentItems.map((item) =>
+                  item.id === saved.id ? saved : item
+                )
+              : [saved, ...currentItems];
+            return { uid: liveUid, items: nextItems };
+          });
+          setEditingProjectMeta(false);
+        }
+      } catch (err) {
+        if (mountedRef.current) {
+          setProjectMetaError(
+            getFriendlyError(
+              err,
+              "Không thể lưu thông tin đồ án lúc này. Vui lòng thử lại."
+            )
+          );
+        }
+      } finally {
+        if (mountedRef.current) {
+          setSavingProjectMeta(false);
+        }
+      }
+    },
+    [
+      activeProject,
+      isLiveMode,
+      liveUid,
+      projectDateDraft,
+      projectNameDraft,
+      savingProjectMeta,
+    ]
+  );
+
   const handleOpenGitHub = useCallback(() => {
     if (onOpenProjectSubTab) {
       onOpenProjectSubTab("github", activeProject?.id ?? null);
@@ -1714,9 +1901,9 @@ export function TodayDashboardView({
           </div>
         </section>
 
-        {/* 2. Đếm ngược Dự án (Crimson) */}
+        {/* 2. Đồ án cá nhân (Crimson) */}
         <section
-          aria-label="Đếm ngược Dự án"
+          aria-label="Đồ án cá nhân"
           className="bento-tile bento-crimson flex flex-col justify-between p-5 xl:col-span-4"
         >
           <div className="space-y-3.5">
@@ -1724,10 +1911,10 @@ export function TodayDashboardView({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] bento-muted">
                   <FolderKanban className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} />
-                  <span>Đếm ngược Dự án</span>
+                  <span>Đồ án cá nhân</span>
                 </div>
                 <h2 className="mt-1 truncate text-sm font-semibold">
-                  {activeProject?.name ?? "Chưa có dự án"}
+                  {activeProject?.name ?? "Chưa đặt tên đồ án"}
                 </h2>
               </div>
 
@@ -1743,77 +1930,202 @@ export function TodayDashboardView({
               </div>
             </div>
 
-            {/* 28-day Monday-first dot matrix */}
-            <div className="space-y-1.5">
-              <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-medium bento-muted">
-                {WEEKDAY_HEADER_LABELS.map((dayLabel) => (
-                  <span key={dayLabel}>{dayLabel}</span>
-                ))}
-              </div>
-              <div
-                data-testid="today-project-dots"
-                className="grid grid-cols-7 gap-1.5 justify-items-center"
+            {editingProjectMeta ? (
+              <form
+                onSubmit={(e) => void handleSaveProjectMeta(e)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    handleCancelProjectMetaEditor();
+                  }
+                }}
+                className="space-y-2.5 rounded-2xl border p-3"
+                style={{
+                  borderColor: "var(--w-crimson-line)",
+                  backgroundColor: "rgba(0, 0, 0, 0.14)",
+                }}
               >
-                {countdown.dots.map((dot) => (
-                  <span
-                    key={dot.dateKey}
-                    title={dot.dateKey}
-                    aria-label={dot.dateKey}
-                    className={`h-2.5 w-2.5 rounded-full ${
-                      dot.isToday ? "ring-2 ring-white/85" : ""
-                    }`}
-                    style={{
-                      backgroundColor: dot.isTarget
-                        ? "#ffffff"
-                        : dot.isPast
-                          ? "var(--w-crimson-dot)"
-                          : "var(--w-crimson-dot-on)",
-                      opacity: dot.isPast && !dot.isToday && !dot.isTarget ? 0.55 : 1,
-                    }}
+                <div>
+                  <label
+                    htmlFor="today-project-name-input"
+                    className="mb-1 block text-[11px] font-medium bento-muted"
+                  >
+                    Tên đồ án *
+                  </label>
+                  <input
+                    id="today-project-name-input"
+                    type="text"
+                    maxLength={120}
+                    disabled={savingProjectMeta}
+                    value={projectNameDraft}
+                    onChange={(e) => setProjectNameDraft(e.target.value)}
+                    placeholder="Nhập tên đồ án của bạn..."
+                    className="ui-input h-9 px-2.5 text-xs"
                   />
-                ))}
-              </div>
-            </div>
+                </div>
 
-            {/* Top 3 open Kanban tasks */}
-            <div className="space-y-1.5 pt-1">
-              {topOpenTasks.length === 0 ? (
-                <p className="text-xs bento-muted">
-                  Chưa có đầu việc mở nào trong dự án này.
-                </p>
-              ) : (
-                topOpenTasks.map((task) => (
-                  <div
-                    key={task.id}
-                    className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+                <div>
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="today-project-date-input"
+                      className="text-[11px] font-medium bento-muted"
+                    >
+                      Hạn hoàn thành (tùy chọn)
+                    </label>
+                    {projectDateDraft.trim().length > 0 && (
+                      <button
+                        type="button"
+                        disabled={savingProjectMeta}
+                        onClick={() => setProjectDateDraft("")}
+                        className="text-[11px] font-medium underline underline-offset-2 opacity-85 hover:opacity-100"
+                      >
+                        Bỏ hạn
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id="today-project-date-input"
+                    type="date"
+                    disabled={savingProjectMeta}
+                    value={projectDateDraft}
+                    onChange={(e) => setProjectDateDraft(e.target.value)}
+                    className="ui-input h-9 px-2.5 text-xs"
+                  />
+                </div>
+
+                {projectMetaError && (
+                  <p
+                    role="alert"
+                    className="rounded-lg border px-2.5 py-1.5 text-[11px] font-medium"
+                    style={{
+                      backgroundColor: "var(--status-err-bg)",
+                      borderColor: "var(--status-err-border)",
+                      color: "var(--status-err)",
+                    }}
+                  >
+                    {projectMetaError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-end gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={savingProjectMeta}
+                    onClick={handleCancelProjectMetaEditor}
+                    className="inline-flex h-8 cursor-pointer items-center justify-center rounded-xl border px-3 text-xs font-medium transition-opacity hover:opacity-85 disabled:opacity-50"
                     style={{ borderColor: "var(--w-crimson-line)" }}
                   >
-                    <span className="truncate font-medium">{task.title}</span>
-                    <span className="shrink-0 text-[10px] bento-muted">
-                      {COLUMN_LABEL_MAP[task.column]}
-                    </span>
+                    Hủy
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingProjectMeta}
+                    className="inline-flex h-8 cursor-pointer items-center justify-center gap-1.5 rounded-xl bg-[var(--w-crimson-ink)] px-3 text-xs font-semibold text-[var(--w-crimson-bg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    {savingProjectMeta && (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={1.8} />
+                    )}
+                    <span>Lưu</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                {/* 28-day Monday-first dot matrix */}
+                <div className="space-y-1.5">
+                  <div className="grid grid-cols-7 gap-1.5 text-center text-[10px] font-medium bento-muted">
+                    {WEEKDAY_HEADER_LABELS.map((dayLabel) => (
+                      <span key={dayLabel}>{dayLabel}</span>
+                    ))}
                   </div>
-                ))
-              )}
-            </div>
+                  <div
+                    data-testid="today-project-dots"
+                    className="grid grid-cols-7 gap-1.5 justify-items-center"
+                  >
+                    {countdown.dots.map((dot) => (
+                      <span
+                        key={dot.dateKey}
+                        title={dot.dateKey}
+                        aria-label={dot.dateKey}
+                        className={`h-2.5 w-2.5 rounded-full ${
+                          dot.isToday ? "ring-2 ring-white/85" : ""
+                        }`}
+                        style={{
+                          backgroundColor: dot.isTarget
+                            ? "#ffffff"
+                            : dot.isPast
+                              ? "var(--w-crimson-dot)"
+                              : "var(--w-crimson-dot-on)",
+                          opacity:
+                            dot.isPast && !dot.isToday && !dot.isTarget
+                              ? 0.55
+                              : 1,
+                        }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                {/* Top 3 open Kanban tasks */}
+                <div className="space-y-1.5 pt-1">
+                  {!activeProject ? (
+                    <p className="text-xs leading-relaxed bento-muted">
+                      Tự đặt tên đồ án và hạn hoàn thành (nếu cần) để theo dõi
+                      tiến độ theo lộ trình riêng của bạn.
+                    </p>
+                  ) : topOpenTasks.length === 0 ? (
+                    <p className="text-xs bento-muted">
+                      Chưa có đầu việc mở nào trong đồ án này.
+                    </p>
+                  ) : (
+                    topOpenTasks.map((task) => (
+                      <div
+                        key={task.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border px-2.5 py-1.5 text-xs"
+                        style={{ borderColor: "var(--w-crimson-line)" }}
+                      >
+                        <span className="truncate font-medium">
+                          {task.title}
+                        </span>
+                        <span className="shrink-0 text-[10px] bento-muted">
+                          {COLUMN_LABEL_MAP[task.column]}
+                        </span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <div
-            className="mt-4 flex items-center justify-between gap-2 border-t pt-3"
+            className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t pt-3"
             style={{ borderColor: "var(--w-crimson-line)" }}
           >
             <span className="tabular-nums text-xs bento-muted">
               {openTaskCount} việc đang mở
             </span>
-            <button
-              type="button"
-              onClick={handleOpenKanban}
-              className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
-              style={{ borderColor: "var(--w-crimson-line)" }}
-            >
-              <span>Xem Kanban</span>
-              <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.7} />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {!editingProjectMeta && (
+                <button
+                  type="button"
+                  onClick={handleOpenProjectMetaEditor}
+                  className="inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
+                  style={{ borderColor: "var(--w-crimson-line)" }}
+                >
+                  <Pencil className="h-3 w-3" strokeWidth={1.8} />
+                  <span>{activeProject ? "Tùy chỉnh" : "Đặt tên & hạn"}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleOpenKanban}
+                className="inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-medium transition-opacity hover:opacity-85"
+                style={{ borderColor: "var(--w-crimson-line)" }}
+              >
+                <span>Xem Kanban</span>
+                <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.7} />
+              </button>
+            </div>
           </div>
         </section>
 
