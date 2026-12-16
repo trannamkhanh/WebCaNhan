@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import type { NavViewId } from "@/types/domain";
 import { ParticleCanvas } from "../ui/particle-canvas";
+import { ThemePresetButton } from "./theme-preset-button";
 import { useTheme } from "./theme-provider";
 
 export interface AppShellProps {
@@ -485,6 +486,7 @@ export function AppShell({
                   </button>
                 )}
                 {headerActions}
+                <ThemePresetButton />
                 <button
                   type="button"
                   onClick={toggleTheme}

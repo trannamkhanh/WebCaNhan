@@ -25,6 +25,7 @@ import {
   Video,
   Wrench,
 } from "lucide-react";
+import { ThemePresetButton } from "@/components/layout/theme-preset-button";
 import { useTheme } from "@/components/layout/theme-provider";
 import { ParticleCanvas } from "@/components/ui/particle-canvas";
 import { buildAndroidExternalBrowserUrl } from "@/lib/auth/browser-env";
@@ -314,7 +315,8 @@ export function LoginScreen() {
       <div className="relative flex min-h-[100dvh] flex-col items-center justify-center bg-[var(--bg)] px-4 pt-[max(2.5rem,env(safe-area-inset-top))] pb-[max(2.5rem,env(safe-area-inset-bottom))] text-[var(--text)]">
         <ParticleCanvas intensity="full" />
 
-        <div className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-20 sm:right-6 sm:top-6">
+        <div className="fixed right-4 top-[max(1rem,env(safe-area-inset-top))] z-20 flex items-center gap-2 sm:right-6 sm:top-6">
+          <ThemePresetButton compact rounded="full" />
           <button
             type="button"
             onClick={toggleTheme}
@@ -501,6 +503,7 @@ export function LoginScreen() {
           </nav>
 
           <div className="flex items-center gap-2">
+            <ThemePresetButton compact rounded="full" />
             <button
               type="button"
               onClick={toggleTheme}

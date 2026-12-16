@@ -1,7 +1,11 @@
 "use client";
 
 import React, { useEffect, useRef } from "react";
-import { useTheme } from "../layout/theme-provider";
+import {
+  useTheme,
+  type ThemeMotionLevel,
+  type ThemePresetId,
+} from "../layout/theme-provider";
 
 export interface ParticleState {
   x: number;
@@ -46,6 +50,9 @@ export const DARK_PARTICLE_PALETTE = [
   "#38bdf8",
   "#a1a1aa",
 ] as const;
+
+const PAPER_LIGHT_PALETTE = ["#a86c1f", "#1c4229", "#9c442d", "#827565"] as const;
+const PAPER_DARK_PALETTE = ["#e3b978", "#8ed1a4", "#df8a6f", "#b5a999"] as const;
 
 const REPEL_RADIUS = 155;
 const REPEL_STRENGTH = 4.6;
@@ -199,14 +206,19 @@ export function ParticleCanvas({
   intensity?: "full" | "subtle";
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const { theme } = useTheme();
+  const { theme, preset, motion } = useTheme();
   const themeRef = useRef(theme);
+  const presetRef = useRef<ThemePresetId>(preset);
+  const motionRef = useRef<ThemeMotionLevel>(motion);
   const drawFrameRef = useRef<(() => void) | null>(null);
+  const syncAnimationRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     themeRef.current = theme;
-    drawFrameRef.current?.();
-  }, [theme]);
+    presetRef.current = preset;
+    motionRef.current = motion;
+    syncAnimationRef.current?.();
+  }, [theme, preset, motion]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -225,6 +237,7 @@ export function ParticleCanvas({
     let height = window.innerHeight;
     let dpr = Math.min(window.devicePixelRatio || 1, 2);
     let isTouchCompact = computeTouchCompact(width);
+    let phaseTick = 0;
 
     const resize = () => {
       width = window.innerWidth;
@@ -248,12 +261,10 @@ export function ParticleCanvas({
       active: false,
     };
 
-    const drawFrame = () => {
-      ctx.clearRect(0, 0, width, height);
-      const isDark = themeRef.current === "dark";
+    const drawBento = (isDark: boolean, motionAlphaMult: number) => {
       const palette = isDark ? DARK_PARTICLE_PALETTE : LIGHT_PARTICLE_PALETTE;
       const globalAlphaMult =
-        intensity === "full" ? 0.92 : isDark ? 0.56 : 0.66;
+        (intensity === "full" ? 0.92 : isDark ? 0.56 : 0.66) * motionAlphaMult;
       const supportsRoundRect =
         typeof ctx.save === "function" &&
         typeof ctx.translate === "function" &&
@@ -275,7 +286,8 @@ export function ParticleCanvas({
           const dy = p.y - cursor.y;
           const dist = Math.hypot(dx, dy);
           if (dist < REPEL_RADIUS) {
-            boost = (1 - dist / REPEL_RADIUS) * (intensity === "full" ? 0.42 : 0.36);
+            boost =
+              (1 - dist / REPEL_RADIUS) * (intensity === "full" ? 0.42 : 0.36);
           }
         }
 
@@ -284,10 +296,9 @@ export function ParticleCanvas({
         const thick = p.thickness ?? (intensity === "full" ? 2.1 : 1.75);
         const alpha = Math.min(
           1,
-          (p.opacity ?? 0.65) * globalAlphaMult + boost
+          (p.opacity ?? 0.65) * globalAlphaMult + boost * motionAlphaMult
         );
-        const color =
-          palette[(p.colorIdx ?? i) % palette.length];
+        const color = palette[(p.colorIdx ?? i) % palette.length];
 
         if (supportsRoundRect) {
           ctx.save();
@@ -312,6 +323,198 @@ export function ParticleCanvas({
           ctx.stroke();
         }
       }
+    };
+
+    const drawNordic = (isDark: boolean, motionAlphaMult: number) => {
+      if (typeof ctx.arc !== "function" || typeof ctx.fill !== "function") {
+        drawBento(isDark, motionAlphaMult);
+        return;
+      }
+      const nodeColor = isDark ? "#7dd3fc" : "#1e3a68";
+      const lineColor = isDark ? "#94a3f8" : "#4f46e5";
+      const maxNodes = Math.min(particles.length, isTouchCompact ? 18 : 54);
+      const baseMult = (intensity === "full" ? 0.88 : 0.65) * motionAlphaMult;
+
+      for (let i = 0; i < maxNodes; i += 1) {
+        const p = particles[i];
+        const pulse = 0.38 + 0.34 * Math.sin(phaseTick * 1.4 + p.driftAngle);
+        const radius = 1.4 + ((p.colorIdx ?? i) % 3) * 0.55;
+        ctx.fillStyle = nodeColor;
+        ctx.globalAlpha = Math.min(1, pulse * baseMult);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
+        ctx.fill();
+
+        if (
+          cursor.active &&
+          typeof ctx.moveTo === "function" &&
+          typeof ctx.lineTo === "function" &&
+          typeof ctx.stroke === "function"
+        ) {
+          const dist = Math.hypot(p.x - cursor.x, p.y - cursor.y);
+          if (dist < 165) {
+            ctx.strokeStyle = lineColor;
+            ctx.lineWidth = 1;
+            ctx.globalAlpha = (1 - dist / 165) * 0.45 * baseMult;
+            ctx.beginPath();
+            ctx.moveTo(p.x, p.y);
+            ctx.lineTo(cursor.x, cursor.y);
+            ctx.stroke();
+          }
+        }
+      }
+
+      if (
+        typeof ctx.moveTo === "function" &&
+        typeof ctx.lineTo === "function" &&
+        typeof ctx.stroke === "function"
+      ) {
+        ctx.strokeStyle = nodeColor;
+        ctx.lineWidth = 0.8;
+        for (let i = 0; i < maxNodes; i += 1) {
+          const a = particles[i];
+          for (let j = i + 1; j < maxNodes; j += 1) {
+            const b = particles[j];
+            const dist = Math.hypot(a.x - b.x, a.y - b.y);
+            if (dist < 105) {
+              ctx.globalAlpha = (1 - dist / 105) * 0.16 * baseMult;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+            }
+          }
+        }
+      }
+    };
+
+    const drawPaper = (isDark: boolean, motionAlphaMult: number) => {
+      if (
+        typeof ctx.save !== "function" ||
+        typeof ctx.moveTo !== "function" ||
+        typeof ctx.lineTo !== "function" ||
+        typeof ctx.closePath !== "function" ||
+        typeof ctx.fill !== "function"
+      ) {
+        drawBento(isDark, motionAlphaMult);
+        return;
+      }
+      const pal = isDark ? PAPER_DARK_PALETTE : PAPER_LIGHT_PALETTE;
+      const maxLeaves = Math.min(particles.length, isTouchCompact ? 16 : 44);
+      const baseMult = (intensity === "full" ? 0.56 : 0.4) * motionAlphaMult;
+
+      for (let i = 0; i < maxLeaves; i += 1) {
+        const p = particles[i];
+        const size = 4 + ((p.length ?? 5) * 0.55);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.angle);
+        ctx.globalAlpha = Math.min(1, (p.opacity ?? 0.65) * baseMult);
+        ctx.fillStyle = pal[(p.colorIdx ?? i) % pal.length];
+        ctx.beginPath();
+        ctx.moveTo(0, -size);
+        ctx.lineTo(size * 0.52, 0);
+        ctx.lineTo(0, size);
+        ctx.lineTo(-size * 0.52, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    };
+
+    const drawMatrix = (isDark: boolean, motionAlphaMult: number) => {
+      if (typeof ctx.arc !== "function" || typeof ctx.fill !== "function") {
+        drawBento(isDark, motionAlphaMult);
+        return;
+      }
+      const gap = isTouchCompact ? 38 : 30;
+      const baseColor = isDark ? "#52525b" : "#a1a1aa";
+      const signalColor = isDark ? "#f97316" : "#ea580c";
+      const baseMult = (intensity === "full" ? 0.9 : 0.68) * motionAlphaMult;
+
+      for (let x = gap / 2; x < width; x += gap) {
+        for (let y = gap / 2; y < height; y += gap) {
+          let r = 1.05;
+          let color = baseColor;
+          let alpha = 0.24;
+
+          const wave = Math.sin(phaseTick * 1.05 + x * 0.014 + y * 0.014);
+          if (wave > 0.86) {
+            r = 1.45;
+            alpha = 0.48;
+          }
+
+          if (cursor.active) {
+            const dist = Math.hypot(x - cursor.x, y - cursor.y);
+            if (dist < 145) {
+              const k = 1 - dist / 145;
+              r = 1.15 + k * 2.3;
+              color = signalColor;
+              alpha = 0.34 + k * 0.62;
+            }
+          }
+
+          ctx.fillStyle = color;
+          ctx.globalAlpha = Math.min(1, alpha * baseMult);
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    };
+
+    const drawRain = (isDark: boolean, motionAlphaMult: number) => {
+      if (
+        typeof ctx.moveTo !== "function" ||
+        typeof ctx.lineTo !== "function" ||
+        typeof ctx.stroke !== "function"
+      ) {
+        drawBento(isDark, motionAlphaMult);
+        return;
+      }
+      const dropColor = isDark ? "#67d4e0" : "#0e7490";
+      const tilt = cursor.active
+        ? Math.max(-3.5, Math.min(1.8, -1.35 + cursor.vx * 0.05))
+        : -1.35;
+      const baseMult = (intensity === "full" ? 0.48 : 0.32) * motionAlphaMult;
+
+      ctx.strokeStyle = dropColor;
+      ctx.lineWidth = 1.1;
+      ctx.lineCap = "round";
+
+      for (let i = 0; i < particles.length; i += 1) {
+        const p = particles[i];
+        const len = 10 + (p.length ?? 6) * 1.4;
+        ctx.globalAlpha = Math.min(1, (p.opacity ?? 0.6) * baseMult);
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x + tilt * 2.1, p.y + len);
+        ctx.stroke();
+      }
+    };
+
+    const drawFrame = () => {
+      ctx.clearRect(0, 0, width, height);
+      if (motionRef.current === "off") {
+        ctx.globalAlpha = 1;
+        return;
+      }
+
+      const isDark = themeRef.current === "dark";
+      const currentPreset = presetRef.current;
+      const motionAlphaMult = motionRef.current === "subtle" ? 0.55 : 1;
+
+      if (currentPreset === "nordic") {
+        drawNordic(isDark, motionAlphaMult);
+      } else if (currentPreset === "paper") {
+        drawPaper(isDark, motionAlphaMult);
+      } else if (currentPreset === "matrix") {
+        drawMatrix(isDark, motionAlphaMult);
+      } else if (currentPreset === "rain") {
+        drawRain(isDark, motionAlphaMult);
+      } else {
+        drawBento(isDark, motionAlphaMult);
+      }
       ctx.globalAlpha = 1;
     };
 
@@ -321,26 +524,50 @@ export function ParticleCanvas({
     let rafRunning = false;
 
     const scheduleNextFrame = () => {
-      if (rafRunning) return;
+      if (rafRunning || motionRef.current === "off") return;
       rafRunning = true;
       rafId = window.requestAnimationFrame(tick);
     };
 
     const tick = () => {
       rafRunning = false;
-      if (isTouchCompact) return;
+      if (isTouchCompact || motionRef.current === "off") return;
+
       const bounds = { width, height };
+      const currentPreset = presetRef.current;
+      const speedMult = motionRef.current === "subtle" ? 0.6 : 1;
       let maxSpeed = 0;
 
-      for (let i = 0; i < particles.length; i += 1) {
-        const next = stepParticle(particles[i], cursor, bounds, {
-          allowDrift: !reducedMotion,
-        });
-        particles[i] = next;
-        if (reducedMotion) {
-          const speed = Math.abs(next.vx) + Math.abs(next.vy);
-          if (speed > maxSpeed) {
-            maxSpeed = speed;
+      if (!reducedMotion) {
+        phaseTick += 0.02 * speedMult;
+      }
+
+      if (currentPreset === "rain") {
+        if (!reducedMotion) {
+          const tilt = cursor.active
+            ? Math.max(-3.5, Math.min(1.8, -1.35 + cursor.vx * 0.05))
+            : -1.35;
+          for (let i = 0; i < particles.length; i += 1) {
+            const p = particles[i];
+            const fallSpeed = (2.1 + (p.driftSpeed ?? 0.2) * 8) * speedMult;
+            const nextX = wrapCoord(p.x + tilt * 0.35 * speedMult, width);
+            const nextY = p.y + fallSpeed > height + 20 ? -18 : p.y + fallSpeed;
+            particles[i] = { ...p, x: nextX, y: nextY, bx: nextX, by: nextY };
+          }
+        }
+      } else if (currentPreset === "matrix") {
+        // Grid positions are deterministic; phaseTick + cursor drive wave/highlight.
+      } else {
+        for (let i = 0; i < particles.length; i += 1) {
+          const next = stepParticle(particles[i], cursor, bounds, {
+            allowDrift: !reducedMotion,
+          });
+          particles[i] = next;
+          if (reducedMotion) {
+            const speed = Math.abs(next.vx) + Math.abs(next.vy);
+            if (speed > maxSpeed) {
+              maxSpeed = speed;
+            }
           }
         }
       }
@@ -355,8 +582,22 @@ export function ParticleCanvas({
       }
     };
 
+    const syncAnimation = () => {
+      if (motionRef.current === "off") {
+        window.cancelAnimationFrame(rafId);
+        rafRunning = false;
+        drawFrame();
+        return;
+      }
+      drawFrame();
+      if (!reducedMotion && !isTouchCompact) {
+        scheduleNextFrame();
+      }
+    };
+    syncAnimationRef.current = syncAnimation;
+
     const onPointerMove = (e: PointerEvent) => {
-      if (isTouchCompact) return;
+      if (isTouchCompact || motionRef.current === "off") return;
       if (typeof e.clientX !== "number" || typeof e.clientY !== "number") {
         scheduleNextFrame();
         return;
@@ -372,7 +613,7 @@ export function ParticleCanvas({
     };
 
     const onPointerLeave = () => {
-      if (isTouchCompact) return;
+      if (isTouchCompact || motionRef.current === "off") return;
       cursor.active = false;
       cursor.vx = 0;
       cursor.vy = 0;
@@ -384,7 +625,7 @@ export function ParticleCanvas({
       const prevTouchCompact = isTouchCompact;
       isTouchCompact = computeTouchCompact(width);
       particles = createParticles(width, height, intensity, isTouchCompact);
-      if (isTouchCompact) {
+      if (isTouchCompact || motionRef.current === "off") {
         window.cancelAnimationFrame(rafId);
         rafRunning = false;
         cursor.active = false;
@@ -403,7 +644,7 @@ export function ParticleCanvas({
       reducedMotion = e.matches;
       window.cancelAnimationFrame(rafId);
       rafRunning = false;
-      if (reducedMotion || isTouchCompact) {
+      if (reducedMotion || isTouchCompact || motionRef.current === "off") {
         drawFrame();
       } else {
         scheduleNextFrame();
@@ -416,7 +657,7 @@ export function ParticleCanvas({
     window.addEventListener("resize", onResize);
     motionQuery.addEventListener("change", onMotionChange);
 
-    if (reducedMotion || isTouchCompact) {
+    if (reducedMotion || isTouchCompact || motionRef.current === "off") {
       drawFrame();
     } else {
       scheduleNextFrame();
@@ -424,6 +665,7 @@ export function ParticleCanvas({
 
     return () => {
       drawFrameRef.current = null;
+      syncAnimationRef.current = null;
       window.cancelAnimationFrame(rafId);
       rafRunning = false;
       window.removeEventListener("pointermove", onPointerMove);

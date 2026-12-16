@@ -51,6 +51,7 @@ export default function RootLayout({
     <html
       lang="vi"
       data-theme="light"
+      data-preset="bento"
       suppressHydrationWarning
       className={`${beVietnam.variable} ${jetbrainsMono.variable}`}
     >

@@ -148,6 +148,7 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
     vi.restoreAllMocks();
     window.localStorage.clear();
     document.documentElement.removeAttribute("data-theme");
+    document.documentElement.removeAttribute("data-preset");
     if (originalMatchMediaDescriptor) {
       Object.defineProperty(window, "matchMedia", originalMatchMediaDescriptor);
     } else {
@@ -345,5 +346,160 @@ describe("ThemeProvider and ParticleCanvas integration", () => {
         value: origInnerWidth,
       });
     }
+  });
+
+  it("renders nordic, paper, matrix, and rain presets and clears canvas when motion is turned off", () => {
+    const arcMock = vi.fn();
+    const fillMock = vi.fn();
+    const strokeMock = vi.fn();
+    const clearRectMock = vi.fn();
+    const mockCtx = {
+      setTransform: vi.fn(),
+      clearRect: clearRectMock,
+      save: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      roundRect: vi.fn(),
+      arc: arcMock,
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      fill: fillMock,
+      stroke: strokeMock,
+      restore: vi.fn(),
+      globalAlpha: 1,
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      lineCap: "round",
+    };
+
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D
+    );
+
+    const rafSpy = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 77);
+    const cancelSpy = vi.spyOn(window, "cancelAnimationFrame");
+    const winAddSpy = vi.spyOn(window, "addEventListener");
+
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      configurable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === "(prefers-reduced-motion: reduce)",
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    function PresetHarness() {
+      const { setPreset, setMotion } = useTheme();
+      return React.createElement(
+        "div",
+        null,
+        React.createElement(ParticleCanvas, { intensity: "subtle" }),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => setPreset("nordic"),
+            "data-testid": "p-nordic",
+          },
+          "nordic"
+        ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => setPreset("paper"),
+            "data-testid": "p-paper",
+          },
+          "paper"
+        ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => setPreset("matrix"),
+            "data-testid": "p-matrix",
+          },
+          "matrix"
+        ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => setPreset("rain"),
+            "data-testid": "p-rain",
+          },
+          "rain"
+        ),
+        React.createElement(
+          "button",
+          {
+            type: "button",
+            onClick: () => setMotion("off"),
+            "data-testid": "m-off",
+          },
+          "off"
+        )
+      );
+    }
+
+    const { getByTestId } = render(
+      React.createElement(ThemeProvider, null, React.createElement(PresetHarness))
+    );
+
+    arcMock.mockClear();
+    act(() => {
+      fireEvent.click(getByTestId("p-nordic"));
+    });
+    expect(arcMock).toHaveBeenCalled();
+
+    fillMock.mockClear();
+    act(() => {
+      fireEvent.click(getByTestId("p-paper"));
+    });
+    expect(fillMock).toHaveBeenCalled();
+
+    arcMock.mockClear();
+    act(() => {
+      fireEvent.click(getByTestId("p-matrix"));
+    });
+    expect(arcMock).toHaveBeenCalled();
+
+    strokeMock.mockClear();
+    act(() => {
+      fireEvent.click(getByTestId("p-rain"));
+    });
+    expect(strokeMock).toHaveBeenCalled();
+
+    // Turning motion off clears the canvas and cancels RAF without drawing
+    clearRectMock.mockClear();
+    fillMock.mockClear();
+    strokeMock.mockClear();
+    rafSpy.mockClear();
+    act(() => {
+      fireEvent.click(getByTestId("m-off"));
+    });
+    expect(cancelSpy).toHaveBeenCalled();
+    expect(clearRectMock).toHaveBeenCalledTimes(1);
+    expect(fillMock).not.toHaveBeenCalled();
+    expect(strokeMock).not.toHaveBeenCalled();
+    expect(rafSpy).not.toHaveBeenCalled();
+
+    // Listeners were never duplicated across preset or motion transitions
+    const resizeAdds = winAddSpy.mock.calls.filter(
+      ([evt]) => evt === "resize"
+    ).length;
+    expect(resizeAdds).toBe(1);
   });
 });
