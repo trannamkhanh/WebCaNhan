@@ -805,7 +805,7 @@ export function LoginScreen() {
                 </div>
 
                 <div className="truncate rounded-full border border-[var(--border)] bg-[var(--bg)] px-3 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-                  nook-desk.vercel.app
+                  nookdesk.app
                 </div>
 
                 <span className="hidden text-[11px] font-medium text-[var(--text-subtle)] sm:inline">
