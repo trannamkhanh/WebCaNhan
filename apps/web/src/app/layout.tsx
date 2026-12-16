@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Be_Vietnam_Pro, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/auth/auth-provider";
 import { ThemeProvider } from "@/components/layout/theme-provider";
+import { PwaRegister } from "@/components/pwa/pwa-register";
 import "./globals.css";
 
 const beVietnam = Be_Vietnam_Pro({
@@ -57,6 +58,7 @@ export default function RootLayout({
     >
       <body>
         <ThemeProvider>
+          <PwaRegister />
           <AuthProvider>{children}</AuthProvider>
         </ThemeProvider>
       </body>

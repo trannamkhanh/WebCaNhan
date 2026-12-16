@@ -11,3 +11,17 @@ __pycache__/
 *.pyc
 *.tsbuildinfo
 next-env.d.ts
+android-signing/
+*.keystore
+*.jks
+*.apk
+*.aab
+android/app/
+android/build/
+android/.gradle/
+android/gradle/
+android/gradlew
+android/gradlew.bat
+android/build.gradle
+android/settings.gradle
+android/gradle.properties

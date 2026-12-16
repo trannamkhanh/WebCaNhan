@@ -18,6 +18,7 @@ import {
   LogOut,
   Moon,
   Search,
+  Smartphone,
   Sun,
   Users,
   X,
@@ -25,6 +26,7 @@ import {
 } from "lucide-react";
 import type { NavViewId } from "@/types/domain";
 import { ParticleCanvas } from "../ui/particle-canvas";
+import { InstallAppModal } from "../pwa/install-app-modal";
 import { ThemePresetButton } from "./theme-preset-button";
 import { useTheme } from "./theme-provider";
 
@@ -211,6 +213,7 @@ export function AppShell({
 }: AppShellProps) {
   const { theme, toggleTheme } = useTheme();
   const [moreSheetOpen, setMoreSheetOpen] = useState(false);
+  const [installModalOpen, setInstallModalOpen] = useState(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [installingApp, setInstallingApp] = useState(false);
@@ -412,6 +415,15 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setInstallModalOpen(true)}
+              aria-label="Cài ứng dụng nook."
+              title="Cài ứng dụng (PWA / Android APK)"
+              className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+            >
+              <Smartphone className="h-3.5 w-3.5" strokeWidth={1.7} />
+            </button>
             {isOwner && (
               <button
                 type="button"
@@ -718,6 +730,17 @@ export function AppShell({
                   </div>
 
                   <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreSheetOpen(false);
+                        setInstallModalOpen(true);
+                      }}
+                      className="ui-btn-outline min-h-11 w-full justify-start px-3 text-xs"
+                    >
+                      <Smartphone className="h-4 w-4" strokeWidth={1.7} />
+                      <span>Tải app Android / iOS</span>
+                    </button>
                     {isOwner && (
                       <button
                         type="button"
@@ -749,6 +772,16 @@ export function AppShell({
           </div>
         )}
       </div>
+
+      <InstallAppModal
+        open={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        canPromptNativeInstall={deferredInstallPrompt !== null}
+        installingApp={installingApp}
+        onTriggerNativeInstall={() => {
+          void handleInstallApp();
+        }}
+      />
     </div>
   );
 }

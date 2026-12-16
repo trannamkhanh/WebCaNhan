@@ -73,4 +73,27 @@ describe("PWA manifest", () => {
       expect(dims).toEqual({ width: item.width, height: item.height });
     }
   });
+
+  it("ships service worker, offline fallback page, and Digital Asset Links for Android TWA", () => {
+    const publicDir = path.resolve(__dirname, "../../public");
+    expect(fs.existsSync(path.join(publicDir, "sw.js"))).toBe(true);
+    expect(fs.existsSync(path.join(publicDir, "offline.html"))).toBe(true);
+
+    const assetLinksPath = path.join(publicDir, ".well-known/assetlinks.json");
+    expect(fs.existsSync(assetLinksPath)).toBe(true);
+    const parsed = JSON.parse(fs.readFileSync(assetLinksPath, "utf8")) as Array<{
+      relation: string[];
+      target: {
+        namespace: string;
+        package_name: string;
+        sha256_cert_fingerprints: string[];
+      };
+    }>;
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0].target.namespace).toBe("android_app");
+    expect(parsed[0].target.package_name).toBe("app.nookdesk.twa");
+    expect(parsed[0].target.sha256_cert_fingerprints[0]).toMatch(
+      /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/
+    );
+  });
 });

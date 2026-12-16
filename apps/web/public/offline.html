@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#18181b" />
+    <title>nook. — Đang ngoại tuyến</title>
+    <style>
+      :root {
+        --bg: #f3f2ee;
+        --surface: #ffffff;
+        --border: #e4e2da;
+        --text: #18181b;
+        --muted: #52525b;
+        --accent: #18181b;
+        --accent-fg: #fafafa;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0c0c0e;
+          --surface: #151518;
+          --border: #27272a;
+          --text: #f4f4f5;
+          --muted: #a1a1aa;
+          --accent: #fafafa;
+          --accent-fg: #111113;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100dvh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        background: var(--bg);
+        color: var(--text);
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      .card {
+        width: 100%;
+        max-width: 400px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 22px;
+        padding: 28px 24px;
+      }
+      .brand {
+        font-size: 22px;
+        font-weight: 800;
+        letter-spacing: -0.04em;
+        margin-bottom: 14px;
+      }
+      .brand span {
+        opacity: 0.45;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 8px;
+        letter-spacing: -0.01em;
+      }
+      p {
+        margin: 0 0 20px;
+        font-size: 13.5px;
+        line-height: 1.55;
+        color: var(--muted);
+      }
+      button {
+        width: 100%;
+        height: 42px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--accent);
+        color: var(--accent-fg);
+        font-size: 13.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">nook<span>.</span></div>
+      <h1>Chưa có kết nối mạng</h1>
+      <p>
+        Thiết bị hiện đang ngoại tuyến nên chưa thể tải dữ liệu mới nhất. Hãy kiểm tra Wi-Fi hoặc 4G/5G rồi thử tải lại.
+      </p>
+      <button type="button" onclick="window.location.reload()">Thử kết nối lại</button>
+    </main>
+  </body>
+</html>

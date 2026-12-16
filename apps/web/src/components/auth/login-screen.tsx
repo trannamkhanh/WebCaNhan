@@ -20,6 +20,7 @@ import {
   RotateCw,
   ShieldAlert,
   SlidersHorizontal,
+  Smartphone,
   Sun,
   Timer,
   Video,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 import { ThemePresetButton } from "@/components/layout/theme-preset-button";
 import { useTheme } from "@/components/layout/theme-provider";
+import { InstallAppModal } from "@/components/pwa/install-app-modal";
 import { ParticleCanvas } from "@/components/ui/particle-canvas";
 import { buildAndroidExternalBrowserUrl } from "@/lib/auth/browser-env";
 import { useAuth } from "./auth-provider";
@@ -214,6 +216,14 @@ export function LoginScreen() {
   >(null);
   const [emailModalOpen, setEmailModalOpen] = useState(false);
   const [emailModalMode, setEmailModalMode] = useState<EmailAuthMode>("signin");
+  const [installModalOpen, setInstallModalOpen] = useState(false);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<
+    (Event & {
+      prompt: () => Promise<void>;
+      userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+    }) | null
+  >(null);
+  const [installingApp, setInstallingApp] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [clipboardFallbackUrl, setClipboardFallbackUrl] = useState<
     string | null
@@ -227,6 +237,49 @@ export function LoginScreen() {
   );
   const [flashcardFlipped, setFlashcardFlipped] = useState(false);
   const [pomodoroActive, setPomodoroActive] = useState(false);
+
+  useEffect(() => {
+    const onBeforeInstallPrompt = (event: Event) => {
+      const promptEvt = event as Event & {
+        prompt?: () => Promise<void>;
+        userChoice?: Promise<{ outcome: "accepted" | "dismissed" }>;
+      };
+      if (typeof promptEvt.prompt === "function") {
+        event.preventDefault();
+        setDeferredInstallPrompt(
+          promptEvt as Event & {
+            prompt: () => Promise<void>;
+            userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
+          }
+        );
+      }
+    };
+    const onAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setInstallingApp(false);
+    };
+    window.addEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+    window.addEventListener("appinstalled", onAppInstalled);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", onBeforeInstallPrompt);
+      window.removeEventListener("appinstalled", onAppInstalled);
+    };
+  }, []);
+
+  const handleTriggerNativeInstall = async () => {
+    const promptEvt = deferredInstallPrompt;
+    if (!promptEvt || installingApp) return;
+    setInstallingApp(true);
+    try {
+      await promptEvt.prompt();
+      await promptEvt.userChoice;
+    } catch {
+      // Ignore prompt cancellation.
+    } finally {
+      setDeferredInstallPrompt(null);
+      setInstallingApp(false);
+    }
+  };
 
   useEffect(() => {
     return () => {
@@ -790,6 +843,15 @@ export function LoginScreen() {
                   </button>
                 </>
               )}
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                onClick={() => setInstallModalOpen(true)}
+                className="inline-flex items-center gap-1 font-medium text-[var(--text-muted)] underline-offset-4 transition-colors hover:text-[var(--text)] hover:underline"
+              >
+                <Smartphone className="h-3 w-3 shrink-0" strokeWidth={1.8} />
+                <span>Tải app (Android / iOS)</span>
+              </button>
             </div>
           </div>
 
@@ -1299,6 +1361,16 @@ export function LoginScreen() {
           onGoogleSignIn={handleGoogleSignIn}
         />
       )}
+
+      <InstallAppModal
+        open={installModalOpen}
+        onClose={() => setInstallModalOpen(false)}
+        canPromptNativeInstall={deferredInstallPrompt !== null}
+        installingApp={installingApp}
+        onTriggerNativeInstall={() => {
+          void handleTriggerNativeInstall();
+        }}
+      />
     </div>
   );
 }

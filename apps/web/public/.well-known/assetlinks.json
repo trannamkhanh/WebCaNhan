@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "app.nookdesk.twa",
+      "sha256_cert_fingerprints": [
+        "C8:1D:81:16:33:10:36:94:9B:AA:1B:B6:C6:6D:0C:63:6B:32:EC:41:8D:E6:A6:04:07:4C:05:62:E7:C7:A8:5D"
+      ]
+    }
+  }
+]

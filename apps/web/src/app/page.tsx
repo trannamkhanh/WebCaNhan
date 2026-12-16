@@ -207,6 +207,27 @@ export default function HomePage() {
   } = useAuth();
   const { theme, toggleTheme } = useTheme();
   const [activeView, setActiveView] = useState<NavViewId>("work-today");
+
+  // Support Android PWA shortcut deep-links (e.g. /?view=toeic-reading)
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const rawView = new URLSearchParams(window.location.search).get("view");
+    const validViews = new Set<NavViewId>([
+      "work-today",
+      "work-notes",
+      "work-projects",
+      "work-weather",
+      "work-webcam",
+      "work-converter",
+      "toeic-eval",
+      "toeic-reading",
+      "toeic-vocab",
+      "toeic-listening",
+    ]);
+    if (rawView && validViews.has(rawView as NavViewId)) {
+      setActiveView(rawView as NavViewId);
+    }
+  }, []);
   const [memberDialogOpen, setMemberDialogOpen] = useState(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [pomodoroToggleSignal, setPomodoroToggleSignal] = useState(0);
