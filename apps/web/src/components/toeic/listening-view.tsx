@@ -43,7 +43,12 @@ import {
   setDoc,
 } from "firebase/firestore";
 import { useAuth } from "@/components/auth/auth-provider";
+import { LocalToeicLabPanel } from "@/components/toeic/local-toeic-lab-panel";
 import { TOEIC_LISTENING_DRILLS } from "@/data/toeic-listening";
+import {
+  PART1_STRATEGY_CARDS,
+  PART2_WH_GUIDE,
+} from "@/data/toeic-listening-drills";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import {
   computeAbLoopTime,
@@ -73,7 +78,7 @@ export interface ListeningViewProps {
 }
 
 type ListeningMode = "drill" | "mp3_lab";
-type PartFilter = "all" | 2 | 3 | 4;
+type PartFilter = "all" | 1 | 2 | 3 | 4;
 
 const DRILL_SPEED_OPTIONS = [0.8, 1.0, 1.2] as const;
 const LAB_SPEED_OPTIONS = [0.5, 0.75, 1.0, 1.25, 1.5] as const;
@@ -473,6 +478,17 @@ export function ListeningView({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (
+        typeof window !== "undefined" &&
+        "speechSynthesis" in window &&
+        typeof window.speechSynthesis?.cancel === "function"
+      ) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {
+          // Ignore speech cleanup errors.
+        }
+      }
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);
         objectUrlRef.current = null;
@@ -566,9 +582,24 @@ export function ListeningView({
     return map;
   }, [drillSessions]);
 
+  const stopDrillSpeech = useCallback(() => {
+    if (
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      typeof window.speechSynthesis?.cancel === "function"
+    ) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore speech cancellation errors.
+      }
+    }
+  }, []);
+
   // Switch tab cleanly without two audio elements overlapping
   const handleSwitchMode = (mode: ListeningMode) => {
     if (mode === activeMode) return;
+    stopDrillSpeech();
     if (mode === "mp3_lab" && drillAudioRef.current) {
       drillAudioRef.current.pause();
       setDrillPlaying(false);
@@ -587,6 +618,7 @@ export function ListeningView({
         setMobileDrillPickerOpen(false);
       }
       if (drillId === selectedDrill.id) return;
+      stopDrillSpeech();
       if (drillAudioRef.current) {
         drillAudioRef.current.pause();
         drillAudioRef.current.currentTime = 0;
@@ -612,7 +644,7 @@ export function ListeningView({
       setModeADictationInput("");
       setModeADictationResult(null);
     },
-    [selectedDrill.id]
+    [selectedDrill.id, stopDrillSpeech]
   );
 
   const handleChangePartFilter = (nextPart: PartFilter) => {
@@ -626,9 +658,61 @@ export function ListeningView({
   };
 
   const handleToggleDrillPlay = async () => {
+    setDrillAudioError(null);
+
+    // For TTS-powered drills (Part 1, Part 2 WH traps, expanded Part 3-4)
+    if (selectedDrill.ttsOnly || !selectedDrill.audioUrl) {
+      if (drillPlaying) {
+        stopDrillSpeech();
+        setDrillPlaying(false);
+        return;
+      }
+      if (
+        typeof window === "undefined" ||
+        !("speechSynthesis" in window) ||
+        typeof SpeechSynthesisUtterance !== "function"
+      ) {
+        setDrillAudioError(
+          "Trình duyệt hiện tại chưa hỗ trợ giọng đọc tự động cho bài này."
+        );
+        return;
+      }
+      try {
+        stopDrillSpeech();
+        const script = joinDrillTranscriptSpeech(selectedDrill);
+        const utterance = new SpeechSynthesisUtterance(script);
+        const preferredLang = selectedDrill.accents.includes("UK")
+          ? "en-GB"
+          : selectedDrill.accents.includes("AU")
+            ? "en-AU"
+            : "en-US";
+        utterance.lang = preferredLang;
+        utterance.rate = drillRate;
+        const voices = window.speechSynthesis.getVoices?.() ?? [];
+        const matched =
+          voices.find(
+            (v) => v.lang.toLowerCase() === preferredLang.toLowerCase()
+          ) ?? voices.find((v) => v.lang.toLowerCase().startsWith("en"));
+        if (matched) {
+          utterance.voice = matched;
+        }
+        utterance.onend = () => {
+          if (mountedRef.current) setDrillPlaying(false);
+        };
+        utterance.onerror = () => {
+          if (mountedRef.current) setDrillPlaying(false);
+        };
+        setDrillPlaying(true);
+        window.speechSynthesis.speak(utterance);
+      } catch {
+        setDrillPlaying(false);
+        setDrillAudioError("Không thể phát giọng đọc lúc này.");
+      }
+      return;
+    }
+
     const audio = drillAudioRef.current;
     if (!audio) return;
-    setDrillAudioError(null);
     if (audio.paused) {
       try {
         audio.playbackRate = drillRate;
@@ -1406,11 +1490,11 @@ export function ListeningView({
               </div>
 
               <div
-                className="mt-2.5 grid grid-cols-4 gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
+                className="mt-2.5 flex flex-wrap gap-1 rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] p-1"
                 role="group"
                 aria-label="Lọc theo phần thi TOEIC"
               >
-                {(["all", 2, 3, 4] as const).map((part) => {
+                {(["all", 1, 2, 3, 4] as const).map((part) => {
                   const selected = partFilter === part;
                   return (
                     <button
@@ -1418,7 +1502,7 @@ export function ListeningView({
                       type="button"
                       aria-pressed={selected}
                       onClick={() => handleChangePartFilter(part)}
-                      className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                      className={`flex-1 whitespace-nowrap rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
                         selected
                           ? "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] shadow-xs"
                           : "border border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -1430,7 +1514,7 @@ export function ListeningView({
                 })}
               </div>
 
-              <div className="mt-3 space-y-2">
+              <div className="mt-3 max-h-[420px] space-y-2 overflow-y-auto pr-0.5">
                 {filteredDrills.map((drill) => {
                   const active = drill.id === selectedDrill.id;
                   const best = bestScoreByDrill[drill.id];
@@ -1484,6 +1568,74 @@ export function ListeningView({
 
           {/* Drill Player & Questions */}
           <div className="space-y-4 lg:col-start-2 lg:row-start-1 lg:row-span-2">
+            {/* Part 1 Strategy Guide (Tranh Hành động & Cảnh quan from D:\TOEIC) */}
+            {(partFilter === 1 || selectedDrill.part === 1) && (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {PART1_STRATEGY_CARDS.map((card) => (
+                  <div key={card.id} className="ui-card p-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-[var(--text)]">
+                        {card.title}
+                      </h3>
+                      <span className="rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2 py-0.5 font-mono text-[10px] text-[var(--text-subtle)]">
+                        {card.badge}
+                      </span>
+                    </div>
+                    <ul className="mt-2 space-y-1 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                      {card.keyRulesVi.map((rule, i) => (
+                        <li key={i}>· {rule}</li>
+                      ))}
+                    </ul>
+                    <p
+                      className="mt-2 rounded-lg border px-2.5 py-1.5 text-[11px] font-medium"
+                      style={{
+                        backgroundColor: "var(--status-warn-bg)",
+                        borderColor: "var(--status-warn-border)",
+                        color: "var(--status-warn)",
+                      }}
+                    >
+                      {card.trapAlertsVi[0]}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Part 2 6 WH-Trap Quick Jump Bar (from D:\TOEIC WH MP3 packs) */}
+            {(partFilter === 2 || selectedDrill.part === 2) && (
+              <div className="ui-card p-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-[var(--text)]">
+                    Luyện 6 nhóm bẫy Part 2 (WH-Question)
+                  </span>
+                  <span className="text-[11px] text-[var(--text-subtle)]">
+                    Chọn nhanh nhóm câu hỏi dễ dính bẫy
+                  </span>
+                </div>
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {PART2_WH_GUIDE.map((item) => {
+                    const active = selectedDrill.id === item.drillId;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => handleSelectDrill(item.drillId)}
+                        aria-pressed={active}
+                        title={`${item.labelVi}: ${item.targetAnswersVi}`}
+                        className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          active
+                            ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                        }`}
+                      >
+                        {item.whType} · {item.labelVi}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             <div className="bento-tile bento-jet p-4 sm:p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
@@ -1533,9 +1685,30 @@ export function ListeningView({
                 </div>
               </div>
 
+              {selectedDrill.sceneHintVi && (
+                <div className="mt-3 rounded-xl border border-[var(--w-jet-line)] bg-white/[0.05] p-3 text-xs leading-relaxed text-[var(--w-jet-ink)]">
+                  <span
+                    className="font-semibold"
+                    style={{ color: "var(--w-jet-accent)" }}
+                  >
+                    Mô tả tranh:{" "}
+                  </span>
+                  <span>{selectedDrill.sceneHintVi}</span>
+                </div>
+              )}
+
+              {selectedDrill.trapTipVi && (
+                <p className="mt-2.5 text-[11.5px] leading-relaxed bento-muted">
+                  <strong className="text-[var(--w-jet-ink)]">
+                    Mẹo tránh bẫy:{" "}
+                  </strong>
+                  {selectedDrill.trapTipVi}
+                </p>
+              )}
+
               <audio
                 ref={drillAudioRef}
-                src={selectedDrill.audioUrl}
+                src={selectedDrill.ttsOnly ? undefined : selectedDrill.audioUrl}
                 preload="metadata"
                 onLoadedMetadata={(e) => {
                   const target = e.currentTarget;
@@ -1557,6 +1730,7 @@ export function ListeningView({
                 onPause={() => setDrillPlaying(false)}
                 onEnded={() => setDrillPlaying(false)}
                 onError={() => {
+                  if (selectedDrill.ttsOnly) return;
                   setDrillPlaying(false);
                   setDrillAudioError(
                     "Không tải được tệp âm thanh cho bài tập này."
@@ -2283,6 +2457,9 @@ export function ListeningView({
                 )}
               </div>
             </div>
+
+            {/* Local D:\TOEIC Part 1 Photo Deck + ETS Interactive Answer Sheet */}
+            <LocalToeicLabPanel />
           </div>
 
           {/* Dictation Notes & Saved Sessions Column */}

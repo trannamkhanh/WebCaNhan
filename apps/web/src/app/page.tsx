@@ -21,6 +21,10 @@ import { ConverterView } from "@/components/work/converter-view";
 import { VocabView } from "@/components/toeic/vocab-view";
 import { ListeningView } from "@/components/toeic/listening-view";
 import { EvalView, createDemoMistakesSeed } from "@/components/toeic/eval-view";
+import {
+  ReadingGrammarView,
+  type ReadingGrammarSubTab,
+} from "@/components/toeic/reading-grammar-view";
 import { mergeMistakeLists } from "@/lib/toeic/mistakes";
 import type { NavViewId, ToeicMistakeDoc, VocabTier } from "@/types/domain";
 
@@ -89,6 +93,9 @@ function renderView(
   onLatestToeicScoreChange: (score: number | null) => void,
   onJumpToVocab: (tier: VocabTier) => void,
   onJumpToListening: () => void,
+  onJumpToReading: (subTab?: ReadingGrammarSubTab) => void,
+  readingSubTab: ReadingGrammarSubTab,
+  readingNavToken: number,
   demoMistakes: readonly ToeicMistakeDoc[],
   onDemoMistakesChange: (next: ToeicMistakeDoc[]) => void,
   onRecordDemoMistakes: (incoming: ToeicMistakeDoc[]) => void
@@ -154,8 +161,20 @@ function renderView(
         onLatestScoreChange={onLatestToeicScoreChange}
         onJumpToVocab={onJumpToVocab}
         onJumpToListening={onJumpToListening}
+        onJumpToReading={onJumpToReading}
         demoMistakes={demoMistakes}
         onDemoMistakesChange={onDemoMistakesChange}
+      />
+    );
+  }
+
+  if (activeView === "toeic-reading") {
+    return (
+      <ReadingGrammarView
+        initialSubTab={readingSubTab}
+        navigationToken={readingNavToken}
+        onRecordMistakes={onRecordDemoMistakes}
+        onJumpToVocab={onJumpToVocab}
       />
     );
   }
@@ -199,6 +218,9 @@ export default function HomePage() {
   const [latestToeicScore, setLatestToeicScore] = useState<number | null>(null);
   const [preferredVocabTier, setPreferredVocabTier] =
     useState<VocabTier | null>(null);
+  const [readingSubTab, setReadingSubTab] =
+    useState<ReadingGrammarSubTab>("grammar");
+  const [readingNavToken, setReadingNavToken] = useState(0);
   const [demoMistakes, setDemoMistakes] = useState<ToeicMistakeDoc[]>(() =>
     createDemoMistakesSeed()
   );
@@ -227,6 +249,8 @@ export default function HomePage() {
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
+    setReadingSubTab("grammar");
+    setReadingNavToken(0);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
@@ -276,6 +300,19 @@ export default function HomePage() {
     setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
     setActiveView("toeic-listening");
   }, []);
+
+  const handleJumpToReading = useCallback(
+    (subTab: ReadingGrammarSubTab = "grammar") => {
+      setPreferredVocabTier(null);
+      setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
+      setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
+      setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
+      setReadingSubTab(subTab);
+      setReadingNavToken((prev) => prev + 1);
+      setActiveView("toeic-reading");
+    },
+    []
+  );
 
   const handleSelectNoteFromPalette = useCallback((noteId: string) => {
     setPreferredVocabTier(null);
@@ -446,6 +483,8 @@ export default function HomePage() {
     setVocabDueCount(0);
     setLatestToeicScore(null);
     setPreferredVocabTier(null);
+    setReadingSubTab("grammar");
+    setReadingNavToken(0);
     setNotesDeepLink(INITIAL_NOTES_DEEP_LINK);
     setVocabDeepLink(INITIAL_VOCAB_DEEP_LINK);
     setProjectsDeepLink(INITIAL_PROJECTS_DEEP_LINK);
@@ -526,6 +565,9 @@ export default function HomePage() {
             setLatestToeicScore,
             handleJumpToVocab,
             handleJumpToListening,
+            handleJumpToReading,
+            readingSubTab,
+            readingNavToken,
             demoMistakes,
             setDemoMistakes,
             handleRecordDemoMistakes

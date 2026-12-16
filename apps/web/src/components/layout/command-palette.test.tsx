@@ -200,7 +200,7 @@ describe("CommandPalette", () => {
     ).getByRole("combobox");
     fireEvent.change(input3, { target: { value: "schedule" } });
 
-    const vocabOption = screen.getByRole("option", { name: /schedule/i });
+    const vocabOption = screen.getByRole("option", { name: /^schedule\b/i });
     expect(vocabOption).toBeTruthy();
     fireEvent.click(vocabOption);
     expect(callbacks.onSelectVocab).toHaveBeenCalledWith(450, "schedule");

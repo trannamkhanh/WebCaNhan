@@ -1,6 +1,7 @@
 import type { ListeningDrill } from "@/types/domain";
+import { TOEIC_EXTENDED_LISTENING_DRILLS } from "./toeic-listening-drills";
 
-export const TOEIC_LISTENING_DRILLS: ListeningDrill[] = [
+const CORE_LISTENING_DRILLS: ListeningDrill[] = [
   {
     id: "drill-1",
     title: "Hỏi đáp nhanh: Lịch họp & Lễ tân",
@@ -409,4 +410,9 @@ export const TOEIC_LISTENING_DRILLS: ListeningDrill[] = [
       },
     ],
   },
+];
+
+export const TOEIC_LISTENING_DRILLS: ListeningDrill[] = [
+  ...CORE_LISTENING_DRILLS,
+  ...TOEIC_EXTENDED_LISTENING_DRILLS,
 ];

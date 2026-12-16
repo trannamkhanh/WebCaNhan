@@ -8,6 +8,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { TOEIC_STARTER_VOCAB } from "@/data/toeic-vocab";
 import type { UserProfile } from "@/types/domain";
 import { VocabView } from "./vocab-view";
 
@@ -169,7 +170,9 @@ describe("VocabView", () => {
     expect(
       screen.getByRole("tab", { name: "750" }).getAttribute("aria-selected")
     ).toBe("true");
-    expect(onDueCountChange).toHaveBeenLastCalledWith(120);
+    expect(onDueCountChange).toHaveBeenLastCalledWith(
+      TOEIC_STARTER_VOCAB.length
+    );
 
     rerender(
       <VocabView initialTier={900} onDueCountChange={onDueCountChange} />
@@ -323,7 +326,9 @@ describe("VocabView", () => {
     expect(payload.status).toBe("mastered");
     expect(payload.correctCount).toBe(1);
     expect(payload.wrongCount).toBe(0);
-    expect(onDueCountChange).toHaveBeenLastCalledWith(119);
+    expect(onDueCountChange).toHaveBeenLastCalledWith(
+      TOEIC_STARTER_VOCAB.length - 1
+    );
   });
 
   it("validates, creates, and deletes custom words via '+ Thêm từ' dialog (Escape to close)", async () => {
@@ -474,7 +479,9 @@ describe("VocabView", () => {
     expect(screen.getByRole("alert").textContent).toMatch(/chưa thể đồng bộ/i);
     const retryBtn = screen.getByRole("button", { name: /Thử lưu lại/i });
     expect(retryBtn).toBeTruthy();
-    expect(onDueCountChange).toHaveBeenLastCalledWith(120);
+    expect(onDueCountChange).toHaveBeenLastCalledWith(
+      TOEIC_STARTER_VOCAB.length
+    );
 
     firestoreMocks.batchCommit.mockResolvedValueOnce(undefined);
     await act(async () => {
@@ -485,7 +492,9 @@ describe("VocabView", () => {
     expect(firestoreMocks.batchSet).toHaveBeenCalledTimes(20);
     expect(screen.queryByRole("button", { name: /Thử lưu lại/i })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(onDueCountChange).toHaveBeenLastCalledWith(110);
+    expect(onDueCountChange).toHaveBeenLastCalledWith(
+      TOEIC_STARTER_VOCAB.length - 10
+    );
   });
 
   it("keeps progress and custom listener errors independent across snapshots", async () => {
@@ -979,5 +988,28 @@ describe("VocabView", () => {
         .getByRole("button", { name: "Úp lại thẻ từ vựng schedule" })
         .getAttribute("aria-pressed")
     ).toBe("true");
+  });
+
+  it("filters vocabulary by D:\\TOEIC thematic deck pills and resets cleanly on tier switch", () => {
+    render(<VocabView initialTier={600} />);
+
+    const deckGroup = screen.getByRole("group", {
+      name: "Lọc theo bộ chủ đề TOEIC",
+    });
+    expect(deckGroup).toBeTruthy();
+
+    const emailDeckBtn = within(deckGroup).getByRole("button", {
+      name: /Email & Thư/i,
+    });
+    expect(emailDeckBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(emailDeckBtn);
+    expect(emailDeckBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Switching tier resets deck filter back to the tier's default "Theo mốc ..." pill
+    fireEvent.click(screen.getByRole("tab", { name: "750" }));
+    const tierDefaultBtn = within(
+      screen.getByRole("group", { name: "Lọc theo bộ chủ đề TOEIC" })
+    ).getByRole("button", { name: /Theo mốc 750/i });
+    expect(tierDefaultBtn.getAttribute("aria-pressed")).toBe("true");
   });
 });

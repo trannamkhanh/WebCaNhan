@@ -11,6 +11,7 @@ import React, {
 import {
   ArrowLeftRight,
   BookOpen,
+  BookText,
   CalendarDays,
   Camera,
   CloudSun,
@@ -195,17 +196,25 @@ const NAV_COMMANDS: Array<{
     icon: Gauge,
   },
   {
+    view: "toeic-reading",
+    title: "Ngữ pháp & Đọc hiểu",
+    subtitle: "TOEIC · Công thức phản xạ Part 5–6 & Đọc hiểu Part 7 đa đoạn",
+    keywords:
+      "ngu phap doc hieu grammar reading part 5 part 6 part 7 toeic song ngu dan chung",
+    icon: BookText,
+  },
+  {
     view: "toeic-vocab",
     title: "Từ vựng",
-    subtitle: "TOEIC · Thẻ ghi nhớ và trắc nghiệm nhanh",
-    keywords: "tu vung toeic vocab flashcard",
+    subtitle: "TOEIC · 300 từ chuẩn 7 bộ chủ đề và thẻ ghi nhớ SRS",
+    keywords: "tu vung toeic vocab flashcard email quang cao thong bao",
     icon: BookOpen,
   },
   {
     view: "toeic-listening",
     title: "Luyện nghe",
-    subtitle: "TOEIC · Hội thoại và phòng nghe lặp đoạn",
-    keywords: "luyen nghe toeic listening audio mp3",
+    subtitle: "TOEIC · Part 1–4, bẫy câu hỏi WH và Phòng Lab MP3/Tranh cục bộ",
+    keywords: "luyen nghe toeic listening audio mp3 part 1 part 2 part 3 part 4 tranh",
     icon: Headphones,
   },
 ];

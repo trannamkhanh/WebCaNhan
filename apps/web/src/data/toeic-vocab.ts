@@ -1,6 +1,7 @@
 import type { VocabWord } from "@/types/domain";
+import { TOEIC_LIBRARY_VOCAB } from "./toeic-vocab-library";
 
-export const TOEIC_STARTER_VOCAB: VocabWord[] = [
+const TOEIC_CORE_VOCAB: VocabWord[] = [
   // =========================================================================
   // Tier 450: Daily office, travel, scheduling (30 words)
   // =========================================================================
@@ -1336,4 +1337,9 @@ export const TOEIC_STARTER_VOCAB: VocabWord[] = [
     tier: 900,
     topic: "Tài chính",
   },
+];
+
+export const TOEIC_STARTER_VOCAB: VocabWord[] = [
+  ...TOEIC_CORE_VOCAB.map((word) => ({ ...word, deck: "core" as const })),
+  ...TOEIC_LIBRARY_VOCAB,
 ];

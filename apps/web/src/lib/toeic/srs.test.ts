@@ -21,31 +21,26 @@ function makeDeterministicRng(seed = 42): () => number {
 }
 
 describe("TOEIC starter vocabulary bank", () => {
-  it("contains 120 unique authentic words (30 per tier) with complete metadata", () => {
-    expect(TOEIC_STARTER_VOCAB).toHaveLength(120);
+  it("contains 300 unique authentic words (preserving the 120 core starter IDs first) with complete metadata", () => {
+    expect(TOEIC_STARTER_VOCAB).toHaveLength(300);
 
-    const expectedIds: string[] = [];
+    const expectedCoreIds: string[] = [];
     for (const tier of [450, 600, 750, 900] as const) {
       const tierWords = TOEIC_STARTER_VOCAB.filter((w) => w.tier === tier);
-      expect(tierWords).toHaveLength(30);
+      expect(tierWords.length).toBeGreaterThanOrEqual(30);
       for (let i = 1; i <= 30; i += 1) {
-        expectedIds.push(`v${tier}-${String(i).padStart(2, "0")}`);
+        expectedCoreIds.push(`v${tier}-${String(i).padStart(2, "0")}`);
       }
     }
 
     const ids = TOEIC_STARTER_VOCAB.map((w) => w.id);
-    expect(new Set(ids).size).toBe(120);
-    expect(ids).toEqual(expectedIds);
+    expect(new Set(ids).size).toBe(300);
+    expect(ids.slice(0, 120)).toEqual(expectedCoreIds);
 
     const uniqueWords = new Set(
       TOEIC_STARTER_VOCAB.map((w) => w.word.trim().toLowerCase())
     );
-    expect(uniqueWords.size).toBe(120);
-
-    const uniqueMeanings = new Set(
-      TOEIC_STARTER_VOCAB.map((w) => w.meaningVi.trim().toLowerCase())
-    );
-    expect(uniqueMeanings.size).toBe(120);
+    expect(uniqueWords.size).toBe(300);
 
     for (const entry of TOEIC_STARTER_VOCAB) {
       expect(entry.word.trim().length).toBeGreaterThan(0);

@@ -13,6 +13,7 @@ import {
   ArrowRight,
   BarChart3,
   BookOpen,
+  BookText,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -111,6 +112,7 @@ export interface EvalViewProps {
   onLatestScoreChange?: (score: number | null) => void;
   onJumpToVocab?: (tier: VocabTier) => void;
   onJumpToListening?: () => void;
+  onJumpToReading?: (subTab?: "grammar" | "part7") => void;
   demoMistakes?: readonly ToeicMistakeDoc[];
   onDemoMistakesChange?: (next: ToeicMistakeDoc[]) => void;
 }
@@ -800,6 +802,7 @@ export function EvalView({
   onLatestScoreChange,
   onJumpToVocab,
   onJumpToListening,
+  onJumpToReading,
   demoMistakes,
   onDemoMistakesChange,
 }: EvalViewProps) {
@@ -3264,6 +3267,96 @@ export function EvalView({
                   className="ui-btn-ghost h-8 px-2 text-xs"
                 >
                   Đóng
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 4-Pillar TOEIC Study Hub Strip */}
+          {(onJumpToVocab || onJumpToReading || onJumpToListening) && (
+            <div className="ui-card space-y-2.5 p-3.5 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Sparkles
+                    className="h-4 w-4 text-[var(--text-muted)]"
+                    strokeWidth={1.7}
+                  />
+                  <h2 className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+                    Lộ trình 4 trụ cột ôn thi TOEIC
+                  </h2>
+                </div>
+                <span className="text-[11px] text-[var(--text-subtle)]">
+                  Bám sát tài liệu trọng tâm · đồng bộ Sổ lỗi sai
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => onJumpToVocab?.(nearestPreset)}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-[var(--w-butter-line)] bg-[var(--w-butter-bg)] p-3 text-left transition-colors hover:brightness-[0.98]"
+                >
+                  <div className="flex w-full items-center justify-between text-[var(--w-butter-ink)]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <BookOpen className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      1. Từ vựng (300 từ)
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 opacity-70" />
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--w-butter-muted)]">
+                    7 bộ chủ đề Email, Quảng cáo, Thông báo & thẻ SRS.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onJumpToReading?.("grammar")}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-[var(--w-lavender-line)] bg-[var(--w-lavender-bg)] p-3 text-left transition-colors hover:brightness-[0.98]"
+                >
+                  <div className="flex w-full items-center justify-between text-[var(--w-lavender-ink)]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <BookText className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      2. Ngữ pháp Part 5–6
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 opacity-70" />
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--w-lavender-muted)]">
+                    6 chuyên đề phản xạ 5 giây + 40 câu bẫy thường gặp.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onJumpToReading?.("part7")}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-[var(--w-sky-line)] bg-[var(--w-sky-bg)] p-3 text-left transition-colors hover:brightness-[0.98]"
+                >
+                  <div className="flex w-full items-center justify-between text-[var(--w-sky-ink)]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <FileText className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      3. Đọc hiểu Part 7
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 opacity-70" />
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--w-sky-muted)]">
+                    6 cụm đa đoạn song ngữ (30 câu) có soi dẫn chứng.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onJumpToListening?.()}
+                  className="flex flex-col items-start gap-1 rounded-xl border border-[var(--w-forest-line)] bg-[var(--w-forest-bg)] p-3 text-left transition-colors hover:brightness-[0.98]"
+                >
+                  <div className="flex w-full items-center justify-between text-[var(--w-forest-ink)]">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold">
+                      <Headphones className="h-3.5 w-3.5" strokeWidth={1.75} />
+                      4. Nghe Part 1–4 & Lab
+                    </span>
+                    <ArrowRight className="h-3.5 w-3.5 opacity-70" />
+                  </div>
+                  <p className="text-[11px] leading-snug text-[var(--w-forest-muted)]">
+                    16 bài bẫy WH + Phòng Lab nạp MP3 & tranh trên máy.
+                  </p>
                 </button>
               </div>
             </div>

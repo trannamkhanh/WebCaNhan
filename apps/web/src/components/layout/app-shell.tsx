@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
   BookOpen,
+  BookText,
   CalendarDays,
   Camera,
   ChevronRight,
@@ -111,6 +112,14 @@ const NAV_ITEMS: NavItemConfig[] = [
     activeSurface: "bento-lavender",
   },
   {
+    id: "toeic-reading",
+    label: "Ngữ pháp & Đọc hiểu",
+    group: "TOEIC",
+    icon: BookText,
+    dotVar: "var(--dot-eval)",
+    activeSurface: "bento-lavender",
+  },
+  {
     id: "toeic-vocab",
     label: "Từ vựng",
     group: "TOEIC",
@@ -167,6 +176,7 @@ const MOBILE_SECONDARY_VIEWS: Array<{
   id: Extract<
     NavViewId,
     | "work-projects"
+    | "toeic-reading"
     | "toeic-listening"
     | "work-weather"
     | "work-webcam"
@@ -176,6 +186,7 @@ const MOBILE_SECONDARY_VIEWS: Array<{
   icon: LucideIcon;
 }> = [
   { id: "work-projects", label: "Đồ án cá nhân", icon: FolderKanban },
+  { id: "toeic-reading", label: "Ngữ pháp & Đọc hiểu", icon: BookText },
   { id: "toeic-listening", label: "Luyện nghe", icon: Headphones },
   { id: "work-weather", label: "Thời tiết", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", icon: Camera },
@@ -210,6 +221,7 @@ export function AppShell({
 
   const isSecondaryActive =
     activeView === "work-projects" ||
+    activeView === "toeic-reading" ||
     activeView === "toeic-listening" ||
     activeView === "work-weather" ||
     activeView === "work-webcam" ||

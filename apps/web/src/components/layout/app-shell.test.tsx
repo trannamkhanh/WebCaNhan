@@ -261,6 +261,7 @@ describe("AppShell mobile navigation and More sheet", () => {
   it("marks Thêm tab as active when activeView is a secondary utility view", () => {
     const secondaryViews: Array<{ id: NavViewId; label: string }> = [
       { id: "work-projects", label: "Đồ án cá nhân" },
+      { id: "toeic-reading", label: "Ngữ pháp & Đọc hiểu" },
       { id: "toeic-listening", label: "Luyện nghe" },
       { id: "work-weather", label: "Thời tiết" },
       { id: "work-webcam", label: "Webcam" },

@@ -54,21 +54,29 @@ describe("A-B loop bounds & formatting (Review Focus #5)", () => {
 });
 
 describe("TOEIC listening drill dataset integrity", () => {
-  it("contains 6 original drills covering Parts 2, 3, and 4 with valid audioUrl and questions", () => {
-    expect(TOEIC_LISTENING_DRILLS).toHaveLength(6);
+  it("contains 16 curated drills covering Parts 1, 2, 3, and 4 (preserving 6 original MP3 drills first) with valid questions", () => {
+    expect(TOEIC_LISTENING_DRILLS).toHaveLength(16);
 
     const parts = new Set(TOEIC_LISTENING_DRILLS.map((d) => d.part));
+    expect(parts.has(1)).toBe(true);
     expect(parts.has(2)).toBe(true);
     expect(parts.has(3)).toBe(true);
     expect(parts.has(4)).toBe(true);
 
     const ids = new Set<string>();
-    for (const drill of TOEIC_LISTENING_DRILLS) {
+    for (let i = 0; i < TOEIC_LISTENING_DRILLS.length; i += 1) {
+      const drill = TOEIC_LISTENING_DRILLS[i];
       expect(ids.has(drill.id)).toBe(false);
       ids.add(drill.id);
 
-      expect(drill.audioUrl.startsWith("/audio/drill-")).toBe(true);
-      expect(drill.audioUrl.endsWith(".mp3")).toBe(true);
+      if (i < 6) {
+        // First 6 preserve original MP3 starter drills
+        expect(drill.id).toBe(`drill-${i + 1}`);
+        expect(drill.audioUrl.startsWith("/audio/drill-")).toBe(true);
+        expect(drill.audioUrl.endsWith(".mp3")).toBe(true);
+      } else {
+        expect(drill.ttsOnly).toBe(true);
+      }
       expect(drill.transcript.length).toBeGreaterThan(0);
       expect(drill.questions.length).toBeGreaterThanOrEqual(2);
 

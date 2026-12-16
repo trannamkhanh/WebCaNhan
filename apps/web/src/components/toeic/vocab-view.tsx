@@ -37,6 +37,7 @@ import {
 } from "firebase/firestore";
 import { useAuth } from "@/components/auth/auth-provider";
 import { TOEIC_STARTER_VOCAB } from "@/data/toeic-vocab";
+import { VOCAB_DECK_CATALOG } from "@/data/toeic-vocab-library";
 import { VocabIoModal } from "@/components/toeic/vocab-io-modal";
 import { getFirestoreDb, isFirebaseConfigured } from "@/lib/firebase/client";
 import { normalizeSearchText } from "@/lib/search/command-search";
@@ -50,7 +51,12 @@ import {
   type SrsRating,
 } from "@/lib/toeic/srs";
 import type { ParsedCustomVocabDraft } from "@/lib/toeic/vocab-io";
-import type { VocabProgress, VocabTier, VocabWord } from "@/types/domain";
+import type {
+  VocabDeckId,
+  VocabProgress,
+  VocabTier,
+  VocabWord,
+} from "@/types/domain";
 
 export interface VocabViewProps {
   initialTier?: VocabTier | null;
@@ -282,6 +288,7 @@ export function VocabView({
   const [activeTab, setActiveTab] = useState<VocabTabId>(() =>
     isValidVocabTab(initialTab) ? initialTab : defaultTier
   );
+  const [selectedDeck, setSelectedDeck] = useState<VocabDeckId | "all">("all");
   const [studyMode, setStudyMode] = useState<StudyMode>("flashcard");
   const [accent, setAccent] = useState<SpeechAccent>("en-US");
 
@@ -507,12 +514,26 @@ export function VocabView({
     onDueCountRef.current?.(totalDueCount);
   }, [totalDueCount]);
 
+  const deckWordCounts = useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const word of TOEIC_STARTER_VOCAB) {
+      const key = word.deck ?? "core";
+      map[key] = (map[key] ?? 0) + 1;
+    }
+    return map;
+  }, []);
+
   const activePool = useMemo(() => {
     if (activeTab === "custom") {
       return customWords;
     }
+    if (selectedDeck !== "all") {
+      return TOEIC_STARTER_VOCAB.filter(
+        (w) => (w.deck ?? "core") === selectedDeck
+      );
+    }
     return TOEIC_STARTER_VOCAB.filter((w) => w.tier === activeTab);
-  }, [activeTab, customWords]);
+  }, [activeTab, customWords, selectedDeck]);
 
   const activePoolById = useMemo(() => {
     const map = new Map<string, VocabWord>();
@@ -577,6 +598,7 @@ export function VocabView({
       if (pendingSearchTabRef.current !== null) {
         hasManualTabSwitchRef.current = true;
       }
+      setSelectedDeck("all");
     }
 
     const pendingQuery = pendingSearchQueryRef.current;
@@ -778,6 +800,7 @@ export function VocabView({
   const handleSelectTab = (tab: VocabTabId) => {
     hasManualTabSwitchRef.current = true;
     setActiveTab(tab);
+    setSelectedDeck("all");
     setMutationError(null);
     setSpeechError(null);
     setPendingQuizUpdates(null);
@@ -1471,6 +1494,53 @@ export function VocabView({
             </button>
           </div>
         </div>
+
+        {/* Thematic Deck Filter Strip from D:\TOEIC */}
+        {activeTab !== "custom" && (
+          <div
+            role="group"
+            aria-label="Lọc theo bộ chủ đề TOEIC"
+            className="mt-2.5 flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedDeck("all")}
+              aria-pressed={selectedDeck === "all"}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                selectedDeck === "all"
+                  ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                  : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+              }`}
+            >
+              <span>Theo mốc {activeTab === 900 ? "900+" : activeTab}</span>
+              <span className="tabular-nums opacity-75">
+                {TOEIC_STARTER_VOCAB.filter((w) => w.tier === activeTab).length}
+              </span>
+            </button>
+
+            {VOCAB_DECK_CATALOG.map((deck) => {
+              const selected = selectedDeck === deck.id;
+              const count = deckWordCounts[deck.id] ?? 0;
+              return (
+                <button
+                  key={deck.id}
+                  type="button"
+                  onClick={() => setSelectedDeck(deck.id)}
+                  aria-pressed={selected}
+                  title={deck.descriptionVi}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    selected
+                      ? "border-[var(--border-strong)] bg-[var(--accent)] text-[var(--accent-fg)]"
+                      : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <span>{deck.shortLabel}</span>
+                  <span className="tabular-nums opacity-75">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Alerts */}
         {activeErrors.length > 0 && (

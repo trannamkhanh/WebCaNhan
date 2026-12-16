@@ -6,6 +6,7 @@ export type NavViewId =
   | "work-webcam"
   | "work-converter"
   | "toeic-eval"
+  | "toeic-reading"
   | "toeic-vocab"
   | "toeic-listening";
 
@@ -113,6 +114,15 @@ export interface AllowlistEntry {
   addedAt: number;
 }
 
+export type VocabDeckId =
+  | "core"
+  | "test_practice"
+  | "sequence_situation"
+  | "email_letter"
+  | "advertisements"
+  | "notices_memos"
+  | "part5_collocations";
+
 export interface VocabWord {
   id: string;
   word: string;
@@ -123,6 +133,7 @@ export interface VocabWord {
   exampleVi: string;
   tier: VocabTier;
   topic: string;
+  deck?: VocabDeckId;
   isCustom?: boolean;
 }
 
@@ -147,12 +158,98 @@ export interface ListeningQuestion {
 export interface ListeningDrill {
   id: string;
   title: string;
-  part: 2 | 3 | 4;
+  part: 1 | 2 | 3 | 4;
   tier: VocabTier;
   accents: string;
   audioUrl: string;
+  category?: string;
+  sceneHintVi?: string;
+  trapTipVi?: string;
+  ttsOnly?: boolean;
   transcript: Array<{ speaker: string; text: string }>;
   questions: ListeningQuestion[];
+}
+
+export type GrammarTopicId =
+  | "tenses"
+  | "passive"
+  | "relative"
+  | "connectors"
+  | "pos_reflex"
+  | "error_traps";
+
+export interface GrammarFormulaRule {
+  pattern: string;
+  meaningVi: string;
+  exampleEn: string;
+  trapNoteVi?: string;
+}
+
+export interface GrammarTopicModule {
+  id: GrammarTopicId;
+  title: string;
+  shortTitle: string;
+  partFocus: string;
+  summaryVi: string;
+  formulas: GrammarFormulaRule[];
+  quickTipsVi: string[];
+}
+
+export interface GrammarDrillQuestion {
+  id: string;
+  topicId: GrammarTopicId;
+  part: 5 | 6;
+  tier: VocabTier;
+  prompt: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  formulaHint: string;
+  explanationVi: string;
+}
+
+export interface Part7DocBlock {
+  id: string;
+  en: string;
+  vi: string;
+  isHeading?: boolean;
+  evidenceFor?: number[];
+}
+
+export interface Part7Document {
+  label: string;
+  meta?: string;
+  title: string;
+  blocks: Part7DocBlock[];
+}
+
+export interface Part7Question {
+  id: string;
+  number: number;
+  prompt: string;
+  promptVi: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  evidenceDocIndex: number;
+  evidenceBlockIds: string[];
+  explanationVi: string;
+}
+
+export interface Part7Cluster {
+  id: string;
+  testSet: "Test 1" | "Test 2";
+  questionRange: string;
+  title: string;
+  passageTypes: string[];
+  tier: VocabTier;
+  recommendedMinutes: number;
+  documents: Part7Document[];
+  questions: Part7Question[];
+  keyVocab: Array<{
+    word: string;
+    ipa: string;
+    pos: string;
+    meaningVi: string;
+  }>;
 }
 
 export interface ListeningSessionDoc {
