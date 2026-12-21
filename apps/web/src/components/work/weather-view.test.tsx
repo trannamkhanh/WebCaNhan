@@ -342,4 +342,29 @@ describe("WeatherView search cancellation", () => {
     expect(screen.getByText("24°")).toBeTruthy();
     expect(screen.getByText("31°")).toBeTruthy();
   });
+
+  it("renders interactive Windy weather map synced to selected city and switches layers & zoom", async () => {
+    render(<WeatherView />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const iframe = screen.getByTitle(/Bản đồ thời tiết Windy/i) as HTMLIFrameElement;
+    expect(iframe.src).toContain("https://embed.windy.com/embed.html");
+    expect(iframe.src).toContain("overlay=wind");
+    expect(iframe.src).toContain("zoom=8");
+
+    // Switch to Radar layer -> updates overlay=radar & product=radar
+    const radarBtn = screen.getByRole("button", { name: "Radar" });
+    fireEvent.click(radarBtn);
+    expect(radarBtn.getAttribute("aria-pressed")).toBe("true");
+    const updatedIframe = screen.getByTitle(/Bản đồ thời tiết Windy \(Radar\)/i) as HTMLIFrameElement;
+    expect(updatedIframe.src).toContain("overlay=radar");
+    expect(updatedIframe.src).toContain("product=radar");
+
+    // Switch zoom to Chi tiết (zoom=11)
+    fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
+    const zoomedIframe = screen.getByTitle(/Bản đồ thời tiết Windy \(Radar\)/i) as HTMLIFrameElement;
+    expect(zoomedIframe.src).toContain("zoom=11");
+  });
 });

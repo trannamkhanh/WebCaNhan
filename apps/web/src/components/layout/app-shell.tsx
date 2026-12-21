@@ -395,71 +395,69 @@ export function AppShell({
         })}
       </nav>
 
-      <div className="shrink-0 border-t border-[var(--border)] p-3">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              aria-hidden="true"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-bold text-[var(--accent-fg)]"
+      <div className="shrink-0 space-y-2.5 border-t border-[var(--border)] p-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <span
+            aria-hidden="true"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-bold text-[var(--accent-fg)]"
+          >
+            {userInitials}
+          </span>
+          <div className="min-w-0 flex-1">
+            <div
+              title={userEmail}
+              className="truncate text-xs font-semibold text-[var(--text)]"
             >
-              {userInitials}
-            </span>
-            <div className="min-w-0">
-              <div
-                title={userEmail}
-                className="truncate text-xs font-semibold text-[var(--text)]"
-              >
-                {userEmail}
-              </div>
-              <div className="text-[10.5px] text-[var(--text-subtle)]">
-                {isOwner ? "Chủ không gian" : "Thành viên"}
-              </div>
+              {userEmail}
+            </div>
+            <div className="text-[10.5px] text-[var(--text-subtle)]">
+              {isOwner ? "Chủ không gian" : "Thành viên"}
             </div>
           </div>
+        </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setDigestModalOpen(true)}
+            aria-label="Nhắc lịch qua Email"
+            title="Nhắc lịch định kỳ qua Email"
+            className="ui-btn-outline h-8 flex-1 rounded-xl px-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+          >
+            <Bell className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setInstallModalOpen(true)}
+            aria-label="Cài ứng dụng nook."
+            title="Cài ứng dụng (PWA / Android APK)"
+            className="ui-btn-outline h-8 flex-1 rounded-xl px-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+          >
+            <Smartphone className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
+          {isOwner && (
             <button
               type="button"
-              onClick={() => setDigestModalOpen(true)}
-              aria-label="Nhắc lịch qua Email"
-              title="Nhắc lịch định kỳ qua Email"
-              className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+              onClick={() => {
+                setMoreSheetOpen(false);
+                onOpenMembers();
+              }}
+              aria-label="Thành viên"
+              title="Thành viên"
+              className="ui-btn-outline h-8 flex-1 rounded-xl px-0 text-[var(--text-muted)] hover:text-[var(--text)]"
             >
-              <Bell className="h-3.5 w-3.5" strokeWidth={1.7} />
+              <Users className="h-3.5 w-3.5" strokeWidth={1.7} />
             </button>
-            <button
-              type="button"
-              onClick={() => setInstallModalOpen(true)}
-              aria-label="Cài ứng dụng nook."
-              title="Cài ứng dụng (PWA / Android APK)"
-              className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
-            >
-              <Smartphone className="h-3.5 w-3.5" strokeWidth={1.7} />
-            </button>
-            {isOwner && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreSheetOpen(false);
-                  onOpenMembers();
-                }}
-                aria-label="Thành viên"
-                title="Thành viên"
-                className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
-              >
-                <Users className="h-3.5 w-3.5" strokeWidth={1.7} />
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={onSignOut}
-              aria-label="Đăng xuất"
-              title="Đăng xuất"
-              className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
-            >
-              <LogOut className="h-3.5 w-3.5" strokeWidth={1.7} />
-            </button>
-          </div>
+          )}
+          <button
+            type="button"
+            onClick={onSignOut}
+            aria-label="Đăng xuất"
+            title="Đăng xuất"
+            className="ui-btn-outline h-8 flex-1 rounded-xl px-0 text-[var(--text-muted)] hover:text-[var(--text)]"
+          >
+            <LogOut className="h-3.5 w-3.5" strokeWidth={1.7} />
+          </button>
         </div>
       </div>
     </div>

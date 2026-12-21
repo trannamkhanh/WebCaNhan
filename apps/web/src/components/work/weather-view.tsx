@@ -32,6 +32,7 @@ import {
   type CityOption,
   type WeatherForecast,
 } from "@/lib/weather/open-meteo";
+import { WindyMapCard } from "./windy-map-card";
 
 export interface WeatherViewProps {
   onTempLabelChange?: (label: string | null) => void;
@@ -903,6 +904,12 @@ export function WeatherView({ onTempLabelChange }: WeatherViewProps) {
           </div>
         </>
       )}
+      {/* Interactive Windy Weather Map (Wind, Rain, Radar, Temp, Clouds, Waves) */}
+      <WindyMapCard
+        cityName={selectedCity.name}
+        lat={selectedCity.lat}
+        lon={selectedCity.lon}
+      />
     </section>
   );
 }
