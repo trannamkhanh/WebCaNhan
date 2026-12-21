@@ -12,6 +12,7 @@ import {
   CloudSun,
   Download,
   FolderKanban,
+  Gamepad2,
   Gauge,
   Headphones,
   LayoutDashboard,
@@ -108,6 +109,14 @@ const NAV_ITEMS: NavItemConfig[] = [
     activeSurface: "bento-forest",
   },
   {
+    id: "work-game",
+    label: "Trò chơi",
+    group: "Cá nhân",
+    icon: Gamepad2,
+    dotVar: "var(--dot-projects)",
+    activeSurface: "bento-crimson",
+  },
+  {
     id: "toeic-eval",
     label: "Đánh giá năng lực",
     group: "TOEIC",
@@ -185,6 +194,7 @@ const MOBILE_SECONDARY_VIEWS: Array<{
     | "work-weather"
     | "work-webcam"
     | "work-converter"
+    | "work-game"
   >;
   label: string;
   icon: LucideIcon;
@@ -195,6 +205,7 @@ const MOBILE_SECONDARY_VIEWS: Array<{
   { id: "work-weather", label: "Thời tiết", icon: CloudSun },
   { id: "work-webcam", label: "Webcam", icon: Camera },
   { id: "work-converter", label: "Chuyển đổi file", icon: ArrowLeftRight },
+  { id: "work-game", label: "Trò chơi", icon: Gamepad2 },
 ];
 
 export function AppShell({
@@ -231,7 +242,8 @@ export function AppShell({
     activeView === "toeic-listening" ||
     activeView === "work-weather" ||
     activeView === "work-webcam" ||
-    activeView === "work-converter";
+    activeView === "work-converter" ||
+    activeView === "work-game";
   const isMoreHighlighted = moreSheetOpen || isSecondaryActive;
 
   useEffect(() => {

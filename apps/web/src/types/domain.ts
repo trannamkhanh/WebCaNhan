@@ -5,6 +5,7 @@ export type NavViewId =
   | "work-weather"
   | "work-webcam"
   | "work-converter"
+  | "work-game"
   | "toeic-eval"
   | "toeic-reading"
   | "toeic-vocab"

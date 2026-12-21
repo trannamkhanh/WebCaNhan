@@ -18,6 +18,7 @@ import { TodayDashboardView } from "@/components/work/today-dashboard-view";
 import { WeatherView } from "@/components/work/weather-view";
 import { WebcamView } from "@/components/work/webcam-view";
 import { ConverterView } from "@/components/work/converter-view";
+import { DawnGameView } from "@/components/work/dawn-game-view";
 import { VocabView } from "@/components/toeic/vocab-view";
 import { ListeningView } from "@/components/toeic/listening-view";
 import { EvalView, createDemoMistakesSeed } from "@/components/toeic/eval-view";
@@ -155,6 +156,10 @@ function renderView(
     return <ConverterView />;
   }
 
+  if (activeView === "work-game") {
+    return <DawnGameView />;
+  }
+
   if (activeView === "toeic-eval") {
     return (
       <EvalView
@@ -219,6 +224,7 @@ export default function HomePage() {
       "work-weather",
       "work-webcam",
       "work-converter",
+      "work-game",
       "toeic-eval",
       "toeic-reading",
       "toeic-vocab",

@@ -18,6 +18,7 @@ import {
   CornerDownLeft,
   FileText,
   FolderKanban,
+  Gamepad2,
   Gauge,
   Headphones,
   LayoutDashboard,
@@ -187,6 +188,14 @@ const NAV_COMMANDS: Array<{
     keywords:
       "chuyen doi file pdf word anh ocr nen ky ten tom tat tai lieu soat bao cao email van phong",
     icon: ArrowLeftRight,
+  },
+  {
+    view: "work-game",
+    title: "Trò chơi",
+    subtitle: "Giải trí · Đêm trước Bình minh (sinh tồn roguelike 5–20 phút)",
+    keywords:
+      "tro choi game 20 minutes till dawn binh minh sinh ton giai tri ban sung roguelike",
+    icon: Gamepad2,
   },
   {
     view: "toeic-eval",

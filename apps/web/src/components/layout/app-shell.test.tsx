@@ -266,6 +266,7 @@ describe("AppShell mobile navigation and More sheet", () => {
       { id: "work-weather", label: "Thời tiết" },
       { id: "work-webcam", label: "Webcam" },
       { id: "work-converter", label: "Chuyển đổi file" },
+      { id: "work-game", label: "Trò chơi" },
     ];
 
     for (const view of secondaryViews) {
