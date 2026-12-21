@@ -26,6 +26,10 @@ import {
 } from "@/lib/game/dawn-engine";
 import { renderDawnWorld } from "@/lib/game/dawn-renderer";
 import {
+  getDawnPreviewUrls,
+  type DawnPreviewUrls,
+} from "@/lib/game/dawn-sprites";
+import {
   UPGRADE_CATALOG,
   WEAPON_CATALOG,
   type DawnRecords,
@@ -137,6 +141,7 @@ export function DawnGameView() {
   const [autoFire, setAutoFire] = useState(false);
   const [muted, setMuted] = useState(false);
   const [records, setRecords] = useState<DawnRecords>(EMPTY_RECORDS);
+  const [previewUrls, setPreviewUrls] = useState<DawnPreviewUrls | null>(null);
   const [touchPadActive, setTouchPadActive] = useState(false);
   const [joyKnob, setJoyKnob] = useState<{ x: number; y: number }>({
     x: 0,
@@ -185,6 +190,7 @@ export function DawnGameView() {
 
   useEffect(() => {
     setRecords(readStoredRecords());
+    setPreviewUrls(getDawnPreviewUrls());
     const synth = new DawnAudioSynth();
     audioRef.current = synth;
     return () => {
@@ -192,6 +198,13 @@ export function DawnGameView() {
       audioRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    const w = initialWorldRef.current;
+    if (w && w.phase === "menu") {
+      w.player.weaponId = selectedWeapon;
+    }
+  }, [selectedWeapon]);
 
   useEffect(() => {
     audioRef.current?.setMuted(muted);
@@ -454,7 +467,8 @@ export function DawnGameView() {
             cssH,
             mouseRef.current.x,
             mouseRef.current.y,
-            mouseRef.current.inside && !autoFireRef.current
+            mouseRef.current.inside && !autoFireRef.current,
+            now / 1000
           );
           ctx.restore();
         }
@@ -672,7 +686,7 @@ export function DawnGameView() {
       {/* Interactive Arena Stage Container */}
       <div
         ref={stageRef}
-        className="relative h-[490px] w-full overflow-hidden rounded-[22px] border border-[var(--border-strong)] bg-[#0e1017] select-none sm:h-[540px] lg:h-[calc(100dvh-13.5rem)] lg:min-h-[460px] lg:max-h-[650px]"
+        className="relative h-[490px] w-full overflow-hidden rounded-[22px] border border-[var(--border-strong)] bg-[#141e27] select-none sm:h-[540px] lg:h-[calc(100dvh-13.5rem)] lg:min-h-[460px] lg:max-h-[650px]"
       >
         <canvas
           ref={canvasRef}
@@ -712,31 +726,44 @@ export function DawnGameView() {
 
         {/* START MENU OVERLAY */}
         {hud.phase === "menu" && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-[#0e1017]/90 p-4">
-            <div className="w-full max-w-2xl space-y-4 rounded-[22px] border border-white/15 bg-[#151822] p-5 text-zinc-100 shadow-2xl sm:p-6">
+          <div className="absolute inset-0 z-20 flex items-center justify-center overflow-y-auto bg-[#0a1017]/55 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-2xl space-y-4 rounded-[22px] border border-[#2b3c4f] bg-[#101822]/92 p-5 text-zinc-100 shadow-2xl sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300">
-                    <Sparkles className="h-3 w-3" strokeWidth={1.8} />
-                    <span>Sinh tồn bắn đạn · Roguelike</span>
+                <div className="flex items-start gap-3.5">
+                  {previewUrls && (
+                    <div className="hidden h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-[#2b3c4f] bg-[#141e27] sm:flex">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={previewUrls.hunter}
+                        alt="Thợ săn bóng đêm"
+                        className="h-12 w-12 object-contain"
+                        style={{ imageRendering: "pixelated" }}
+                      />
+                    </div>
+                  )}
+                  <div>
+                    <div className="inline-flex items-center gap-1.5 rounded-full border border-rose-400/35 bg-rose-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300">
+                      <Sparkles className="h-3 w-3" strokeWidth={1.8} />
+                      <span>Pixel 16-bit · Sinh tồn Roguelike</span>
+                    </div>
+                    <h2 className="font-editorial mt-2 text-2xl font-bold tracking-tight text-[#f2e9dc]">
+                      Đêm trước Bình minh
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-300">
+                      Sống sót qua các đợt quái bóng đêm trong khu rừng tối, thu
+                      thập ngọc kinh nghiệm để ghép bộ nâng cấp súng &amp; nguyên
+                      tố tới khi bình minh ló dạng.
+                    </p>
                   </div>
-                  <h2 className="font-editorial mt-2 text-2xl font-bold tracking-tight text-white">
-                    Đêm trước Bình minh
-                  </h2>
-                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">
-                    Sống sót qua các đợt quái bóng đêm, thu thập ngọc kinh nghiệm
-                    để ghép bộ nâng cấp súng &amp; nguyên tố cho tới khi bình minh
-                    ló dạng.
-                  </p>
                 </div>
 
                 {records.bestKills > 0 && (
-                  <div className="rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-right text-[11px]">
+                  <div className="rounded-xl border border-[#2b3c4f] bg-[#141e27] px-3 py-2 text-right text-[11px]">
                     <div className="inline-flex items-center gap-1 font-semibold text-amber-300">
                       <Trophy className="h-3.5 w-3.5" strokeWidth={1.8} />
                       <span>Kỷ lục của bạn</span>
                     </div>
-                    <div className="mt-0.5 font-mono text-zinc-300">
+                    <div className="mt-0.5 font-mono text-slate-300">
                       {formatCountdownMMSS(records.bestElapsedSec)} ·{" "}
                       {records.bestKills} hạ gục · {records.victories} thắng
                     </div>
@@ -746,12 +773,13 @@ export function DawnGameView() {
 
               {/* Weapon Picker */}
               <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
                   1. Chọn vũ khí khởi đầu
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   {WEAPON_CATALOG.map((weapon) => {
                     const active = selectedWeapon === weapon.id;
+                    const weaponImg = previewUrls?.[weapon.id];
                     return (
                       <button
                         key={weapon.id}
@@ -760,24 +788,35 @@ export function DawnGameView() {
                         onClick={() => setSelectedWeapon(weapon.id)}
                         className={`flex flex-col items-start gap-1 rounded-2xl border p-3 text-left transition-colors ${
                           active
-                            ? "border-amber-300 bg-amber-300/12 text-white"
-                            : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/25 hover:bg-white/8"
+                            ? "border-amber-300 bg-amber-300/12 text-[#f2e9dc]"
+                            : "border-[#253547] bg-[#141e27]/90 text-slate-300 hover:border-[#3c546e] hover:bg-[#192632]"
                         }`}
                       >
                         <div className="flex w-full items-center justify-between gap-2">
                           <span className="text-xs font-bold">
                             {weapon.nameVi}
                           </span>
-                          <span
-                            aria-hidden="true"
-                            className="h-2.5 w-2.5 rounded-full"
-                            style={{ backgroundColor: weapon.accentHex }}
-                          />
+                          {weaponImg ? (
+                            /* eslint-disable-next-line @next/next/no-img-element */
+                            <img
+                              src={weaponImg}
+                              alt=""
+                              aria-hidden="true"
+                              className="h-5 w-9 object-contain"
+                              style={{ imageRendering: "pixelated" }}
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className="h-2.5 w-2.5 rounded-full"
+                              style={{ backgroundColor: weapon.accentHex }}
+                            />
+                          )}
                         </div>
-                        <p className="text-[11px] leading-snug text-zinc-400">
+                        <p className="text-[11px] leading-snug text-slate-400">
                           {weapon.taglineVi}
                         </p>
-                        <div className="mt-1 font-mono text-[10px] text-zinc-300">
+                        <div className="mt-1 font-mono text-[10px] text-slate-300">
                           ST {weapon.damage} · Băng {weapon.magazineSize}
                           {weapon.pierce > 0 ? ` · Xuyên ${weapon.pierce}` : ""}
                         </div>
@@ -789,7 +828,7 @@ export function DawnGameView() {
 
               {/* Duration Picker */}
               <div className="space-y-1.5">
-                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-zinc-400">
+                <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-slate-400">
                   2. Thời lượng màn chơi
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -803,14 +842,14 @@ export function DawnGameView() {
                         onClick={() => setSelectedDuration(opt.min)}
                         className={`rounded-xl border px-3 py-2 text-center transition-colors ${
                           active
-                            ? "border-rose-400 bg-rose-500/15 text-white"
-                            : "border-white/10 bg-white/5 text-zinc-300 hover:border-white/25"
+                            ? "border-rose-400 bg-rose-500/18 text-[#f2e9dc]"
+                            : "border-[#253547] bg-[#141e27]/90 text-slate-300 hover:border-[#3c546e]"
                         }`}
                       >
                         <div className="font-mono text-xs font-bold">
                           {opt.label}
                         </div>
-                        <div className="text-[10.5px] text-zinc-400">
+                        <div className="text-[10.5px] text-slate-400">
                           {opt.sub}
                         </div>
                       </button>
@@ -819,10 +858,10 @@ export function DawnGameView() {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-3">
-                <span className="text-[11px] text-zinc-400">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#253547] pt-3">
+                <span className="text-[11px] text-slate-400">
                   Vũ khí đang chọn:{" "}
-                  <strong className="text-white">
+                  <strong className="text-[#f2e9dc]">
                     {activeWeaponMeta.nameVi}
                   </strong>{" "}
                   · Trùm xuất hiện mỗi 2 phút
@@ -843,8 +882,8 @@ export function DawnGameView() {
 
         {/* LEVEL-UP ROGUELIKE DRAFT OVERLAY */}
         {hud.phase === "level_up" && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-black/75 p-4">
-            <div className="w-full max-w-2xl space-y-4 rounded-[22px] border border-amber-300/35 bg-[#151822] p-5 text-zinc-100 shadow-2xl">
+          <div className="absolute inset-0 z-30 flex items-center justify-center overflow-y-auto bg-[#070b10]/75 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-2xl space-y-4 rounded-[22px] border border-amber-300/40 bg-[#101822] p-5 text-zinc-100 shadow-2xl">
               <div className="text-center">
                 <div className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/35 bg-amber-300/15 px-3 py-0.5 font-mono text-xs font-bold text-amber-200">
                   <Zap className="h-3.5 w-3.5" strokeWidth={2} />
@@ -900,8 +939,8 @@ export function DawnGameView() {
 
         {/* PAUSED OVERLAY */}
         {hud.phase === "paused" && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/70 p-4">
-            <div className="w-full max-w-sm space-y-4 rounded-[22px] border border-white/15 bg-[#151822] p-6 text-center text-zinc-100 shadow-2xl">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#070b10]/70 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-sm space-y-4 rounded-[22px] border border-[#2b3c4f] bg-[#101822] p-6 text-center text-zinc-100 shadow-2xl">
               <h2 className="font-editorial text-xl font-bold text-white">
                 Đang tạm dừng
               </h2>
@@ -940,8 +979,8 @@ export function DawnGameView() {
 
         {/* GAME OVER / VICTORY OVERLAY */}
         {(hud.phase === "gameover" || hud.phase === "victory") && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-black/80 p-4">
-            <div className="w-full max-w-md space-y-4 rounded-[22px] border border-white/15 bg-[#151822] p-6 text-center text-zinc-100 shadow-2xl">
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#070b10]/80 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-md space-y-4 rounded-[22px] border border-[#2b3c4f] bg-[#101822] p-6 text-center text-zinc-100 shadow-2xl">
               <div
                 className={`mx-auto inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${
                   hud.phase === "victory"
