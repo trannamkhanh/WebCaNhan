@@ -5,7 +5,6 @@ import {
   Cloud,
   CloudRain,
   Compass,
-  ExternalLink,
   Maximize2,
   Minimize2,
   Radio,
@@ -89,18 +88,6 @@ export function buildWindyEmbedUrl(params: {
   return `https://embed.windy.com/embed.html?${query.toString()}`;
 }
 
-export function buildWindyExternalUrl(params: {
-  lat: number;
-  lon: number;
-  overlay: WindyOverlayId;
-  zoom: number;
-}): string {
-  const safeLat = Math.max(-85, Math.min(85, Number(params.lat) || 0));
-  const safeLon = Math.max(-180, Math.min(180, Number(params.lon) || 0));
-  const safeZoom = Math.max(3, Math.min(12, Math.round(params.zoom)));
-  return `https://www.windy.com/?${params.overlay},${safeLat.toFixed(3)},${safeLon.toFixed(3)},${safeZoom}`;
-}
-
 export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
   const [overlay, setOverlay] = useState<WindyOverlayId>("wind");
   const [zoom, setZoom] = useState<number>(8);
@@ -113,41 +100,29 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
   );
 
   const frameLoaded = loadedUrl === embedUrl;
-
-  const externalUrl = useMemo(
-    () => buildWindyExternalUrl({ lat, lon, overlay, zoom }),
-    [lat, lon, overlay, zoom]
-  );
-
   const activeLayer =
     WINDY_LAYERS.find((l) => l.id === overlay) ?? WINDY_LAYERS[0];
 
   return (
     <section
       aria-label="Bản đồ thời tiết trực quan Windy"
-      className="ui-card overflow-hidden"
+      className="ui-card flex h-full flex-col overflow-hidden"
     >
-      {/* Header & Layer Switcher */}
-      <div className="space-y-3 border-b border-[var(--border)] p-4 sm:px-5">
+      {/* Compact Header & Layer Switcher */}
+      <div className="shrink-0 space-y-2.5 border-b border-[var(--border)] px-3.5 py-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
-              <Compass className="h-4 w-4" strokeWidth={1.7} />
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] text-[var(--text)]">
+              <Compass className="h-3.5 w-3.5" strokeWidth={1.7} />
             </div>
-            <div>
-              <h2 className="font-editorial text-base font-semibold tracking-tight text-[var(--text)]">
-                Bản đồ thời tiết trực quan
+            <div className="min-w-0">
+              <h2 className="font-editorial truncate text-sm font-semibold tracking-tight text-[var(--text)]">
+                Bản đồ thời tiết · {cityName}
               </h2>
-              <p className="text-xs text-[var(--text-muted)]">
-                Luồng gió, mưa, radar &amp; nhiệt độ thời gian thực quanh{" "}
-                <strong className="font-medium text-[var(--text)]">
-                  {cityName}
-                </strong>
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex items-center gap-1.5">
             <div
               role="group"
               aria-label="Mức thu phóng bản đồ"
@@ -161,7 +136,7 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
                     type="button"
                     aria-pressed={selected}
                     onClick={() => setZoom(preset.value)}
-                    className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors ${
                       selected
                         ? "bg-[var(--surface)] text-[var(--text)] shadow-xs"
                         : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -178,7 +153,7 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
               onClick={() => setExpanded((v) => !v)}
               aria-label={expanded ? "Thu gọn bản đồ" : "Mở rộng bản đồ"}
               title={expanded ? "Thu gọn bản đồ" : "Mở rộng bản đồ"}
-              className="ui-btn-outline h-8 w-8 p-0"
+              className="ui-btn-outline h-7 w-7 p-0"
             >
               {expanded ? (
                 <Minimize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
@@ -186,16 +161,6 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
                 <Maximize2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               )}
             </button>
-
-            <a
-              href={externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ui-btn-outline h-8 px-2.5 text-xs"
-            >
-              <span>Mở Windy</span>
-              <ExternalLink className="h-3.5 w-3.5 opacity-70" strokeWidth={1.75} />
-            </a>
           </div>
         </div>
 
@@ -203,7 +168,7 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
         <div
           role="group"
           aria-label="Chọn lớp bản đồ thời tiết"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1"
         >
           {WINDY_LAYERS.map((layer) => {
             const Icon = layer.icon;
@@ -214,13 +179,13 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
                 type="button"
                 aria-pressed={selected}
                 onClick={() => setOverlay(layer.id)}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11.5px] font-medium transition-colors ${
                   selected
                     ? "border-transparent bg-[var(--accent)] text-[var(--accent-fg)]"
                     : "border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text)]"
                 }`}
               >
-                <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                <Icon className="h-3 w-3 shrink-0" strokeWidth={1.75} />
                 <span>{layer.label}</span>
               </button>
             );
@@ -228,10 +193,12 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
         </div>
       </div>
 
-      {/* Interactive Windy Map Frame */}
+      {/* Interactive Windy Map Frame (stretches full right-column height) */}
       <div
-        className={`relative w-full bg-[var(--surface-muted)] transition-[height] duration-200 ${
-          expanded ? "h-[560px] sm:h-[640px]" : "h-[380px] sm:h-[460px]"
+        className={`relative w-full flex-1 bg-[var(--surface-muted)] transition-[min-height] duration-200 ${
+          expanded
+            ? "min-h-[540px] lg:min-h-[640px]"
+            : "min-h-[380px] lg:min-h-[480px]"
         }`}
       >
         {!frameLoaded && (
@@ -246,17 +213,9 @@ export function WindyMapCard({ cityName, lat, lon }: WindyMapCardProps) {
           loading="lazy"
           referrerPolicy="no-referrer-when-downgrade"
           onLoad={() => setLoadedUrl(embedUrl)}
-          className="h-full w-full border-0"
+          className="absolute inset-0 h-full w-full border-0"
           allowFullScreen
         />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] bg-[var(--surface-muted)]/40 px-4 py-2 text-[11px] text-[var(--text-subtle)] sm:px-5">
-        <span>
-          Kéo bản đồ để xem vùng lân cận, bấm thanh thời gian bên dưới bản đồ để
-          xem dự báo chuyển động gió &amp; mưa theo giờ.
-        </span>
-        <span className="font-mono">Windy · ECMWF</span>
       </div>
     </section>
   );

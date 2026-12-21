@@ -366,5 +366,8 @@ describe("WeatherView search cancellation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Chi tiết" }));
     const zoomedIframe = screen.getByTitle(/Bản đồ thời tiết Windy \(Radar\)/i) as HTMLIFrameElement;
     expect(zoomedIframe.src).toContain("zoom=11");
+
+    // External "Mở Windy" link is intentionally omitted
+    expect(screen.queryByRole("link", { name: /Mở Windy/i })).toBeNull();
   });
 });
