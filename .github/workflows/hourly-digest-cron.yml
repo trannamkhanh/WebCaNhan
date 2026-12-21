@@ -1,0 +1,27 @@
+name: Hourly Email Digest Scheduler
+
+on:
+  schedule:
+    # Runs at the top of every hour (00:00..23:00 UTC) so every user's custom GMT+7 hour is delivered on time.
+    - cron: "0 * * * *"
+  workflow_dispatch:
+
+jobs:
+  trigger-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Invoke nookdesk.app daily-digest cron endpoint
+        env:
+          DIGEST_CRON_SECRET: ${{ secrets.DIGEST_CRON_SECRET }}
+        run: |
+          if [ -z "$DIGEST_CRON_SECRET" ]; then
+            echo "DIGEST_CRON_SECRET is missing"
+            exit 1
+          fi
+          HTTP_CODE=$(curl -sS -o response.json -w "%{http_code}" \
+            -H "Authorization: Bearer $DIGEST_CRON_SECRET" \
+            "https://nookdesk.app/api/cron/daily-digest")
+          echo "HTTP Status: $HTTP_CODE"
+          cat response.json
+          echo ""
+          test "$HTTP_CODE" -eq 200

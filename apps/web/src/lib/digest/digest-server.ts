@@ -58,6 +58,7 @@ interface StoredDigestPrefDoc extends DigestPreferences {
 
 const updatePrefsSchema = z.object({
   enabled: z.boolean(),
+  sendHourVn: z.number().int().min(0).max(23).optional(),
   includeCalendar: z.boolean().optional(),
   includeProjects: z.boolean().optional(),
   includeToeic: z.boolean().optional(),
@@ -71,6 +72,13 @@ export interface DigestServerDeps {
   appUrl?: string;
 }
 
+function clampSendHourVn(raw: unknown): number {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0 && raw <= 23) {
+    return raw;
+  }
+  return DEFAULT_DIGEST_PREFERENCES.sendHourVn;
+}
+
 function normalizeStoredPrefs(
   raw: Record<string, unknown> | undefined
 ): DigestPreferences {
@@ -79,12 +87,17 @@ function normalizeStoredPrefs(
   }
   return {
     enabled: raw.enabled === true,
+    sendHourVn: clampSendHourVn(raw.sendHourVn),
     includeCalendar: raw.includeCalendar !== false,
     includeProjects: raw.includeProjects !== false,
     includeToeic: raw.includeToeic !== false,
     lastSentDayKey:
       typeof raw.lastSentDayKey === "string" && raw.lastSentDayKey.trim()
         ? raw.lastSentDayKey.trim()
+        : null,
+    skipDayKey:
+      typeof raw.skipDayKey === "string" && raw.skipDayKey.trim()
+        ? raw.skipDayKey.trim()
         : null,
     updatedAt:
       typeof raw.updatedAt === "number" && Number.isFinite(raw.updatedAt)
@@ -176,7 +189,7 @@ export async function collectUserDailyDigest(
   email: string,
   prefs: Pick<
     DigestPreferences,
-    "includeCalendar" | "includeProjects" | "includeToeic"
+    "sendHourVn" | "includeCalendar" | "includeProjects" | "includeToeic"
   >,
   nowMs: number = Date.now(),
   appUrl: string = APP_PUBLIC_URL
@@ -460,6 +473,7 @@ export async function collectUserDailyDigest(
     recipientName,
     dayKey: formatVietnamDayKey(nowMs),
     displayDateVi: formatVietnamDisplayDate(nowMs),
+    sendHourVn: clampSendHourVn(prefs.sendHourVn),
     appUrl,
     includeCalendar: prefs.includeCalendar,
     includeProjects: prefs.includeProjects,
@@ -566,11 +580,38 @@ export async function handleUpdateDigestPreferencesRequest(
       ? (existingSnap.data() as Record<string, unknown>)
       : undefined;
     const prev = normalizeStoredPrefs(existingData);
+    const nextSendHourVn =
+      parsed.data.sendHourVn !== undefined
+        ? clampSendHourVn(parsed.data.sendHourVn)
+        : prev.sendHourVn;
+
+    const todayKey = formatVietnamDayKey(nowMs);
+    const currentHourVn = getVietnamDateParts(nowMs).hour;
+    const hourChangedOrNewlyEnabled =
+      (parsed.data.enabled && !prev.enabled) ||
+      nextSendHourVn !== prev.sendHourVn;
+
+    let nextSkipDayKey: string | null = prev.skipDayKey ?? null;
+    if (!parsed.data.enabled) {
+      nextSkipDayKey = null;
+    } else if (hourChangedOrNewlyEnabled) {
+      // If user picks an hour that already passed today, start sending tomorrow
+      // instead of firing unexpectedly at the next hourly tick tonight.
+      nextSkipDayKey = nextSendHourVn <= currentHourVn ? todayKey : null;
+    }
+
+    const nextRun: "today" | "tomorrow" =
+      nextSkipDayKey === todayKey || prev.lastSentDayKey === todayKey
+        ? "tomorrow"
+        : nextSendHourVn <= currentHourVn
+          ? "tomorrow"
+          : "today";
 
     const nextDoc: StoredDigestPrefDoc = {
       uid: identity.uid,
       email: normalizeEmail(identity.email),
       enabled: parsed.data.enabled,
+      sendHourVn: nextSendHourVn,
       includeCalendar:
         parsed.data.includeCalendar !== undefined
           ? parsed.data.includeCalendar
@@ -584,6 +625,7 @@ export async function handleUpdateDigestPreferencesRequest(
           ? parsed.data.includeToeic
           : prev.includeToeic,
       lastSentDayKey: prev.lastSentDayKey,
+      skipDayKey: nextSkipDayKey,
       updatedAt: nowMs,
       createdAt:
         typeof existingData?.createdAt === "number"
@@ -598,6 +640,7 @@ export async function handleUpdateDigestPreferencesRequest(
       preferences: normalizeStoredPrefs(
         nextDoc as unknown as Record<string, unknown>
       ),
+      nextRun,
       resendConfigured: isResendConfigured(),
       customDomainReady: isCustomSenderDomainConfigured(),
     });
@@ -669,6 +712,7 @@ export async function handleSendTestDigestRequest(
         uid: identity.uid,
         email: normalizeEmail(identity.email),
         enabled: prefs.enabled,
+        sendHourVn: prefs.sendHourVn,
         includeCalendar: prefs.includeCalendar,
         includeProjects: prefs.includeProjects,
         includeToeic: prefs.includeToeic,
@@ -728,6 +772,7 @@ export async function handleCronDailyDigestRequest(
     const sendEmail = deps.sendEmail ?? sendResendEmail;
     const nowMs = (deps.now ?? Date.now)();
     const todayKey = formatVietnamDayKey(nowMs);
+    const currentHourVn = getVietnamDateParts(nowMs).hour;
 
     const enabledSnap = await db
       .collection(EMAIL_DIGEST_PREFS_COLLECTION)
@@ -749,7 +794,12 @@ export async function handleCronDailyDigestRequest(
         typeof raw.email === "string" ? normalizeEmail(raw.email) : "";
       const prefs = normalizeStoredPrefs(raw);
 
-      if (!email || prefs.lastSentDayKey === todayKey) {
+      if (
+        !email ||
+        prefs.lastSentDayKey === todayKey ||
+        prefs.skipDayKey === todayKey ||
+        currentHourVn < prefs.sendHourVn
+      ) {
         skipped += 1;
         continue;
       }
@@ -779,6 +829,7 @@ export async function handleCronDailyDigestRequest(
         await docSnap.ref.set(
           {
             lastSentDayKey: todayKey,
+            skipDayKey: null,
             lastSentAt: nowMs,
             updatedAt: nowMs,
           },
@@ -793,6 +844,7 @@ export async function handleCronDailyDigestRequest(
     return Response.json({
       ok: true,
       dayKey: todayKey,
+      hourVn: currentHourVn,
       processed: enabledSnap.docs.length,
       sent,
       skipped,

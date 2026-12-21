@@ -422,7 +422,7 @@ export function AppShell({
               type="button"
               onClick={() => setDigestModalOpen(true)}
               aria-label="Nhắc lịch qua Email"
-              title="Nhắc lịch buổi sáng qua Email (07:00)"
+              title="Nhắc lịch định kỳ qua Email"
               className="ui-btn-outline h-8 w-8 rounded-xl p-0 text-[var(--text-muted)] hover:text-[var(--text)]"
             >
               <Bell className="h-3.5 w-3.5" strokeWidth={1.7} />
@@ -751,7 +751,7 @@ export function AppShell({
                       className="ui-btn-outline min-h-11 w-full justify-start px-3 text-xs"
                     >
                       <Bell className="h-4 w-4" strokeWidth={1.7} />
-                      <span>Nhắc lịch qua Email (07:00)</span>
+                      <span>Nhắc lịch qua Email</span>
                     </button>
                     <button
                       type="button"

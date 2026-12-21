@@ -45,6 +45,7 @@ describe("EmailDigestModal (Morning Email Reminder UI)", () => {
               email: "khanh@example.com",
               preferences: {
                 enabled: false,
+                sendHourVn: 7,
                 includeCalendar: true,
                 includeProjects: true,
                 includeToeic: true,
@@ -67,6 +68,7 @@ describe("EmailDigestModal (Morning Email Reminder UI)", () => {
                 lastSentDayKey: "2026-12-20",
                 updatedAt: 2000,
               },
+              nextRun: "today",
               resendConfigured: true,
               customDomainReady: true,
             }),
@@ -107,7 +109,7 @@ describe("EmailDigestModal (Morning Email Reminder UI)", () => {
     expect(screen.getByText(/20\/12\/2026/)).toBeTruthy();
 
     const toggle = screen.getByRole("switch", {
-      name: /Bật tự động nhắc việc lúc 07:00 sáng/i,
+      name: /Bật tự động nhắc việc qua email/i,
     });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
 
@@ -115,7 +117,15 @@ describe("EmailDigestModal (Morning Email Reminder UI)", () => {
       fireEvent.click(toggle);
     });
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(screen.getByText(/07:00 sáng hằng ngày/i)).toBeTruthy();
+    expect(screen.getByText(/07:00 hôm nay/i)).toBeTruthy();
+
+    // Pick custom evening hour 20:00 via quick preset pill
+    const eveningPreset = screen.getByRole("button", { name: "20:00" });
+    await act(async () => {
+      fireEvent.click(eveningPreset);
+    });
+    expect(eveningPreset.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Tự động nhắc việc lúc 20:00/i)).toBeTruthy();
 
     const sendBtn = screen.getByRole("button", {
       name: /Gửi thử email nhắc ngay/i,
@@ -127,7 +137,7 @@ describe("EmailDigestModal (Morning Email Reminder UI)", () => {
     expect(
       screen.getByText(/Đã gửi bản tin mẫu tới khanh@example\.com/i)
     ).toBeTruthy();
-    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
 
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);

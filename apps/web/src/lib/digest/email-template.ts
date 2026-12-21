@@ -88,12 +88,35 @@ export function formatVietnamShortDate(ms: number): string {
 }
 
 /**
+ * Returns a natural Vietnamese time-of-day greeting & label for a 0..23 Vietnam hour.
+ */
+export function getVietnamPeriodLabels(hourVn: number = 7): {
+  greeting: string;
+  periodShort: string;
+  hourLabel: string;
+} {
+  const h = Math.max(0, Math.min(23, Math.trunc(hourVn)));
+  const hourLabel = `${String(h).padStart(2, "0")}:00`;
+  if (h >= 5 && h < 11) {
+    return { greeting: "Chào buổi sáng", periodShort: "sáng", hourLabel };
+  }
+  if (h >= 11 && h < 14) {
+    return { greeting: "Chào buổi trưa", periodShort: "trưa", hourLabel };
+  }
+  if (h >= 14 && h < 18) {
+    return { greeting: "Chào buổi chiều", periodShort: "chiều", hourLabel };
+  }
+  return { greeting: "Chào buổi tối", periodShort: "tối", hourLabel };
+}
+
+/**
  * Builds a concise, scannable Vietnamese email subject line.
  */
 export function buildDailyDigestSubject(payload: DailyDigestPayload): string {
   const dateParts = payload.dayKey.split("-");
   const shortDate =
     dateParts.length === 3 ? `${dateParts[2]}/${dateParts[1]}` : payload.dayKey;
+  const { periodShort } = getVietnamPeriodLabels(payload.sendHourVn ?? 7);
 
   const highlights: string[] = [];
   if (payload.includeCalendar && payload.events.length > 0) {
@@ -108,9 +131,9 @@ export function buildDailyDigestSubject(payload: DailyDigestPayload): string {
 
   const prefix = payload.isTest ? "[Thử nghiệm] " : "";
   if (highlights.length === 0) {
-    return `${prefix}nook. sáng ${shortDate} · Tổng quan ngày mới của bạn`;
+    return `${prefix}nook. ${periodShort} ${shortDate} · Tổng quan công việc của bạn`;
   }
-  return `${prefix}nook. sáng ${shortDate} · ${highlights.slice(0, 2).join(", ")}`;
+  return `${prefix}nook. ${periodShort} ${shortDate} · ${highlights.slice(0, 2).join(", ")}`;
 }
 
 /**
@@ -120,6 +143,9 @@ export function renderDailyDigestHtml(payload: DailyDigestPayload): string {
   const safeName = escapeHtml(payload.recipientName || "bạn");
   const safeDate = escapeHtml(payload.displayDateVi);
   const safeUrl = escapeHtml(payload.appUrl);
+  const { greeting, hourLabel } = getVietnamPeriodLabels(
+    payload.sendHourVn ?? 7
+  );
 
   const sections: string[] = [];
 
@@ -287,9 +313,9 @@ export function renderDailyDigestHtml(payload: DailyDigestPayload): string {
                   nook<span style="color:#a1a1aa;">.</span>
                 </div>
                 <h1 style="margin:10px 0 4px 0;font-size:19px;line-height:1.3;font-weight:700;color:#18181b;">
-                  Chào buổi sáng, ${safeName}
+                  ${greeting}, ${safeName}
                 </h1>
-                <div style="font-size:13px;color:#71717a;">${safeDate}</div>
+                <div style="font-size:13px;color:#71717a;">${safeDate} &middot; Khung nhắc ${hourLabel}</div>
               </td>
             </tr>
             <tr>
@@ -306,8 +332,8 @@ export function renderDailyDigestHtml(payload: DailyDigestPayload): string {
                   Mở không gian làm việc nook. &rarr;
                 </a>
                 <div style="margin-top:16px;font-size:11.5px;line-height:1.5;color:#71717a;">
-                  Bạn nhận được bản tin này vì đã bật nhắc việc buổi sáng trên nookdesk.app.<br />
-                  Bạn có thể tắt hoặc chỉnh nội dung nhắc bất kỳ lúc nào trong mục <strong>Nhắc lịch qua Email</strong> trên thanh bên.
+                  Bạn nhận được bản tin này vì đã bật nhắc lịch định kỳ lúc ${hourLabel} trên nookdesk.app.<br />
+                  Bạn có thể đổi khung giờ hoặc tắt bất kỳ lúc nào trong mục <strong>Nhắc lịch qua Email</strong> trên thanh bên.
                 </div>
               </td>
             </tr>
@@ -323,9 +349,12 @@ export function renderDailyDigestHtml(payload: DailyDigestPayload): string {
  * Renders a crisp plain-text fallback for email clients & better deliverability.
  */
 export function renderDailyDigestText(payload: DailyDigestPayload): string {
+  const { greeting, hourLabel } = getVietnamPeriodLabels(
+    payload.sendHourVn ?? 7
+  );
   const lines: string[] = [
-    `nook. — Bản tin buổi sáng (${payload.displayDateVi})`,
-    `Chào buổi sáng, ${payload.recipientName || "bạn"}!`,
+    `nook. — Bản tin nhắc lịch ${hourLabel} (${payload.displayDateVi})`,
+    `${greeting}, ${payload.recipientName || "bạn"}!`,
     "",
   ];
 

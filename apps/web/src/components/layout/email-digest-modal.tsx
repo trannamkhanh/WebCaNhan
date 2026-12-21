@@ -7,6 +7,7 @@ import {
   BookOpen,
   CalendarDays,
   CheckCircle2,
+  Clock,
   FolderKanban,
   Loader2,
   Mail,
@@ -25,6 +26,14 @@ export interface EmailDigestModalProps {
   userEmail: string;
 }
 
+const HOUR_PRESETS = [6, 7, 8, 12, 18, 20, 21] as const;
+const ALL_HOURS = Array.from({ length: 24 }, (_, i) => i);
+
+function formatHourLabel(hour: number): string {
+  const safe = Math.max(0, Math.min(23, Math.trunc(hour)));
+  return `${String(safe).padStart(2, "0")}:00`;
+}
+
 function formatDayKeyVi(dayKey: string | null): string | null {
   if (!dayKey) return null;
   const parts = dayKey.split("-");
@@ -38,6 +47,7 @@ export function EmailDigestModal({
   userEmail,
 }: EmailDigestModalProps) {
   const titleId = useId();
+  const hourSelectId = useId();
   const auth = useOptionalAuth();
   const isDemoMode = !auth || auth.isDemoMode || !auth.user;
 
@@ -131,10 +141,12 @@ export function EmailDigestModal({
     setStatusMessage(null);
     setErrorMessage(null);
 
+    const chosenHourText = formatHourLabel(next.sendHourVn);
+
     if (isDemoMode || !auth) {
       setStatusMessage(
         next.enabled
-          ? "Đã bật xem thử nhắc lịch 07:00 sáng (chế độ xem thử cục bộ)."
+          ? `Đã bật xem thử nhắc lịch lúc ${chosenHourText} hằng ngày (chế độ xem thử cục bộ).`
           : "Đã tắt nhắc lịch tự động (chế độ xem thử cục bộ)."
       );
       return;
@@ -156,6 +168,7 @@ export function EmailDigestModal({
         },
         body: JSON.stringify({
           enabled: next.enabled,
+          sendHourVn: next.sendHourVn,
           includeCalendar: next.includeCalendar,
           includeProjects: next.includeProjects,
           includeToeic: next.includeToeic,
@@ -163,6 +176,7 @@ export function EmailDigestModal({
       });
       const data = (await res.json().catch(() => ({}))) as {
         preferences?: DigestPreferences;
+        nextRun?: "today" | "tomorrow";
         resendConfigured?: boolean;
         customDomainReady?: boolean;
         error?: string;
@@ -184,11 +198,17 @@ export function EmailDigestModal({
       if (typeof data.customDomainReady === "boolean") {
         setCustomDomainReady(data.customDomainReady);
       }
-      setStatusMessage(
-        next.enabled
-          ? "Đã lưu — nook. sẽ gửi bản tin tóm tắt lúc 07:00 sáng hằng ngày."
-          : "Đã tắt tự động gửi email nhắc lịch buổi sáng."
-      );
+      if (!next.enabled) {
+        setStatusMessage("Đã tắt tự động gửi email nhắc lịch hằng ngày.");
+      } else if (data.nextRun === "today") {
+        setStatusMessage(
+          `Đã lưu — bản tin tự động tiếp theo sẽ gửi vào khoảng ${chosenHourText} hôm nay (giờ VN).`
+        );
+      } else {
+        setStatusMessage(
+          `Đã lưu — khung ${chosenHourText} hôm nay đã qua, hệ thống sẽ tự động gửi từ ${chosenHourText} ngày mai.`
+        );
+      }
     } catch {
       if (mountedRef.current) {
         setPrefs(prev);
@@ -258,6 +278,7 @@ export function EmailDigestModal({
   if (!open) return null;
 
   const lastSentFormatted = formatDayKeyVi(prefs.lastSentDayKey);
+  const chosenHourLabel = formatHourLabel(prefs.sendHourVn);
   const allTopicsOff =
     !prefs.includeCalendar && !prefs.includeProjects && !prefs.includeToeic;
 
@@ -284,11 +305,11 @@ export function EmailDigestModal({
                 id={titleId}
                 className="font-editorial text-lg font-semibold tracking-tight text-[var(--text)]"
               >
-                Nhắc lịch buổi sáng qua Email
+                Nhắc lịch định kỳ qua Email
               </h2>
               <p className="text-xs text-[var(--text-muted)]">
-                Nhận bản tin tổng quan lịch hẹn, đồ án và TOEIC lúc 07:00 sáng
-                mỗi ngày.
+                Nhận bản tin tổng quan lịch hẹn, đồ án và TOEIC theo khung giờ
+                bạn tự chọn mỗi ngày.
               </p>
             </div>
           </div>
@@ -360,46 +381,108 @@ export function EmailDigestModal({
           </div>
         ) : (
           <div className="mt-4 space-y-3.5">
-            {/* Master Toggle Card */}
-            <div className="bento-tile bento-cream flex items-center justify-between gap-3 p-4">
-              <div className="min-w-0">
-                <div className="text-sm font-semibold text-[var(--w-cream-ink)]">
-                  Tự động nhắc việc lúc 07:00 sáng
+            {/* Master Toggle + Custom Hour Picker */}
+            <div className="bento-tile bento-cream space-y-3.5 p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold text-[var(--w-cream-ink)]">
+                    Tự động nhắc việc lúc {chosenHourLabel}
+                  </div>
+                  <p className="bento-muted mt-0.5 text-xs leading-relaxed">
+                    Mỗi ngày gửi tối đa 1 bản tin gọn theo giờ Việt Nam (GMT+7).
+                  </p>
                 </div>
-                <p className="bento-muted mt-0.5 text-xs leading-relaxed">
-                  Mỗi ngày gửi tối đa 1 bản tin gọn theo giờ Việt Nam (GMT+7).
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={prefs.enabled}
-                aria-label="Bật tự động nhắc việc lúc 07:00 sáng"
-                disabled={saving}
-                onClick={() => {
-                  void updatePreferences({ enabled: !prefs.enabled });
-                }}
-                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
-                  prefs.enabled
-                    ? "border-transparent bg-[var(--accent)]"
-                    : "border-[var(--border-strong)] bg-[var(--surface)]"
-                }`}
-              >
-                <span
-                  aria-hidden="true"
-                  className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.enabled}
+                  aria-label="Bật tự động nhắc việc qua email"
+                  disabled={saving}
+                  onClick={() => {
+                    void updatePreferences({ enabled: !prefs.enabled });
+                  }}
+                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ring)] ${
                     prefs.enabled
-                      ? "translate-x-5.5 bg-[var(--accent-fg)]"
-                      : "translate-x-1 bg-[var(--text-muted)]"
+                      ? "border-transparent bg-[var(--accent)]"
+                      : "border-[var(--border-strong)] bg-[var(--surface)]"
                   }`}
-                />
-              </button>
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-4 w-4 rounded-full transition-transform ${
+                      prefs.enabled
+                        ? "translate-x-5.5 bg-[var(--accent-fg)]"
+                        : "translate-x-1 bg-[var(--text-muted)]"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Custom Hour Picker */}
+              <div className="space-y-2 border-t border-[var(--w-cream-line)] pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label
+                    htmlFor={hourSelectId}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[var(--w-cream-ink)]"
+                  >
+                    <Clock className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    <span>Khung giờ nhận email (GMT+7)</span>
+                  </label>
+
+                  <select
+                    id={hourSelectId}
+                    value={prefs.sendHourVn}
+                    disabled={saving}
+                    onChange={(e) => {
+                      const nextHour = Number.parseInt(e.target.value, 10);
+                      if (Number.isInteger(nextHour)) {
+                        void updatePreferences({ sendHourVn: nextHour });
+                      }
+                    }}
+                    className="ui-input h-8 w-auto min-w-[96px] bg-[var(--surface)] px-2.5 font-mono text-xs font-semibold text-[var(--text)]"
+                  >
+                    {ALL_HOURS.map((h) => (
+                      <option key={h} value={h}>
+                        {formatHourLabel(h)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div
+                  role="group"
+                  aria-label="Chọn nhanh khung giờ nhắc"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {HOUR_PRESETS.map((h) => {
+                    const selected = prefs.sendHourVn === h;
+                    return (
+                      <button
+                        key={h}
+                        type="button"
+                        disabled={saving}
+                        aria-pressed={selected}
+                        onClick={() => {
+                          void updatePreferences({ sendHourVn: h });
+                        }}
+                        className={`rounded-full border px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
+                          selected
+                            ? "border-transparent bg-[var(--accent)] text-[var(--accent-fg)]"
+                            : "border-[var(--w-cream-line)] bg-[var(--surface)]/80 text-[var(--w-cream-ink)] hover:bg-[var(--surface)]"
+                        }`}
+                      >
+                        {formatHourLabel(h)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
             {/* Digest Sections Picker */}
             <div className="ui-card space-y-2.5 p-4">
               <div className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--text-subtle)]">
-                Nội dung trong bản tin sáng
+                Nội dung trong bản tin
               </div>
 
               <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5 text-xs transition-colors hover:bg-[var(--surface-muted)]/60">
@@ -467,8 +550,7 @@ export function EmailDigestModal({
 
               {allTopicsOff && (
                 <p className="text-[11px] text-[var(--status-warn)]">
-                  Hãy giữ bật ít nhất một mục để bản tin buổi sáng có nội dung
-                  hữu ích.
+                  Hãy giữ bật ít nhất một mục để bản tin có nội dung hữu ích.
                 </p>
               )}
             </div>

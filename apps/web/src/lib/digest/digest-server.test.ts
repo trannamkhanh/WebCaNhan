@@ -302,12 +302,13 @@ describe("Daily digest email templates & Resend server pipeline", () => {
     expect(getJson.preferences.enabled).toBe(false);
     expect(getJson.resendConfigured).toBe(true);
 
-    // 2. PUT enable
+    // 2. PUT enable with custom sendHourVn (20:00 > current 07:05 -> nextRun = today, skipDayKey = null)
     const putRes = await handleUpdateDigestPreferencesRequest(
       new Request("https://nookdesk.app/api/digest/preferences", {
         method: "PUT",
         body: JSON.stringify({
           enabled: true,
+          sendHourVn: 20,
           includeCalendar: true,
           includeProjects: false,
           includeToeic: true,
@@ -316,8 +317,32 @@ describe("Daily digest email templates & Resend server pipeline", () => {
       { verifyRequest, getDb: () => db, now: () => nowMs }
     );
     expect(putRes.status).toBe(200);
+    const putJson = (await putRes.json()) as {
+      nextRun: string;
+      preferences: { sendHourVn: number };
+    };
+    expect(putJson.nextRun).toBe("today");
+    expect(putJson.preferences.sendHourVn).toBe(20);
     expect(prefsStore.get("u-1")?.enabled).toBe(true);
+    expect(prefsStore.get("u-1")?.sendHourVn).toBe(20);
+    expect(prefsStore.get("u-1")?.skipDayKey).toBeNull();
     expect(prefsStore.get("u-1")?.includeProjects).toBe(false);
+
+    // Changing to an already-passed hour (06:00 <= 07:05) sets skipDayKey = todayKey
+    const putPastRes = await handleUpdateDigestPreferencesRequest(
+      new Request("https://nookdesk.app/api/digest/preferences", {
+        method: "PUT",
+        body: JSON.stringify({
+          enabled: true,
+          sendHourVn: 6,
+        }),
+      }),
+      { verifyRequest, getDb: () => db, now: () => nowMs }
+    );
+    expect(putPastRes.status).toBe(200);
+    const putPastJson = (await putPastRes.json()) as { nextRun: string };
+    expect(putPastJson.nextRun).toBe("tomorrow");
+    expect(prefsStore.get("u-1")?.skipDayKey).toBe("2026-12-21");
 
     // 3. POST send-test 3 times allowed, 4th returns 429
     for (let i = 0; i < 3; i += 1) {
@@ -340,29 +365,47 @@ describe("Daily digest email templates & Resend server pipeline", () => {
     expect(fourthRes.status).toBe(429);
   });
 
-  it("secures cron endpoint with CRON_SECRET, skips blocked or already-sent users, and records lastSentDayKey", async () => {
-    const nowMs = Date.UTC(2026, 11, 21, 0, 0, 0); // 07:00 VN
+  it("secures cron endpoint with CRON_SECRET, respects each user's custom sendHourVn & skipDayKey, and records lastSentDayKey", async () => {
+    const nowMs = Date.UTC(2026, 11, 21, 1, 0, 0); // 08:00 VN
     const { db, prefsStore } = createFakeDb({
       prefs: {
         "u-active": {
           uid: "u-active",
           email: "active@example.com",
           enabled: true,
+          sendHourVn: 8,
           includeCalendar: true,
           includeProjects: true,
           includeToeic: true,
+          lastSentDayKey: null,
+        },
+        "u-evening": {
+          uid: "u-evening",
+          email: "evening@example.com",
+          enabled: true,
+          sendHourVn: 20,
+          lastSentDayKey: null,
+        },
+        "u-skipped-today": {
+          uid: "u-skipped-today",
+          email: "skipped@example.com",
+          enabled: true,
+          sendHourVn: 6,
+          skipDayKey: "2026-12-21",
           lastSentDayKey: null,
         },
         "u-already": {
           uid: "u-already",
           email: "done@example.com",
           enabled: true,
+          sendHourVn: 7,
           lastSentDayKey: "2026-12-21",
         },
         "u-blocked": {
           uid: "u-blocked",
           email: "blocked@example.com",
           enabled: true,
+          sendHourVn: 7,
           lastSentDayKey: null,
         },
       },
@@ -382,7 +425,7 @@ describe("Daily digest email templates & Resend server pipeline", () => {
     );
     expect(badRes.status).toBe(401);
 
-    // Valid cron invocation sends ONLY to u-active
+    // Valid cron invocation at 08:00 VN sends ONLY to u-active (skips evening 20:00, skipped-today, already-sent, blocked)
     const okRes = await handleCronDailyDigestRequest(
       new Request("https://nookdesk.app/api/cron/daily-digest", {
         headers: { Authorization: "Bearer super-secret-cron-token" },
@@ -395,9 +438,22 @@ describe("Daily digest email templates & Resend server pipeline", () => {
       skipped: number;
       failed: number;
     };
-    expect(body).toMatchObject({ sent: 1, skipped: 2, failed: 0 });
+    expect(body).toMatchObject({ sent: 1, skipped: 4, failed: 0 });
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(sendEmail.mock.calls[0][0].to).toBe("active@example.com");
     expect(prefsStore.get("u-active")?.lastSentDayKey).toBe("2026-12-21");
+
+    // Later at 20:00 VN, u-evening gets their evening email with "Chào buổi tối"
+    const eveningMs = Date.UTC(2026, 11, 21, 13, 0, 0); // 20:00 VN
+    const eveningRes = await handleCronDailyDigestRequest(
+      new Request("https://nookdesk.app/api/cron/daily-digest", {
+        headers: { Authorization: "Bearer super-secret-cron-token" },
+      }),
+      { getDb: () => db, sendEmail, now: () => eveningMs }
+    );
+    expect(eveningRes.status).toBe(200);
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+    expect(sendEmail.mock.calls[1][0].to).toBe("evening@example.com");
+    expect(sendEmail.mock.calls[1][0].html).toContain("Chào buổi tối");
   });
 });
